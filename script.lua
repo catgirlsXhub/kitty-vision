@@ -1,3 +1,4 @@
+-- ORONA V84: SCP zombie model recognition; server-authorized perk viewer and click teleport.
 -- ORONA V83: configurable click-TP key, saved in configs; expanded NPC rig discovery and independent hostile billboard rendering.
 -- ORONA V82: hostile Player ESP detects zombie/infectant/servant NPCs and infected player roles; killer-pink visual color only.
 -- ORONA V81: Kitty Tools speed slider and T-toggle click teleport; slower Moonwalk turns; always-on-top Bottom vault adornment.
@@ -62,7 +63,7 @@ local RNG = Random.new()
 local enabled, menuOpen, unloaded = true, true, false
 local S = {Players=false, Kitties=false, Hooks=false, Generators=false,
 Pallets=false, Vaults=false, ExitGates=false, Traps=false, Pumpkins=false, AutoGen=false, Rain=false,
-Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false}
+Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false}
 local C = {
 pink=Color3.fromRGB(255,105,180), hot=Color3.fromRGB(255,45,145),
 soft=Color3.fromRGB(255,190,222), pale=Color3.fromRGB(255,230,242),
@@ -472,6 +473,7 @@ end
 function H.hostileRoleName(value)
     if type(value)~='string' then return nil end
     local n=value:lower():gsub('[%s_%-]','')
+    if n:match('^scp%d*$') then return 'zombie' end
     if n:find('zombi',1,true) then return 'zombie' end
     if n:find('infect',1,true) and not n:find('uninfect',1,true)
         and not n:find('noninfect',1,true) and n~='infection'
@@ -11393,15 +11395,181 @@ do
         params.FilterDescendantsInstances={char}
         local hit=workspace:Raycast(camera.CFrame.Position,direction.Unit*(direction.Magnitude+2),params)
         if not hit then return end
-        local lift=math.max(3,hum.HipHeight+root.Size.Y*.5+.25)
-        local dest=hit.Position+Vector3.new(0,lift,0)+hit.Normal*.3
-        char:PivotTo(CFrame.new(dest)*(char:GetPivot()-char:GetPivot().Position))
-        root.AssemblyLinearVelocity=Vector3.zero
-        root.AssemblyAngularVelocity=Vector3.zero
+        -- Server-authorized teleport. Do not repeatedly fight movement correction.
+        local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('KittyV84Remotes')
+        local remote=remotes and remotes:FindFirstChild('Teleport')
+        if not remote or not remote:IsA('RemoteEvent') then
+            if os.clock()-(m.lastTPWarning or -100)>4 then
+                m.lastTPWarning=os.clock()
+                warn('[Kitty V84] Install KittyV84_Server in ServerScriptService for click teleport.')
+            end
+            return
+        end
+        if os.clock()-(m.lastTPRequest or -100)<.6 then return end
+        m.lastTPRequest=os.clock()
+        remote:FireServer(hit.Position)
     end)
     updateSpeed()
 end
--- Choose moonwalk key without editing the script.
+
+-- V84: developer-authorized loadout overlay. Requires KittyV84_Server in the place.
+do
+    local v={signature=nil}
+    H.perkViewer=v
+    local replicated=game:GetService('ReplicatedStorage')
+    local dark=Color3.fromRGB(34,24,38)
+    local pale=Color3.fromRGB(255,214,234)
+    local panel=H.new('Frame',{
+        Name='OronaPerkViewer',AnchorPoint=Vector2.new(1,0),
+        Position=UDim2.new(1,-14,0,14),Size=UDim2.new(0,242,.64,0),
+        BackgroundColor3=dark,BackgroundTransparency=.12,BorderSizePixel=0,
+        Visible=false,ZIndex=60
+    },gui)
+    H.round(panel,12);H.stroke(panel,C.pink,1.2)
+    panel:SetAttribute('StreamerPrivate',true)
+    local heading=H.label(panel,'KITTY  /  PERK VIEWER',13,pale,
+        UDim2.fromOffset(9,5),UDim2.new(1,-18,0,24))
+    heading.ZIndex=61
+    local scroll=H.new('ScrollingFrame',{
+        Name='Loadouts',Position=UDim2.fromOffset(7,34),
+        Size=UDim2.new(1,-14,1,-41),BackgroundTransparency=1,
+        BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.pink,
+        AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0),ZIndex=61
+    },panel)
+    H.new('UIListLayout',{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    local tooltip=H.new('TextLabel',{
+        AnchorPoint=Vector2.new(1,0),Position=UDim2.new(0,-8,0,40),
+        Size=UDim2.fromOffset(220,105),BackgroundColor3=dark,
+        TextColor3=pale,TextWrapped=true,TextSize=13,Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+        BorderSizePixel=0,Visible=false,ZIndex=70
+    },panel)
+    H.round(tooltip,9);H.stroke(tooltip,C.pink,1)
+    H.new('UIPadding',{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10),
+        PaddingTop=UDim.new(0,9),PaddingBottom=UDim.new(0,9)},tooltip)
+    local toggle=H.new('TextButton',{
+        Name='PerkViewerToggle',Size=UDim2.new(1,-30,0,29),
+        Position=UDim2.fromOffset(15,548),BackgroundColor3=C.cream,
+        TextColor3=C.dark,TextSize=12,Font=Enum.Font.GothamBold,
+        AutoButtonColor=false,BorderSizePixel=0,ZIndex=25
+    },sidePanel)
+    H.round(toggle,10);H.stroke(toggle,C.pink,1)
+    local function clear()
+        tooltip.Visible=false
+        for _,child in ipairs(scroll:GetChildren()) do
+            if child:IsA('GuiObject') then child:Destroy() end
+        end
+    end
+    local function status(message)
+        if v.signature==message then return end
+        v.signature=message;clear()
+        local l=H.label(scroll,message,12,pale,UDim2.fromOffset(0,0),UDim2.new(1,-6,0,66))
+        l.TextWrapped=true;l.ZIndex=62
+    end
+    local function setEnabled(value)
+        S.PerkViewer=value==true
+        toggle.Text='Perk Viewer  •  '..(S.PerkViewer and 'ON' or 'OFF')
+        toggle.BackgroundColor3=S.PerkViewer and C.soft or C.cream
+        panel.Visible=S.PerkViewer and not S.Streamer
+        tooltip.Visible=false
+        if not S.PerkViewer then v.signature=nil;clear() end
+    end
+    H.optionSetters.PerkViewer=setEnabled
+    H.con(toggle.MouseButton1Click,function() setEnabled(not S.PerkViewer) end)
+    setEnabled(false)
+    local function draw(rows)
+        local function rank(row)
+            local role=tostring(row.role):lower()
+            if role=='killer' then return 1 elseif role=='survivor' then return 2 else return 3 end
+        end
+        table.sort(rows,function(a,b)
+            if rank(a)~=rank(b) then return rank(a)<rank(b) end
+            return tostring(a.username)<tostring(b.username)
+        end)
+        local ok,signature=pcall(function() return game:GetService('HttpService'):JSONEncode(rows) end)
+        if ok and v.signature==signature then return end
+        v.signature=ok and signature or nil
+        clear()
+        local order=0
+        local lastRank=0
+        for _,row in ipairs(rows) do
+            local roleRank=rank(row)
+            if roleRank~=lastRank then
+                order+=1
+                local header=H.label(scroll,roleRank==1 and 'KILLER' or roleRank==2 and 'SURVIVORS' or 'UNASSIGNED',
+                    11,roleRank==1 and C.pink or pale,UDim2.fromOffset(0,0),
+                    UDim2.new(1,-5,0,lastRank==0 and 19 or 30))
+                header.LayoutOrder=order;header.ZIndex=62
+                header.TextXAlignment=Enum.TextXAlignment.Left
+                lastRank=roleRank
+            end
+            order+=1
+            local item=H.new('Frame',{LayoutOrder=order,Size=UDim2.new(1,-5,0,55),
+                BackgroundColor3=roleRank==1 and Color3.fromRGB(78,36,61) or Color3.fromRGB(49,37,53),
+                BorderSizePixel=0,ZIndex=62},scroll)
+            H.round(item,7)
+            local avatar=H.new('ImageLabel',{Size=UDim2.fromOffset(40,40),
+                Position=UDim2.fromOffset(5,7),BackgroundColor3=dark,
+                BorderSizePixel=0,ZIndex=63},item)
+            H.round(avatar,7)
+            if type(row.userId)=='number' then
+                task.spawn(function()
+                    local success,img=pcall(Players.GetUserThumbnailAsync,Players,row.userId,
+                        Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100)
+                    if success and avatar.Parent then avatar.Image=img end
+                end)
+            end
+            local name=H.label(item,tostring(row.username or 'Unknown'),11,pale,
+                UDim2.fromOffset(51,2),UDim2.new(1,-54,0,17))
+            name.ZIndex=63;name.TextXAlignment=Enum.TextXAlignment.Left
+            name.TextTruncate=Enum.TextTruncate.AtEnd
+            for slot=1,4 do
+                local perk=type(row.perks)=='table' and row.perks[slot] or nil
+                local title=type(perk)=='table' and tostring(perk.name or '') or ''
+                local description=type(perk)=='table' and tostring(perk.description or '') or ''
+                local icon=type(perk)=='table' and tostring(perk.icon or '') or ''
+                local button=H.new('ImageButton',{Position=UDim2.fromOffset(51+(slot-1)*34,21),
+                    Size=UDim2.fromOffset(30,30),Image=icon,BackgroundColor3=dark,
+                    BorderSizePixel=0,AutoButtonColor=true,ZIndex=63},item)
+                H.round(button,5);H.stroke(button,roleRank==1 and C.pink or C.dark,.8)
+                if icon=='' then
+                    local placeholder=H.label(button,title~='' and title:sub(1,2):upper() or '?',11,pale,
+                        UDim2.fromScale(0,0),UDim2.fromScale(1,1))
+                    placeholder.ZIndex=64
+                end
+                button.MouseEnter:Connect(function()
+                    if not panel.Visible then return end
+                    tooltip.Text=(title~='' and title or 'Unknown perk')..'\n\n'..
+                        (description~='' and description or 'No description supplied by the server.')
+                    tooltip.Visible=true
+                end)
+                button.MouseLeave:Connect(function() tooltip.Visible=false end)
+            end
+        end
+        if #rows==0 then status('No loadouts available.') end
+    end
+    task.spawn(function()
+        while not unloaded do
+            panel.Visible=S.PerkViewer and not S.Streamer
+            if panel.Visible then
+                local remotes=replicated:FindFirstChild('KittyV84Remotes')
+                local loadouts=remotes and remotes:FindFirstChild('Loadouts')
+                if not loadouts or not loadouts:IsA('RemoteFunction') then
+                    status('Install KittyV84_Server to connect the perk viewer.')
+                else
+                    local success,rows=pcall(function() return loadouts:InvokeServer() end)
+                    if unloaded then break end
+                    if S.PerkViewer and not S.Streamer then
+                        if success and type(rows)=='table' then draw(rows)
+                        else status('Loadouts unavailable or access not authorized.') end
+                    end
+                end
+            else tooltip.Visible=false end
+            task.wait(1.25)
+        end
+    end)
+end
+
 -- Choose moonwalk key without editing the script.
 local bindRow=H.new('Frame',{
     Size=UDim2.new(1,-30,0,31),Position=UDim2.fromOffset(15,294),
@@ -13630,7 +13798,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V79 LOADED ♡')
+print('♡ KITTY VISION ORONA V84 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
