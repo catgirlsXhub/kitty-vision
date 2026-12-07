@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.42: Mafia Fullbright and Brighter Flashlight visual settings.
 -- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
 -- No secondary network wrappers or service reinitialization. Run once per client.
@@ -674,7 +675,7 @@ function empAssist.start()
  local floor=Color3.fromRGB(150,150,150)
  local desired={Ambient=floor,OutdoorAmbient=floor,Brightness=2}
  empAssist.connection=game:GetService('RunService').Heartbeat:Connect(function()
-  if not alive or not empEnabled then empAssist.restore();return end
+  if not alive or not empEnabled or empAssist.fullbright then empAssist.restore();return end
   local success,blackout=pcall(bus.get)
   if not success or not blackout then empAssist.restore();return end
   local lighting=empAssist.lighting
@@ -728,6 +729,112 @@ local function releaseEmpSetting()
   pcall(empController.setExposureSuspended,false)
   empEnabled=false
  end
+end
+-- Local visual settings. Avoid competing with the existing EMP light override.
+do
+ local run=game:GetService('RunService')
+ local lighting=empAssist.lighting
+ local v={full=false,flash=false,saved={},boosts={},effects={},seen={},flashSeen={},clock=0,fxClock=0}
+ local desired={Brightness=3,Ambient=rgb('BEBEBE'),OutdoorAmbient=rgb('D2D2D2'),ExposureCompensation=.35,GlobalShadows=false,FogEnd=100000,FogStart=99999}
+ local fullButton,flashButton
+ local function write(o,k,value) if o[k]~=value then o[k]=value end end
+ local function apply(o,k,value)
+  local ok,current=pcall(function() return o[k] end);if not ok then return end
+  local props=v.saved[o];if not props then props={};v.saved[o]=props end
+  local e=props[k]
+  if not e then e={original=current,last=current};props[k]=e elseif current~=e.last then e.original=current end
+  if current~=value then local wrote=pcall(function() o[k]=value end);if not wrote then return end end
+  e.last=o[k];v.seen[o]=true
+ end
+ local function restore(o,props)
+  for k,e in pairs(props) do pcall(function() if o[k]==e.last then o[k]=e.original end end) end
+ end
+ local function restoreLighting()
+  for o,props in pairs(v.saved) do restore(o,props) end
+  table.clear(v.saved);table.clear(v.effects);table.clear(v.seen);v.fxClock=0
+ end
+ local function discover()
+  table.clear(v.effects)
+  local function scan(root)
+   if not root then return end
+   for _,o in ipairs(root:GetChildren()) do if o:IsA('Atmosphere') or o:IsA('ColorCorrectionEffect') then table.insert(v.effects,o) end end
+  end
+  scan(lighting);scan(workspace.CurrentCamera)
+ end
+ local function brighten()
+  table.clear(v.seen)
+  for k,value in pairs(desired) do apply(lighting,k,value) end
+  for _,o in ipairs(v.effects) do
+   if o.Parent==lighting or (workspace.CurrentCamera and o.Parent==workspace.CurrentCamera) then
+    if o:IsA('Atmosphere') then apply(o,'Density',0);apply(o,'Haze',0);apply(o,'Glare',0) else apply(o,'Enabled',false) end
+   end
+  end
+  for o,props in pairs(v.saved) do if not v.seen[o] then restore(o,props);v.saved[o]=nil end end
+ end
+ local function isFlash(o,root)
+  if not (o:IsA('SpotLight') or o:IsA('SurfaceLight') or o:IsA('PointLight')) or o.Name=='KittyMafiaFlashlightBoost' then return false end
+  local node=o
+  while node and node~=root do
+   local name=node.Name:lower():gsub('[%s_%-]','')
+   if name:find('flashlight',1,true) or name:find('torch',1,true) or node:GetAttribute('IsFlashlight')==true or node:GetAttribute('EquippedFlashlight')==true then return true end
+   node=node.Parent
+  end
+  return false
+ end
+ local function clearFlash()
+  for _,light in pairs(v.boosts) do light:Destroy() end
+  table.clear(v.boosts);table.clear(v.flashSeen);v.clock=0
+ end
+ local function boost()
+  local seen=v.flashSeen;table.clear(seen)
+  local function scan(root)
+   if not root then return end
+   for _,source in ipairs(root:GetDescendants()) do
+    if isFlash(source,root) and source.Parent then
+     seen[source]=true
+     local light=v.boosts[source]
+     if not light or not light.Parent then light=Instance.new(source.ClassName);light.Name='KittyMafiaFlashlightBoost';light.Enabled=false;light.Parent=source.Parent;v.boosts[source]=light end
+     if light.Parent~=source.Parent then light.Parent=source.Parent end
+     write(light,'Color',source.Color);write(light,'Brightness',math.clamp(source.Brightness*2,0,10));write(light,'Range',math.clamp(source.Range*2,0,60));write(light,'Shadows',source.Shadows)
+     if source:IsA('SpotLight') or source:IsA('SurfaceLight') then write(light,'Face',source.Face);write(light,'Angle',math.clamp(source.Angle*1.5,0,120)) end
+     write(light,'Enabled',source.Enabled)
+    end
+   end
+  end
+  scan(player.Character);scan(workspace.CurrentCamera)
+  for source,light in pairs(v.boosts) do if not seen[source] then light:Destroy();v.boosts[source]=nil end end
+ end
+ local function step(dt)
+  if not alive then return end
+  if v.full then v.fxClock+=dt;if v.fxClock>=.25 then v.fxClock=0;discover() end;brighten() end
+  if v.flash then v.clock+=dt;if v.clock>=.1 then v.clock=0;boost() end end
+ end
+ local function sync()
+  if v.full or v.flash then if not v.connection then v.connection=run.RenderStepped:Connect(step) end
+  elseif v.connection then v.connection:Disconnect();v.connection=nil end
+ end
+ local function setFull(value)
+  if value==v.full or not alive then return end
+  v.full=value
+  if value then empAssist.restore();empAssist.fullbright=true;discover();brighten() else restoreLighting();empAssist.fullbright=false end
+  fullButton.Text='Fullbright: '..(value and 'ON' or 'OFF');sync()
+ end
+ local function setFlash(value)
+  if value==v.flash or not alive then return end
+  v.flash=value;if value then boost() else clearFlash() end
+  flashButton.Text='Brighter Flashlight: '..(value and 'ON' or 'OFF');sync()
+ end
+ local c=card('Visuals',nil,nil,56);cards[#cards][3]='Fullbright'
+ fullButton=button(c,'Fullbright: OFF',UDim2.fromOffset(10,10),UDim2.new(1,-20,0,36),function() setFull(not v.full) end)
+ local f=card('Visuals',nil,nil,56);cards[#cards][3]='Brighter Flashlight'
+ flashButton=button(f,'Brighter Flashlight: OFF',UDim2.fromOffset(10,10),UDim2.new(1,-20,0,36),function() setFlash(not v.flash) end)
+ configHooks.visualLighting={get=function() return {full=v.full,flash=v.flash} end,apply=function(data)
+  if type(data)=='table' then if type(data.full)=='boolean' then setFull(data.full) end;if type(data.flash)=='boolean' then setFlash(data.flash) end end
+ end}
+ gui.Destroying:Connect(function()
+  if v.connection then v.connection:Disconnect();v.connection=nil end
+  restoreLighting();clearFlash();empAssist.fullbright=false
+ end)
 end
 local catalogDirty=true
 local catalogFolder=RS:FindFirstChild('Disguises')
