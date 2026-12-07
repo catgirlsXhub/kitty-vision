@@ -1,3 +1,4 @@
+-- ORONA V92: PRISM COLLECTION - theme gallery, scale-safe scrolling, independent ESP color palettes.
 -- ORONA V91: ROSE ECLIPSE - tabbed dashboard, global search, live metrics and appearance preferences.
 -- ORONA V90: compact auto-height perk overlay and configurable free-cursor hotkey.
 -- ORONA V89: translucent perk overlay with smooth full-color hover; preserves tooltips and loadout logic.
@@ -200,6 +201,38 @@ return o.PrimaryPart or o:FindFirstChildWhichIsA("BasePart",true)
 end
 end
 -- V48 small distance-fading objective captions.  One Billboard per active object.
+H.espColors={values={},bindings=setmetatable({}, {__mode='k'})}
+function H.espColors.parse(hex)
+    if type(hex)~='string' then return nil end
+    hex=hex:match('^%s*#?(%x%x%x%x%x%x)%s*$')
+    if not hex then return nil end
+    return Color3.fromRGB(tonumber(hex:sub(1,2),16),tonumber(hex:sub(3,4),16),tonumber(hex:sub(5,6),16)),hex:upper()
+end
+function H.espColors.bind(obj,prop,kind)
+    if not obj then return end
+    local e=H.espColors.bindings[obj] or {}
+    H.espColors.bindings[obj]=e
+    if not e[prop] then e[prop]={kind=kind,original=obj[prop]} end
+    local color=H.espColors.parse(H.espColors.values[kind])
+    if color then obj[prop]=color end
+end
+function H.espColors.set(kind,hex)
+    local color,normalized=H.espColors.parse(hex)
+    if hex~=nil and not color then return false end
+    H.espColors.values[kind]=normalized
+    for obj,props in pairs(H.espColors.bindings) do
+        if obj.Parent then
+            for prop,e in pairs(props) do
+                if e.kind==kind then obj[prop]=color or e.original end
+            end
+        end
+    end
+    return true
+end
+function H.espColors.highlight(obj,kind)
+    H.espColors.bind(obj,'FillColor',kind)
+    H.espColors.bind(obj,'OutlineColor',kind)
+end
 function H.objectiveCaption(target,word,offset)
     local part=H.anyPart(target)
     if not part then return nil end
@@ -216,6 +249,7 @@ function H.objectiveCaption(target,word,offset)
         TextStrokeColor3=Color3.fromRGB(98,31,70),TextStrokeTransparency=.28,
         TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Center
     },tag)
+    H.espColors.bind(txt,'TextColor3',word=='PUMPKIN' and 'Pumpkins' or 'Traps')
     return tag
 end
 -- Vault ESP state: kept inside H to avoid Luau's script-local variable cap.
@@ -602,6 +636,7 @@ if S.Players and not record.aura then
     record.aura=H.addHighlight(char,
         evil and C.killerPink or C.light,
         evil and C.killerPink or C.lightEdge)
+    H.espColors.highlight(record.aura,evil and 'Killers' or 'Survivors')
 elseif S.Players and record.aura then
     -- Enabled can be changed when graphics / camera state changes.
     record.aura.Enabled=true
@@ -723,6 +758,7 @@ function H.ensureNPCMarker(model,class)
         local label=H.label(marker,class:upper(),15,C.killerPink,
             UDim2.fromScale(0,0),UDim2.fromScale(1,1))
         label.Name='HostileLabel'
+        H.espColors.bind(label,'TextColor3','NPCs')
         label.TextStrokeColor3=C.white
         label.TextStrokeTransparency=.12
         H.npcMarkers[model]=marker
@@ -765,8 +801,7 @@ function H.updateNPCs()
             if not class then H.npcCandidates[model]=nil end
         else
             active+=1
-            effect.FillColor=C.killerPink
-            effect.OutlineColor=C.killerPink
+            H.espColors.highlight(effect,'NPCs')
             effect.Enabled=true
             H.ensureNPCMarker(model,class)
         end
@@ -778,6 +813,7 @@ function H.updateNPCs()
             if class then
                 H.npcFX[model]=H.addHighlight(model,C.killerPink,C.killerPink)
                 H.npcFX[model].Name='OronaPlayerNPCESP'
+                H.espColors.highlight(H.npcFX[model],'NPCs')
                 H.ensureNPCMarker(model,class)
                 active+=1
             else
@@ -1517,6 +1553,7 @@ local function updatePallets()
             if effect then effect:Destroy() end
             effect=H.addHighlight(target,C.light,C.lightEdge)
             effect.Name='OronaPalletESP'
+            H.espColors.highlight(effect,'Pallets')
             effect.FillTransparency=.58
             effect.OutlineTransparency=0
             effect.Parent=workspace
@@ -1847,10 +1884,12 @@ function H.createWindowMarker(root,part)
         Size=part.Size+Vector3.new(.08,.08,.08),
         AlwaysOnTop=true,ZIndex=5,Visible=true
     },part)
+    H.espColors.bind(outline,'Color3','Vaults')
     H.vaultState.outlines=H.vaultState.outlines or {}
     H.vaultState.outlines[root]=outline
     local tag=H.label(marker,'♡ VAULT ♡',15,C.hot,
         UDim2.fromOffset(0,0),UDim2.fromScale(1,1))
+    H.espColors.bind(tag,'TextColor3','Vaults')
     tag.ZIndex=6
     tag.TextStrokeColor3=C.white
     tag.TextStrokeTransparency=.25
@@ -2332,6 +2371,7 @@ function H.updateGates()
                 if st.highlights[root] then st.highlights[root]:Destroy() end
                 local h=H.addHighlight(target,C.light,C.lightEdge)
                 h.Name='OronaExitGateESP'
+                H.espColors.highlight(h,'ExitGates')
                 h.Parent=workspace
                 st.highlights[root]=h
             end
@@ -2347,6 +2387,7 @@ function H.updateGates()
                     },PG)
                     local mark=H.label(b,'!',46,C.hot,
                         UDim2.fromScale(0,0),UDim2.fromScale(1,1))
+                    H.espColors.bind(mark,'TextColor3','ExitGates')
                     mark.TextStrokeColor3=C.white
                     mark.TextStrokeTransparency=.1
                     local scale=H.new('UIScale',{Scale=1},mark)
@@ -2509,6 +2550,7 @@ function H.updatePumpkins()
             if h then h:Destroy() end
             h=H.addHighlight(root,C.light,C.lightEdge)
             h.Name='OronaPumpkinESP'
+            H.espColors.highlight(h,'Pumpkins')
             h.Parent=workspace
             state.highlights[root]=h
         end
@@ -2637,6 +2679,7 @@ local txt=H.label(b,'--%',12,C.hot,
     UDim2.fromScale(0,0),UDim2.fromScale(1,1))
 local outline=H.new('UIStroke',{
     Color=C.dark,Thickness=.8,Transparency=.25},txt)
+H.espColors.bind(txt,'TextColor3','Generators')
 genBars[root]={gui=b,text=txt}
 -- Hide completed generators immediately as the repair attribute changes.
 genBars[root].progressConnection=root:GetAttributeChangedSignal('RepairProgress'):Connect(function()
@@ -2687,6 +2730,7 @@ local c=colors[kind]
 objectFX[root]={kind=kind,target=target,
 effect=H.addHighlight(target,c[1],c[2]),
 caption=kind=='Traps' and H.objectiveCaption(root,'BEAR TRAP',.75) or nil}
+H.espColors.highlight(objectFX[root].effect,kind)
 objectCount+=1
 kindCount[kind]=(kindCount[kind] or 0)+1
 if kind=='Generators' then ensureGenBar(root) end
@@ -12902,7 +12946,7 @@ do
         local switches={}
         for k,v in pairs(S) do switches[k]=v==true end
         return {
-            version=1,switches=switches,
+            version=1,switches=switches,espColors=table.clone(H.espColors.values),
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
             parryPing={auto=H.parry.autoPing,trim=H.parry.pingOffsetMs},
@@ -12988,6 +13032,12 @@ do
         if type(data.dashboard)=='table' and H.dashboard and H.dashboard.ready then
             if type(data.dashboard.theme)=='string' then H.dashboard.setTheme(data.dashboard.theme) end
             if type(data.dashboard.zoom)=='number' then H.dashboard.setZoom(data.dashboard.zoom) end
+        end
+        if type(data.espColors)=='table' then
+            for _,kind in ipairs({'Survivors','Killers','NPCs','Hooks','Generators','Pallets','Vaults','ExitGates','Traps','Pumpkins'}) do
+                H.espColors.set(kind,H.espColors.parse(data.espColors[kind]) and data.espColors[kind] or nil)
+            end
+            if H.dashboard and H.dashboard.refreshColors then H.dashboard.refreshColors() end
         end
         if type(data.switches)=='table' then
             for key,desired in pairs(data.switches) do
@@ -14352,6 +14402,23 @@ function H.installDashboard()
             raised=Color3.fromRGB(248,229,242),line=Color3.fromRGB(224,175,211),ink=Color3.fromRGB(88,43,77),
             muted=Color3.fromRGB(137,89,126),accent=Color3.fromRGB(190,45,120),selected=Color3.fromRGB(255,195,227)}
     }
+    local function palette(a,b,c,e,f,g,h,i,j)
+        local function rgb(v) return Color3.fromRGB(tonumber(v:sub(1,2),16),tonumber(v:sub(3,4),16),tonumber(v:sub(5,6),16)) end
+        return {shell=rgb(a),nav=rgb(b),surface=rgb(c),raised=rgb(e),line=rgb(f),ink=rgb(g),muted=rgb(h),accent=rgb(i),selected=rgb(j)}
+    end
+    themes.Midnight=palette('10131D','181E2C','202838','2A354A','3C506A','E9F4FF','A6B7CF','67B8FF','23476C')
+    themes.Amethyst=palette('1C142B','291B40','33234B','45305F','64478A','F7EAFF','C6ADD9','BA8CFF','513476')
+    themes.Emerald=palette('10251F','17382D','204638','2B5848','3E7460','E7FFF1','A2C9B5','64F3B1','285E4B')
+    themes.Crimson=palette('241318','361B24','44242E','58303B','78414F','FFF0F1','D7A8AE','FF7286','743142')
+    themes.Arctic=palette('E8F3FA','D8EAF5','F7FCFF','E1EFF8','B5D1E4','173B54','456A83','087DAE','B5E3F5')
+    themes.Sunset=palette('2C1B20','3E272A','503232','65403A','8C594C','FFF1DF','DDB8A2','FFB06B','784833')
+    themes.Ocean=palette('10252E','153642','1D4351','285563','3B7180','E8FAFF','A7CDD6','58E0EF','275C70')
+    themes.Monochrome=palette('141414','202020','292929','383838','505050','F3F3F3','B9B9B9','D6D6D6','484848')
+    themes.Gold=palette('211C13','30271A','3C3222','51432B','76623B','FFF5DC','D3BF93','F3C96C','67512B')
+    themes.Sakura=palette('FFEAF0','F9DCE5','FFF7F9','FBE3EC','E8ADC1','682E46','9A516A','CC4777','F7BBD0')
+    themes.Neon=palette('10121A','191C29','23273A','32384D','4C556A','F2FFF9','A6C5BD','A4FF72','345344')
+    local themeOrder={'Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
+    local themeButtons={}
     d.palette=themes.Eclipse
     local function change(obj,prop,value)
         local old=obj[prop]
@@ -14415,7 +14482,7 @@ function H.installDashboard()
         label(nav,'♡',30,UDim2.fromOffset(17,25),UDim2.fromOffset(44,44),'accent',true)
     end
     label(nav,'KITTY VISION',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
-    label(nav,'ROSE ECLIPSE',9,UDim2.fromOffset(64,47),UDim2.fromOffset(102,16),'accent',true)
+    label(nav,'PRISM COLLECTION',9,UDim2.fromOffset(64,47),UDim2.fromOffset(102,16),'accent',true)
     label(nav,'WORKSPACE',10,UDim2.fromOffset(14,82),UDim2.fromOffset(142,20),'muted',true)
     local defs={{'Overview','01','Session dashboard'},{'Visuals','02','Players and objectives'},
         {'Combat','03','Existing combat controls'},{'Movement','04','Camera and movement'},
@@ -14443,13 +14510,28 @@ function H.installDashboard()
         ScrollingDirection=Enum.ScrollingDirection.Y,ZIndex=7},shell)
     paint(scroll,'ScrollBarImageColor3','accent')
     local layout=H.new('UIListLayout',{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
-    local function syncCanvas() scroll.CanvasSize=UDim2.fromOffset(0,math.ceil(layout.AbsoluteContentSize.Y)+8) end
-    link(layout:GetPropertyChangedSignal('AbsoluteContentSize'),syncCanvas)
+    scroll.AutomaticCanvasSize=Enum.AutomaticSize.None
+    scroll.Active=true;scroll.ScrollingEnabled=true;scroll.ClipsDescendants=true
+    local function syncCanvas()
+        local count,height=0,0
+        for _,child in ipairs(scroll:GetChildren()) do
+            if child:IsA('GuiObject') and child.Visible then
+                count+=1;height+=child.Size.Y.Offset
+            end
+        end
+        scroll.CanvasSize=UDim2.fromOffset(0,height+math.max(0,count-1)*layout.Padding.Offset+16)
+    end
     local bottom=frame(shell,'Footer',UDim2.new(0,194,1,-34),UDim2.new(1,-204,0,24),'nav',7,7)
-    local footer=label(bottom,'RSHIFT Menu / RCTRL Streamer',10,UDim2.fromOffset(9,0),UDim2.new(1,-18,1,0),'muted')
+    local footer=label(bottom,'RSHIFT Menu / RCTRL Streamer',10,UDim2.fromOffset(9,0),UDim2.new(1,-239,1,0),'muted')
+    footer.TextTruncate=Enum.TextTruncate.AtEnd
+    button(bottom,'−',UDim2.new(1,-218,0,0),UDim2.fromOffset(26,24),'raised',function() d.setZoom(d.zoom-.1) end)
+    local fixedZoom=label(bottom,'100%',11,UDim2.new(1,-188,0,0),UDim2.fromOffset(85,24),'ink',true)
+    fixedZoom.TextXAlignment=Enum.TextXAlignment.Center
+    button(bottom,'+',UDim2.new(1,-99,0,0),UDim2.fromOffset(26,24),'raised',function() d.setZoom(d.zoom+.1) end)
+    button(bottom,'Reset',UDim2.new(1,-68,0,0),UDim2.fromOffset(62,24),'raised',function() d.setZoom(1) end)
     local navState=label(nav,'SESSION READY',10,UDim2.fromOffset(14,458),UDim2.fromOffset(142,20),'accent',true)
     local navCount=label(nav,'0 features enabled',11,UDim2.fromOffset(14,479),UDim2.fromOffset(142,21),'muted')
-    local themeBadge=label(nav,'V91 / ECLIPSE',10,UDim2.new(0,14,1,-31),UDim2.fromOffset(142,20),'muted',true)
+    local themeBadge=label(nav,'V92 / ECLIPSE',10,UDim2.new(0,14,1,-31),UDim2.fromOffset(142,20),'muted',true)
     local function item(tab,title,keywords,height)
         local card=frame(scroll,'Card_'..title:gsub('%W',''),UDim2.fromOffset(0,0),UDim2.new(1,-8,0,height),'surface',12,8)
         outline(card,'line');card.LayoutOrder=#d.items+1
@@ -14492,7 +14574,7 @@ function H.installDashboard()
         adopt(pair.key,card,UDim2.new(1,-98,0,55),UDim2.fromOffset(86,34))
         return card
     end
-    local hero=section('Overview','Welcome to Rose Eclipse','A new workspace for Kitty Vision.',128)
+    local hero=section('Overview','Welcome to Prism Collection','A new workspace for Kitty Vision.',128)
     frame(hero,'HeroAccent',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,2),'accent',2,9)
     local metrics={}
     for i,spec in ipairs({{'FEATURES','0 enabled'},{'FRAME RATE','-- FPS'},{'LATENCY','-- ms'}}) do
@@ -14508,7 +14590,7 @@ function H.installDashboard()
         button(quick,name,UDim2.new(col*.5,12-col*6,0,56+line*38),UDim2.new(.5,-18,0,32),
             'raised',function() d.select(destination) end)
     end
-    local note=section('Overview','What is new in V91','Six tabs, global search, themes and live session metrics.',110)
+    local note=section('Overview','What is new in V92','13 themes, custom ESP colors, corrected scrolling.',110)
     local noteText=label(note,'Existing settings, keybinds and perk descriptions are retained. Server-dependent features still require game data.',
         11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
     noteText.TextWrapped=true
@@ -14520,6 +14602,52 @@ function H.installDashboard()
     toggleCard('Visuals','ExitGates','Exit Gate ESP','Existing exit gate display.')
     toggleCard('Visuals','Traps','Trap ESP','Existing trap display.')
     toggleCard('Visuals','Pumpkins','Pumpkin ESP','Existing pumpkin display.')
+    local colorCard=section('Visuals','ESP color studio','Select a category, then choose a preset or enter any HEX color.',302)
+    local colorKinds={{'Survivors','Survivors'},{'Killers','Killers'},{'NPCs','Hostile NPCs'},{'Hooks','Hooks'},{'Generators','Generators'},
+        {'Pallets','Pallets'},{'Vaults','Vaults'},{'ExitGates','Exit gates'},{'Traps','Traps'},{'Pumpkins','Pumpkins'}}
+    local selectedKind='Survivors'
+    local categoryButtons={}
+    local colorPreview=frame(colorCard,'ColorPreview',UDim2.fromOffset(12,174),UDim2.fromOffset(34,32),'raised',7,10)
+    local hexBox=H.new('TextBox',{Position=UDim2.fromOffset(53,174),Size=UDim2.new(1,-160,0,32),
+        Text='',PlaceholderText='#RRGGBB',ClearTextOnFocus=false,TextSize=13,Font=Enum.Font.Gotham,
+        TextColor3=d.palette.ink,PlaceholderColor3=d.palette.muted,BackgroundColor3=d.palette.raised,BorderSizePixel=0,ZIndex=10},colorCard)
+    H.round(hexBox,8);paint(hexBox,'TextColor3','ink');paint(hexBox,'PlaceholderColor3','muted');paint(hexBox,'BackgroundColor3','raised')
+    local colorStatus=label(colorCard,'',11,UDim2.fromOffset(12,254),UDim2.new(1,-24,0,20),'muted')
+    function d.refreshColors()
+        local hex=H.espColors.values[selectedKind]
+        local color=H.espColors.parse(hex)
+        colorPreview.BackgroundColor3=color or ((selectedKind=='Killers' or selectedKind=='NPCs') and C.killerPink or C.light)
+        hexBox.Text=hex and ('#'..hex) or ''
+        colorStatus.Text=hex and ('Custom: #'..hex) or 'Original Kitty color'
+        for k,b in pairs(categoryButtons) do b.BackgroundColor3=d.palette[k==selectedKind and 'selected' or 'raised'] end
+    end
+    for i,spec in ipairs(colorKinds) do
+        local key,name=spec[1],spec[2]
+        local col=(i-1)%3;local row=math.floor((i-1)/3)
+        categoryButtons[key]=button(colorCard,name,UDim2.new(col/3,12-col*4,0,54+row*29),
+            UDim2.new(1/3,-16,0,25),'raised',function() selectedKind=key;d.refreshColors() end)
+        categoryButtons[key].TextSize=11
+    end
+    local function applyColor(hex)
+        if H.espColors.set(selectedKind,hex) then d.refreshColors()
+        else colorStatus.Text='Enter 6 HEX digits, e.g. #FF55AA' end
+    end
+    button(colorCard,'Apply',UDim2.new(1,-100,0,174),UDim2.fromOffset(88,32),'raised',function() applyColor(hexBox.Text) end)
+    link(hexBox.FocusLost,function(enter) if enter then applyColor(hexBox.Text) end end)
+    for i,hex in ipairs({'FF69B4','FF4343','FF9C42','FFE65A','57F287','37E5EF','4C8DFF','B37AFF','FFFFFF','A0A0A0'}) do
+        local chosen=hex
+        local b=button(colorCard,'',UDim2.new((i-1)/10,12-(i-1)*2.4,0,214),UDim2.new(.1,-5,0,29),'raised',function() applyColor(chosen) end)
+        b.BackgroundColor3=H.espColors.parse(chosen)
+        -- Preserve the swatch's actual color across menu themes.
+        for j=#d.paints,1,-1 do if d.paints[j].obj==b and d.paints[j].prop=='BackgroundColor3' then table.remove(d.paints,j);break end end
+        outline(b,'line')
+    end
+    button(colorCard,'Reset selected',UDim2.fromOffset(12,275),UDim2.new(.5,-17,0,23),'raised',function() applyColor(nil) end)
+    button(colorCard,'Reset all',UDim2.new(.5,5,0,275),UDim2.new(.5,-17,0,23),'raised',function()
+        for _,spec in ipairs(colorKinds) do H.espColors.set(spec[1],nil) end
+        d.refreshColors()
+    end)
+    d.refreshColors()
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     controlCard('Combat','Ping adjustment','Automatic compensation and manual trim.',refs.ping,67)
@@ -14535,13 +14663,21 @@ function H.installDashboard()
     toggleCard('Interface','Rain','Kitty Rain & Sparkles','Decorative particles in the sidebar.')
     controlCard('Interface','Perk Viewer','Compact translucent roster and hover descriptions.',refs.perks,34)
     pairCard('Interface','Mouse Unlock','Choose a key to release and restore the cursor.',refs.cursor)
-    local appearance=section('Interface','Appearance','Customize the dashboard.',145)
-    local themeBtn=button(appearance,'Theme: Eclipse',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),
-        'raised',function() d.setTheme(d.theme=='Eclipse' and 'Pearl' or 'Eclipse') end)
-    local zoomLabel=label(appearance,'UI scale: 100%',12,UDim2.fromOffset(58,95),UDim2.new(1,-116,0,32),'ink',true)
+    local appearance=section('Interface','Appearance','Choose from 13 themes. Scale controls also stay in the footer.',280)
+    for i,name in ipairs(themeOrder) do
+        local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
+        local b=button(appearance,name,UDim2.new(col/3,12-col*4,0,55+row*34),
+            UDim2.new(1/3,-16,0,29),'raised',function() d.setTheme(chosen) end)
+        b.TextSize=11
+        local swatch=H.new('Frame',{Position=UDim2.fromOffset(7,10),Size=UDim2.fromOffset(9,9),
+            BackgroundColor3=themes[chosen].accent,BorderSizePixel=0,ZIndex=10},b)
+        H.round(swatch,5);themeButtons[chosen]=b
+    end
+    local zoomLabel=label(appearance,'UI scale: 100%',12,UDim2.fromOffset(58,237),UDim2.new(1,-198,0,32),'ink',true)
     zoomLabel.TextXAlignment=Enum.TextXAlignment.Center
-    button(appearance,'−',UDim2.fromOffset(12,95),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom-.1) end)
-    button(appearance,'+',UDim2.new(1,-52,0,95),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom+.1) end)
+    button(appearance,'−',UDim2.fromOffset(12,237),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom-.1) end)
+    button(appearance,'+',UDim2.new(1,-134,0,237),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom+.1) end)
+    button(appearance,'100%',UDim2.new(1,-88,0,237),UDim2.fromOffset(76,32),'raised',function() d.setZoom(1) end)
     local cfg=refs.config
     local configCard=section('Profiles','Configuration library','Manage existing saved presets.',423)
     adopt(cfg.name,configCard,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,37))
@@ -14599,7 +14735,17 @@ function H.installDashboard()
         if not themes[name] then return end
         d.theme=name;d.palette=themes[name]
         for _,entry in ipairs(d.paints) do if entry.obj.Parent then entry.obj[entry.prop]=d.palette[entry.role] end end
-        themeBtn.Text='Theme: '..name;themeBadge.Text='V91 / '..name:upper();refresh()
+        for key,b in pairs(themeButtons) do
+            b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
+            b.Text=(key==name and '✓ ' or '')..key
+        end
+        themeBadge.Text='V92 / '..name:upper()
+        for key,entry in pairs(d.nav) do
+            local selected=search.Text=='' and key==d.tab
+            entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
+            entry.label.TextColor3=d.palette[selected and 'ink' or 'muted']
+        end
+        d.refreshColors();syncCanvas()
     end
     function d.fit()
         local camera=workspace.CurrentCamera
@@ -14608,6 +14754,8 @@ function H.installDashboard()
         if view.X<100 or view.Y<100 then return end
         local scale=math.max(.1,math.min(d.zoom,(view.X-24)/820,(view.Y-48)/590))
         H.menuUIScale.Scale=scale
+        syncCanvas()
+        fixedZoom.Text=string.format('%d%%',math.floor(scale*100+.5))
         local x=view.X*main.Position.X.Scale+main.Position.X.Offset
         local y=view.Y*main.Position.Y.Scale+main.Position.Y.Offset
         local w,h=820*scale,590*scale
@@ -14617,7 +14765,7 @@ function H.installDashboard()
     end
     function d.setZoom(value)
         if value~=value then return end
-        d.zoom=math.clamp(math.floor(value*10+.5)/10,.7,1.2)
+        d.zoom=math.clamp(math.floor(value*10+.5)/10,.6,1.4)
         zoomLabel.Text=string.format('UI scale: %d%%',math.floor(d.zoom*100+.5))
         if d.ready then d.fit() end
     end
@@ -14686,7 +14834,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V91 / ROSE ECLIPSE LOADED ♡' or '♡ KITTY VISION V91 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V92 / PRISM COLLECTION LOADED ♡' or '♡ KITTY VISION V92 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
