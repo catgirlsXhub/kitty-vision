@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.43: overhead silence status and configurable role highlight colors.
 -- V16.42: Mafia lighting options, cursor release and automatic player silence labels.
 -- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
@@ -1338,6 +1339,7 @@ local function setupOverlay()
  local appearance={playerSize=100,medkitSize=100,playerFill=45,medkitFill=45,sliders={},ranges={},drag=nil}
  local factions={mafia='mafia',witch='mafia',harbinger='veil',mirage='veil',poisoner='veil',saboteur='veil',civilian='town',detective='town',doctor='town',detainer='town',judge='town',suppressor='town',vigilante='town',janitor='town',jester='neutral',bodyguard='dynamic',veil='veil'}
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
+ appearance.roleColors={};appearance.roleRGB={};appearance.roleDefaults={mafia='FF3333',veil='FFDD00',vigilante='B66BFF',doctor='429DFF',janitor='44DD77'}
  local roleTypes={{'teammateWitch','witch'},{'teammateHarbinger','harbinger'},{'teammateMirage','mirage'},{'teammatePoisoner','poisoner'},{'teammateSaboteur','saboteur'},{'teammateBodyguard','bodyguard'},{'teammate','mafia'}}
  local teamRoles={};local teamFaction=nil;local ownTeamRoles={};local ownTeamRequest={role=nil,last=-math.huge,busy=false,revision=0};local roleSourceBusy={};local nativeRoleState={};local revealedRoles={};local roleHooks={};local roleBound={};local redacted=false;local redactionKnown=false;local lastSwaps=nil;local lastRoundStarted=nil
  local function normalizeRole(value)
@@ -1535,7 +1537,6 @@ local function setupOverlay()
  end
  local function clearMark(target)
   local m=marks[target];if not m then return end
-  if m.silenceBill then m.silenceBill:Destroy() end
   releaseNative(m);if m.highlight then m.highlight:Destroy() end;if m.empMarker then m.empMarker:Destroy() end;m.bill:Destroy();marks[target]=nil
  end
  local function clearMarks()
@@ -2175,6 +2176,7 @@ local function setupOverlay()
    m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes
    m.name.TextStrokeTransparency=opts.boxes and 1 or .35
    m.text.TextStrokeTransparency=opts.boxes and 1 or .35
+   m.silenceText.TextStrokeTransparency=opts.boxes and 1 or .35
    m.lastBoxes=opts.boxes
   end
   if m.accountRow and m.lastAccountBoxes~=opts.boxes then
@@ -2188,7 +2190,9 @@ local function setupOverlay()
    if m.bill.Parent then appearance.apply(target,m) end
   end
  end
- local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence)
+ local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey)
+  local baseColor=color
+  if roleColorKey and appearance.roleRGB[roleColorKey] then color=appearance.roleRGB[roleColorKey] end
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
   if m and not m.bill.Parent then clearMark(target);m=nil end
@@ -2204,7 +2208,8 @@ local function setupOverlay()
    local accent=new('Frame',{Position=UDim2.fromOffset(0,4),Size=UDim2.new(0,2,1,-8),BackgroundColor3=color,BorderSizePixel=0},panel);round(accent,2)
    local name=new('TextLabel',{Position=UDim2.fromOffset(6,2),Size=UDim2.new(1,-12,0,18),BackgroundTransparency=1,TextSize=12,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
    local role=new('TextLabel',{Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=10,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
-   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,name=name,text=role,adornee=adornee,anchor=anchor,baseHeight=22};marks[target]=m
+   local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
+   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=22};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
@@ -2215,7 +2220,7 @@ local function setupOverlay()
   elseif not showAccount and m.accountRow then
    m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.lastAccountBoxes=nil
   end
-  if m.lastText~=text then
+  if m.lastText~=text or m.lastSilence~=silence then
    local name,detail=text:match('^([^\n]*)\n?(.*)$')
    name=name or text;detail=detail or ''
    local height=0
@@ -2223,22 +2228,14 @@ local function setupOverlay()
     -- Measure wrapped details only when the label text changes.
     height=math.max(12,math.ceil(game:GetService('TextService'):GetTextSize(detail,10,Enum.Font.GothamBold,Vector2.new(124,10000)).Y)+2)
    end
-   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Size=UDim2.new(1,-12,0,height)
-   m.baseHeight=22+height
-   m.bill.Enabled=text~='';m.lastText=text
+   local silenceHeight=silence and 15 or 0
+   m.silenceText.Visible=silence~=nil
+   m.silenceText.Text=silence=='explicit' and 'SILENCED' or (silence and 'POSSIBLY SILENCED' or '')
+   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,20+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
+   m.baseHeight=22+height+silenceHeight
+   m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence
   end
   appearance.apply(target,m)
-  if silence and target:IsA('Player') then
-   local root=adornee:FindFirstChild('HumanoidRootPart') or anchor
-   if not m.silenceBill or not m.silenceBill.Parent then
-    local b=new('BillboardGui',{Name='KittySilenceLabel',Adornee=root,Size=UDim2.fromOffset(168,22),StudsOffsetWorldSpace=Vector3.new(0,-3,0),AlwaysOnTop=true,LightInfluence=0,MaxDistance=math.huge},pg)
-    local t=new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('21152D'),BackgroundTransparency=.15,BorderSizePixel=0,TextColor3=rgb('E0B4FF'),TextStrokeTransparency=.6,TextSize=12,Font=Enum.Font.GothamBold},b);round(t,5)
-    m.silenceBill=b;m.silenceText=t
-   end
-   if m.silenceBill.Adornee~=root then m.silenceBill.Adornee=root end
-   local caption=silence=='explicit' and 'SILENCED' or 'POSSIBLY SILENCED'
-   if m.silenceText.Text~=caption then m.silenceText.Text=caption end
-  elseif m.silenceBill then m.silenceBill:Destroy();m.silenceBill=nil;m.silenceText=nil end
   local native=target:IsA('Player') and adornee:FindFirstChild('managedHighlight') or nil
   if native and (not native:IsA('Highlight') or not native.Enabled) then native=nil end
   if showFill and native and knownRole then
@@ -2275,9 +2272,9 @@ local function setupOverlay()
    if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color;m.empStroke.Color=color end
   elseif m.empMarker then m.empMarker:Destroy();m.empMarker=nil;m.empFill=nil;m.empStroke=nil end
   if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;m.lastColor=color end
-  if knownRole and target:IsA('Player') and (color==factionColors.mafia or color==factionColors.veil) then
+  if knownRole and target:IsA('Player') and (baseColor==factionColors.mafia or baseColor==factionColors.veil) then
    local rendered=m.native or m.highlight
-   reportRole((color==factionColors.mafia and 'mafia ' or 'veil ')..target.UserId,rendered and (rendered.Enabled and 'team fill enabled' or 'team fill disabled by game') or 'team fill unavailable')
+   reportRole((baseColor==factionColors.mafia and 'mafia ' or 'veil ')..target.UserId,rendered and (rendered.Enabled and 'team fill enabled' or 'team fill disabled by game') or 'team fill unavailable')
   end
  end
  local function anchorFor(o)
@@ -2450,7 +2447,7 @@ local function setupOverlay()
         notices:push('equip:'..plr.UserId..':'..notices.serialGun,'WEAPON DRAWN',notices:name(plr)..' pulled out a gun'..(target and (' towards '..notices:name(target)..' (estimated aim)') or ''),factionColors.mafia)
        end
       else notices.guns[plr]=nil end
-      local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={}
+      local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
       if notices.enabled then notices:roleToast(plr,known) end
       local weapon=weaponEvidence[plr]
       -- Weapon identity belongs to the player until the round is reset.
@@ -2458,15 +2455,16 @@ local function setupOverlay()
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
       if deduction and (not known or known=='veil') and (not hint or hint.id==deduction) then
+       effectiveRole=deduction
        table.insert(parts,(factions[deduction]=='veil' and 'VEIL | ' or 'MAFIA | ')..'LIKELY '..string.upper(deduction));color=factionColors[factions[deduction]]
       elseif weapon and not known and not (hint and hint.direct) then
        table.insert(parts,'MAFIA')
-       color=factionColors.mafia
+       color=factionColors.mafia;effectiveRole='mafia'
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
        local supported=(hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
        local prefix=hint.direct and '' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
-       color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]]
+       color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then table.insert(parts,role) end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
@@ -2505,9 +2503,10 @@ local function setupOverlay()
       local anchor=char:FindFirstChild('Head') or rootPart
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
+      local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
-      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence})
+      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey})
      end
      end)
      if not targetOk and os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP player] '..tostring(targetErr)) end
@@ -2543,7 +2542,7 @@ local function setupOverlay()
    local shade=v.shade and n<maxHighlights
    if shade then n+=1 end
    if shade or v.text~='' then
-    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence)
+    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence,v.roleColorKey)
     if ok then wanted[v.target]=true elseif os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP mark] '..tostring(err)) end
    end
   end
@@ -2736,6 +2735,276 @@ local function setupOverlay()
  bind(gui:GetPropertyChangedSignal('Enabled'),function() if not gui.Enabled then appearance.endDrag() end end)
  appearance.addSlider('playerFill','Player fill transparency',0,100)
  appearance.addSlider('medkitFill','Medkit fill transparency',0,100)
+ -- Role colors are presentation-only; keep base faction values for detection and priority.
+ do
+  local c=card('ESP','Role highlight colors','Enter any six-digit HEX color. Reset restores defaults.',282)
+  local editors={}
+  local function refresh(key)
+   local e=editors[key];if not e then return end
+   local hex=appearance.roleColors[key] or appearance.roleDefaults[key]
+   e.input.Text='#'..hex;e.swatch.BackgroundColor3=rgb(hex)
+  end
+  local function apply(key,raw)
+   local hex=type(raw)=='string' and raw:match('^%s*#?(%x%x%x%x%x%x)%s*
+ configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
+  if type(data)~='table' then return end
+  for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
+  for id,render in pairs(appearance.sliders) do
+   local value=data[id]
+   if value==nil and (id=='playerFill' or id=='medkitFill') and type(data.transparency)=='number' then value=data.transparency*100 end
+   local bounds=appearance.ranges[id]
+   if type(value)=='number' and value==value and value<math.huge and value>-math.huge then appearance[id]=math.floor(math.clamp(value,bounds[1],bounds[2])/5+.5)*5;render() end
+  end
+  sync();appearance.refresh()
+ end}
+ bind(gui.Destroying,function() stop();notices.enabled=false;notices:clear(false);if notices.layer then notices.layer:Destroy();notices.layer=nil;notices.holder=nil end end)
+ sync()
+end
+setupOverlay()
+
+local themeCard=card('Customize','Theme gallery','Select a preset. Black is the default.',235)
+local themeButtons={};local refreshPalette
+for i,name in ipairs(order) do local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
+ local b=button(themeCard,name,UDim2.new(col/3,12-col*4,0,60+row*33),UDim2.new(1/3,-16,0,28),function() theme=chosen;overrides={};refreshPalette() end);themeButtons[chosen]=b
+ local sw=new('Frame',{Position=UDim2.fromOffset(6,9),Size=UDim2.fromOffset(10,10),BackgroundColor3=themes[chosen].accent,BorderSizePixel=0},b);round(sw,5)
+end
+local studio=card('Customize','Custom colors','Select a menu element and enter any six-digit HEX color.',250)
+local roles={{'ink','Main text'},{'muted','Muted text'},{'accent','Accent'},{'shell','Window'},{'nav','Sidebar'},{'surface','Cards'},{'raised','Buttons'},{'selected','Selection'},{'line','Borders'}}
+local selectedRole='ink';local roleButtons={}
+local preview=new('Frame',{Position=UDim2.fromOffset(12,161),Size=UDim2.fromOffset(32,30),BorderSizePixel=0},studio);round(preview,6);outline(preview)
+local input=new('TextBox',{Position=UDim2.fromOffset(52,161),Size=UDim2.new(1,-156,0,30),Text='',PlaceholderText='#RRGGBB',ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=13,BorderSizePixel=0},studio);round(input,7);paint(input,'BackgroundColor3','raised');paint(input,'TextColor3','ink');paint(input,'PlaceholderColor3','muted')
+local status=label(studio,'',UDim2.fromOffset(12,195),UDim2.new(1,-24,0,20),'muted',11)
+local function refreshEditor() local c=p[selectedRole];preview.BackgroundColor3=c;input.Text=string.format('#%02X%02X%02X',math.floor(c.R*255+.5),math.floor(c.G*255+.5),math.floor(c.B*255+.5));status.Text=overrides[selectedRole] and 'Custom color' or 'Preset color';for k,b in pairs(roleButtons) do b.BackgroundColor3=p[k==selectedRole and 'selected' or 'raised'] end end
+for i,d in ipairs(roles) do local key,name=d[1],d[2];local col=(i-1)%3;local row=math.floor((i-1)/3);roleButtons[key]=button(studio,name,UDim2.new(col/3,12-col*4,0,60+row*32),UDim2.new(1/3,-16,0,27),function() selectedRole=key;refreshEditor() end) end
+local function apply() local h=input.Text:match('^%s*#?(%x%x%x%x%x%x)%s*$');if not h then status.Text='Enter six HEX digits';return end;overrides[selectedRole]=rgb(h);refreshPalette() end
+button(studio,'Apply',UDim2.new(1,-96,0,161),UDim2.fromOffset(84,30),apply);bind(input.FocusLost,function(enter) if enter then apply() end end)
+button(studio,'Reset selected',UDim2.fromOffset(12,218),UDim2.new(.5,-17,0,25),function() overrides[selectedRole]=nil;refreshPalette() end)
+button(studio,'Reset colors',UDim2.new(.5,5,0,218),UDim2.new(.5,-17,0,25),function() overrides={};refreshPalette() end)
+local edge=card('Customize','Borders','Adjust menu outline thickness.',100)
+local edgeLabel=label(edge,'1 px',UDim2.fromOffset(55,60),UDim2.fromOffset(80,27),'ink',12,true);edgeLabel.TextXAlignment=Enum.TextXAlignment.Center
+local function edgeUpdate() for i=#strokes,1,-1 do local s=strokes[i];if s.Parent then s.Thickness=borderWidth;s.Enabled=borderWidth>0 else table.remove(strokes,i) end end;edgeLabel.Text=string.format('%g px',borderWidth) end
+button(edge,'−',UDim2.fromOffset(12,60),UDim2.fromOffset(35,27),function() borderWidth=math.max(0,borderWidth-.5);edgeUpdate() end)
+button(edge,'+',UDim2.fromOffset(143,60),UDim2.fromOffset(35,27),function() borderWidth=math.min(4,borderWidth+.5);edgeUpdate() end)
+refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for i=#paints,1,-1 do if not paints[i][1].Parent then table.remove(paints,i) end end;for _,d in ipairs(paints) do d[1][d[2]]=p[d[3]] end;for k,b in pairs(tabs) do b.BackgroundColor3=p[k==selected and 'selected' or 'nav'] end;for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..' / MAFIA';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
+
+-- Configuration profile: local file storage when available, JSON otherwise.
+do
+ local http=game:GetService('HttpService')
+ local path='KittyVisionMafia.config.json'
+ local autoload=false;local saved=nil;local autoButton;local busy=false
+ local cfg=card('Config','Configuration','Save preferences and keybinds. Movement actions are never auto-armed.',135)
+ local transfer=card('Config','Import / export','Copy or paste a JSON profile if local file storage is unavailable.',140)
+ local text=new('TextBox',{Position=UDim2.fromOffset(12,57),Size=UDim2.new(1,-24,0,40),Text='',PlaceholderText='Profile JSON',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},transfer)
+ round(text,7);paint(text,'BackgroundColor3','raised');paint(text,'TextColor3','ink');paint(text,'PlaceholderColor3','muted')
+ local message=label(cfg,'',UDim2.fromOffset(12,108),UDim2.new(1,-24,0,20),'muted',11)
+ local function tell(t) if alive then message.Text=t end end
+ local function updateAuto() autoButton.Text='Auto-load: '..(autoload and 'ON' or 'OFF') end
+ local function snapshot()
+  local colors={};for k,v in pairs(overrides) do colors[k]={v.R,v.G,v.B} end
+  local data={version=1,autoload=autoload,appearance={theme=theme,colors=colors,border=borderWidth,zoom=zoom},settings={}}
+  for k,hook in pairs(configHooks) do data.settings[k]=hook.get() end
+  return data
+ end
+ local function decode(raw)
+  if type(raw)~='string' or #raw>65536 then return nil end
+  local ok,data=pcall(http.JSONDecode,http,raw)
+  if ok and type(data)=='table' and data.version==1 and type(data.settings)=='table' then return data end
+  return nil
+ end
+ local function readProfile()
+  if type(readfile)~='function' then return nil end
+  local ok,raw=pcall(readfile,path);return ok and decode(raw) or nil
+ end
+ local function persist(data)
+  local ok,raw=pcall(http.JSONEncode,http,data)
+  if not ok then tell('Could not encode configuration.');return false end
+  saved=data;text.Text=raw
+  if type(writefile)~='function' then tell('Session saved. Copy JSON for future sessions.');return false end
+  local written=pcall(writefile,path,raw)
+  tell(written and 'Configuration saved.' or 'File write failed. Copy JSON instead.')
+  return written
+ end
+ local function applyProfile(data)
+  if busy then return end;busy=true
+  local errors=0;local a=data.appearance
+  if type(a)=='table' then
+   if type(a.theme)=='string' and themes[a.theme] then theme=a.theme end
+   overrides={}
+   if type(a.colors)=='table' then for k,v in pairs(a.colors) do if p[k] and type(v)=='table' and type(v[1])=='number' and type(v[2])=='number' and type(v[3])=='number' and v[1]==v[1] and v[2]==v[2] and v[3]==v[3] then overrides[k]=Color3.new(math.clamp(v[1],0,1),math.clamp(v[2],0,1),math.clamp(v[3],0,1)) end end end
+   if type(a.border)=='number' and a.border==a.border then borderWidth=math.clamp(a.border,0,4) end
+   if type(a.zoom)=='number' and a.zoom==a.zoom then zoom=math.clamp(a.zoom,.6,1.4) end
+   refreshPalette();edgeUpdate();fit()
+  end
+  autoload=data.autoload==true;updateAuto()
+  for _,k in ipairs({'movement','esp','identity','disguise','emp','notifications'}) do
+   if data.settings[k]~=nil and configHooks[k] then local ok,err=pcall(configHooks[k].apply,data.settings[k]);if not ok then errors+=1;warn('[Kitty Config] '..k..': '..tostring(err)) end end
+  end
+  busy=false;tell(errors==0 and 'Configuration loaded.' or ('Loaded with '..errors..' setting errors.'))
+ end
+ button(cfg,'Save config',UDim2.fromOffset(12,56),UDim2.new(1/3,-12,0,34),function() if not busy then persist(snapshot()) end end)
+ button(cfg,'Load config',UDim2.new(1/3,4,0,56),UDim2.new(1/3,-12,0,34),function() local data=readProfile() or saved;if data then applyProfile(data) else tell('No saved configuration.') end end)
+ autoButton=button(cfg,'Auto-load: OFF',UDim2.new(2/3,-4,0,56),UDim2.new(1/3,-8,0,34),function()
+  if busy then return end;autoload=not autoload;updateAuto();local data=readProfile() or saved or snapshot();data.autoload=autoload;persist(data)
+ end)
+ button(transfer,'Export JSON',UDim2.fromOffset(12,103),UDim2.new(.5,-18,0,27),function() local ok,raw=pcall(http.JSONEncode,http,snapshot());if ok then text.Text=raw;tell('JSON ready to copy.') end end)
+ button(transfer,'Import JSON',UDim2.new(.5,6,0,103),UDim2.new(.5,-18,0,27),function() local data=decode(text.Text);if data then applyProfile(data) else tell('Invalid configuration JSON.') end end)
+ saved=readProfile()
+ if saved then autoload=saved.autoload==true;updateAuto();if autoload then task.defer(function() if alive then applyProfile(saved) end end) end
+ elseif type(writefile)~='function' or type(readfile)~='function' then tell('Local storage unavailable; use JSON import/export.') end
+end
+-- Search is a lightweight index of static feature cards, not a per-frame scan.
+do
+ searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search all features...',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
+ round(searchUI.box,7);paint(searchUI.box,'BackgroundColor3','raised');paint(searchUI.box,'TextColor3','ink');paint(searchUI.box,'PlaceholderColor3','muted')
+ title.Size=UDim2.new(1,-322,0,32)
+ local results=frame(scroll,UDim2.fromOffset(0,0),UDim2.new(1,-8,0,60),'surface',12);outline(results);results.LayoutOrder=0;results.Visible=false;searchUI.frame=results
+ local info=label(results,'Search results',UDim2.fromOffset(12,9),UDim2.new(1,-24,0,22),'muted',12,true)
+ local index={};local previous='ESP'
+ for _,entry in ipairs(cards) do
+  local tab,c,name,desc=entry[1],entry[2],entry[3],entry[4]
+  local keywords={tab,name,desc}
+  for _,obj in ipairs(c:GetChildren()) do if obj:IsA('TextButton') or obj:IsA('TextLabel') or obj:IsA('TextBox') then table.insert(keywords,obj:IsA('TextBox') and obj.PlaceholderText or obj.Text) end end
+  local record={entry=entry,keywords=table.concat(keywords,' '):lower()}
+  record.button=button(results,tab..'  /  '..(name~='' and name or 'Settings'),UDim2.fromOffset(12,40),UDim2.new(1,-24,0,30),function()
+   selectTab(tab);local offset=0
+   for _,row in ipairs(cards) do if row==entry then break elseif row[1]==tab then offset+=row[2].Size.Y.Offset+9 end end
+   scroll.CanvasPosition=Vector2.new(0,math.max(0,offset))
+  end)
+  record.button.Visible=false;table.insert(index,record)
+ end
+ bind(searchUI.box:GetPropertyChangedSignal('Text'),function()
+  local q=searchUI.box.Text:lower():match('^%s*(.-)%s*$')
+  if q=='' then if selected=='Search' then selectTab(previous) end;return end
+  if selected~='Search' then previous=selected end
+  local count=0
+  for _,record in ipairs(index) do
+   local match=true;for word in q:gmatch('%S+') do if not record.keywords:find(word,1,true) then match=false;break end end
+   record.button.Visible=match;if match then count+=1;record.button.Position=UDim2.fromOffset(12,36+(count-1)*36) end
+  end
+  info.Text=count==0 and 'No matching features' or (tostring(count)..' matching features')
+  results.Size=UDim2.new(1,-8,0,math.max(60,42+count*36))
+  selectTab('Search');sub.Text='Select a result to open its setting.'
+ end)
+end
+
+local drag
+bind(top.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag={i.Position,root.Position} end end)
+bind(UIS.InputChanged,function(i) if drag and i.UserInputType==Enum.UserInputType.MouseMovement then local d=i.Position-drag[1];local o=drag[2];root.Position=UDim2.new(o.X.Scale,o.X.Offset+d.X,o.Y.Scale,o.Y.Offset+d.Y) end end)
+bind(UIS.InputEnded,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 and drag then drag=nil;fit() end end)
+-- Share one cursor owner between the menu and armed click teleport.
+-- Restore the original state only when both are inactive.
+do
+ local run=game:GetService('RunService')
+ local guiService=game:GetService('GuiService')
+ local stepName='KittyMafiaMenuCursor'
+ local saved=nil
+ local stale=pg:FindFirstChild('KittyMafiaCursorLayer');if stale then stale:Destroy() end
+ local cursorLayer=new('ScreenGui',{Name='KittyMafiaCursorLayer',Enabled=false,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
+ -- A visible modal button also prevents the default Roblox camera from
+ -- recapturing the mouse. Keep its hit region outside the playable area.
+ new('TextButton',{Name='CursorModal',Size=UDim2.fromOffset(1,1),Position=UDim2.fromOffset(-4,-4),BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=false,Selectable=false,Modal=true},cursorLayer)
+ local fallback=new('TextLabel',{Name='MenuCursorFallback',Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,Text='↖',TextSize=24,Font=Enum.Font.GothamBold,TextColor3=Color3.new(1,1,1),TextStrokeTransparency=0,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Active=false,Selectable=false,Visible=false,ZIndex=100},cursorLayer)
+ local function prepareCursor()
+  if not saved then saved={behavior=UIS.MouseBehavior,icon=UIS.MouseIconEnabled} end
+ end
+ local function applyCursor()
+  if not alive or not (gui.Enabled or cursorOwner.teleport) or not saved then return end
+  if guiService.MenuIsOpen then fallback.Visible=false;cursorLayer.Enabled=false;return end
+  if not cursorLayer.Enabled then cursorLayer.Enabled=true end
+  if UIS.MouseBehavior~=Enum.MouseBehavior.Default then
+   if saved.behavior==Enum.MouseBehavior.Default then saved.icon=UIS.MouseIconEnabled end
+   saved.behavior=UIS.MouseBehavior
+   UIS.MouseBehavior=Enum.MouseBehavior.Default
+  end
+  -- Never override MouseIconEnabled: the native cursor controller owns it.
+  -- Draw our own pointer only if neither native pointer is visible.
+  local native=pg:FindFirstChild('CustomCursorGui')
+  local nativePointer=native and native:IsA('ScreenGui') and native.Enabled and native:FindFirstChild('Cursor')
+  fallback.Visible=not UIS.MouseIconEnabled and not (nativePointer and nativePointer:IsA('GuiObject') and nativePointer.Visible)
+  if fallback.Visible then
+   local pos=UIS:GetMouseLocation()
+   fallback.Position=UDim2.fromOffset(pos.X,pos.Y)
+  end
+ end
+ local bound=false
+ local function releaseCursor()
+  if bound then run:UnbindFromRenderStep(stepName);bound=false end
+  local previous=saved;saved=nil;drag=nil;fallback.Visible=false;cursorLayer.Enabled=false
+  -- Respect a native camera/menu that has already chosen a new mouse state.
+  if previous and not guiService.MenuIsOpen then
+   if UIS.MouseBehavior==Enum.MouseBehavior.Default then UIS.MouseBehavior=previous.behavior end
+   if previous.behavior~=Enum.MouseBehavior.Default and UIS.MouseBehavior==previous.behavior then UIS.MouseIconEnabled=previous.icon end
+  end
+ end
+ local function syncCursor()
+  if (gui.Enabled or cursorOwner.teleport) and alive then
+   prepareCursor()
+   if bound then return end
+   applyCursor()
+   run:BindToRenderStep(stepName,Enum.RenderPriority.Last.Value+1,applyCursor);bound=true
+  else releaseCursor() end
+ end
+ local function openMenu()
+  prepareCursor() -- capture before any visible modal can release the game camera
+  gui.Enabled=true
+  syncCursor()
+ end
+ cursorOwner.sync=syncCursor
+ bind(gui:GetPropertyChangedSignal('Enabled'),function()
+  if not gui.Enabled then
+   drag=nil
+   local focused=UIS:GetFocusedTextBox()
+   if focused and focused:IsDescendantOf(gui) then focused:ReleaseFocus() end
+  end
+  syncCursor()
+ end)
+ bind(UIS.InputBegan,function(i)
+  if i.KeyCode~=Enum.KeyCode.RightShift or UIS:GetFocusedTextBox() then return end
+  if gui.Enabled then gui.Enabled=false else openMenu();fit() end
+ end)
+ gui.Destroying:Connect(function()
+  cursorOwner.sync=nil;cursorOwner.teleport=false;releaseCursor();cursorLayer:Destroy()
+ end)
+ openMenu()
+end
+local cameraConnection
+local function watchCamera() if cameraConnection then cameraConnection:Disconnect() end;local camera=workspace.CurrentCamera;if camera then cameraConnection=camera:GetPropertyChangedSignal('ViewportSize'):Connect(fit) end;fit() end
+bind(workspace:GetPropertyChangedSignal('CurrentCamera'),watchCamera)
+gui.Destroying:Connect(function()
+ alive=false;autoEnabled=false;generation+=1;releaseEmpSetting()
+ if cameraConnection then disconnect(cameraConnection) end
+ for _,group in ipairs({connections,shopSubscriptions,roundSubscriptions,rowConnections,pickerConnections,catalogConnections}) do for _,c in ipairs(group) do disconnect(c) end end
+end)
+refreshPalette();selectTab('ESP');watchCamera()
+)
+   if not hex then refresh(key);return end
+   hex=hex:upper()
+   if hex==appearance.roleDefaults[key] then appearance.roleColors[key]=nil;appearance.roleRGB[key]=nil
+   else appearance.roleColors[key]=hex;appearance.roleRGB[key]=rgb(hex) end
+   refresh(key)
+  end
+  for index,spec in ipairs({{'mafia','Mafia'},{'vigilante','Vigilante'},{'veil','Veil'},{'doctor','Doctor'},{'janitor','Janitor'}}) do
+   local key,name=spec[1],spec[2];local y=64+(index-1)*35
+   label(c,name,UDim2.fromOffset(12,y),UDim2.fromOffset(100,27),'ink',13,true)
+   local swatch=new('Frame',{Position=UDim2.fromOffset(112,y+3),Size=UDim2.fromOffset(23,23),BorderSizePixel=0},c);round(swatch,5);outline(swatch)
+   local input=new('TextBox',{Position=UDim2.fromOffset(142,y),Size=UDim2.new(1,-285,0,27),Text='',ClearTextOnFocus=false,Font=Enum.Font.Code,TextSize=13,BorderSizePixel=0},c);round(input,6);paint(input,'TextColor3','ink');paint(input,'BackgroundColor3','raised')
+   editors[key]={input=input,swatch=swatch}
+   button(c,'Apply',UDim2.new(1,-136,0,y),UDim2.fromOffset(58,27),function() apply(key,input.Text) end)
+   button(c,'Reset',UDim2.new(1,-71,0,y),UDim2.fromOffset(59,27),function() apply(key,appearance.roleDefaults[key]) end)
+   bind(input.FocusLost,function(enter) if enter then apply(key,input.Text) end end)
+   refresh(key)
+  end
+  button(c,'Reset all role colors',UDim2.fromOffset(12,242),UDim2.new(1,-24,0,28),function()
+   for key,hex in pairs(appearance.roleDefaults) do apply(key,hex) end
+  end)
+  configHooks.roleColors={get=function() return table.clone(appearance.roleColors) end,apply=function(data)
+   if type(data)~='table' then return end
+   for key,hex in pairs(appearance.roleDefaults) do
+    apply(key,hex)
+    if type(data[key])=='string' then apply(key,data[key]) end
+   end
+  end}
+ end
  -- Team channel evidence remains enabled; no separate UI switch.
  configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
   if type(data)~='table' then return end
