@@ -1,5 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
--- V16.43: faction-aware door clues, overhead silence status and configurable role highlight colors.
+-- V16.43: faction-aware door and repeated poison clues, overhead silence status and configurable role highlight colors.
 -- V16.42: Mafia lighting options, cursor release and automatic player silence labels.
 -- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
@@ -1392,6 +1392,7 @@ local function setupOverlay()
   notices.lastActionToast=now;notices:push('doctor-empty:'..tostring(now),'DOCTOR HEAL RETURN',message,doctorColor)
  end
  local function clearRoleData()
+  appearance.poisonEpoch=(appearance.poisonEpoch or 0)+1
   table.clear(teamRoles);teamFaction=nil;table.clear(ownTeamRoles);ownTeamRequest.revision+=1;ownTeamRequest.last=-math.huge;ownTeamRequest.busy=false;ownTeamRequest.role=nil;table.clear(nativeRoleState);table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence);table.clear(doorPositions);notices:clear(true)
  end
  local function stopDoors()
@@ -2178,6 +2179,87 @@ local function setupOverlay()
   for _,folder in ipairs(map:GetChildren()) do
    if names[folder.Name] then for _,o in ipairs(folder:GetDescendants()) do watch(o) end end
   end
+  -- Config describes dropping a potion followed by releasing its gas, but does not
+  -- document replicated object names. Exact aliases below are a conservative
+  -- compatibility fallback: never treat poison exposure, arbitrary particles or
+  -- mere proximity as a completed placement.
+  local poisonNames={poisonpotion='drop',poisonflask='drop',placedpoisonpotion='drop',poisonergas='gas',poisongas='gas',poisoncloud='gas',poisonpuddle='gas'}
+  local pending,completed={},{}
+  local poisonSeen=setmetatable({},{__mode='k'})
+  local poisonEpoch=appearance.poisonEpoch or 0
+  local function poisonObject(o)
+   if not (o:IsA('Model') or o:IsA('BasePart')) then return end
+   local kind=poisonNames[o.Name:lower():gsub('[%s_%-]','')]
+   if not kind then return end
+   if o:IsA('Model') and not o:FindFirstChildWhichIsA('BasePart',true) then return end
+   local parent=o.Parent
+   while parent and parent~=map and parent~=workspace do
+    if poisonNames[parent.Name:lower():gsub('[%s_%-]','')] then return end
+    if parent:IsA('Model') and Players:GetPlayerFromCharacter(parent) then return end
+    parent=parent.Parent
+   end
+   if poisonSeen[o] then return end
+   poisonSeen[o]=true
+   if not alive or not opts.players then return end
+   local ready,_,phase=readRound();if not ready or phase~='Night' then return end
+   local epochNow=appearance.poisonEpoch or 0
+   if poisonEpoch~=epochNow then table.clear(pending);table.clear(completed);poisonEpoch=epochNow end
+   local now=os.clock()
+   for i=#pending,1,-1 do if now-pending[i].time>30 then table.remove(pending,i) end end
+   local pos=o:GetPivot().Position
+   if kind=='drop' then
+    local list=Players:GetPlayers();local counts,own=roleContext(list)
+    local actor,character;local goodCount=0;local ambiguous=false
+    for _,p in ipairs(list) do
+     local root,c=livingRoot(p)
+     if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') then
+      local distance=(root.Position-pos).Magnitude
+      local recent=doorPositions[p]
+      if recent and recent.character==c and now-recent.time<=.85 then distance=math.min(distance,(recent.position-pos).Magnitude) end
+      if distance<=7 then
+       local label,_,known=roleFor(p,counts,own)
+       if p==player then known=own;label=nil end
+       local side=factions[known] or channelEvidence[p.UserId]
+       if (side=='veil' or label=='VEIL') and (not known or known=='veil' or known=='poisoner') then
+        if actor or p==player then ambiguous=true else actor=p;character=c end
+       elseif side=='town' then goodCount+=1
+       else ambiguous=true end
+      end
+     end
+    end
+    if not actor or ambiguous or goodCount>1 then return end
+    for _,record in ipairs(pending) do if (record.position-pos).Magnitude<=3 and now-record.time<1.2 then return end end
+    if #pending>=20 then table.remove(pending,1) end
+    table.insert(pending,{actor=actor,character=character,position=pos,time=now,phaseEpoch=poisonEpoch})
+   else
+    local index,record
+    for i,drop in ipairs(pending) do
+     if drop.phaseEpoch==poisonEpoch and (drop.position-pos).Magnitude<=8 then
+      if record then return end
+      index=i;record=drop
+     end
+    end
+    if not record then return end
+    table.remove(pending,index)
+    local actor=record.actor
+    if actor.Character~=record.character or actor.Parent~=Players then return end
+    local tally=completed[actor]
+    if not tally or tally.character~=record.character then tally={character=record.character,count=0};completed[actor]=tally end
+    tally.count+=1
+    if tally.count>=2 then
+     local list=Players:GetPlayers();local counts,own=roleContext(list)
+     local _,_,known=roleFor(actor,counts,own)
+     if known and known~='veil' and known~='poisoner' then return end
+     evidence(actor,'poisoner',counts,own)
+     local hint=inferred[actor]
+     if hint and hint.id=='poisoner' and hint.character==record.character and not hint.direct then hint.count=math.max(hint.count,tally.count) end
+    end
+   end
+  end
+  table.insert(doorFolderHooks,workspace.DescendantAdded:Connect(function(o)
+   if not poisonNames[o.Name:lower():gsub('[%s_%-]','')] then return end
+   task.defer(function() if alive and doorFolder==map and o:IsDescendantOf(workspace) then pcall(poisonObject,o) end end)
+  end))
   table.insert(doorFolderHooks,map.DescendantAdded:Connect(function(o) watch(o);if o.Parent and o.Name=='Base' then watch(o.Parent) end end))
   table.insert(doorFolderHooks,map.DescendantRemoving:Connect(function(o) if doorHooks[o] then disconnect(doorHooks[o]);doorHooks[o]=nil end;recentLocks[o]=nil end))
  end
