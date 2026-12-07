@@ -1,3 +1,4 @@
+-- ORONA V91: ROSE ECLIPSE - tabbed dashboard, global search, live metrics and appearance preferences.
 -- ORONA V90: compact auto-height perk overlay and configurable free-cursor hotkey.
 -- ORONA V89: translucent perk overlay with smooth full-color hover; preserves tooltips and loadout logic.
 -- ORONA V88: public perk-reference summaries for hover tooltips; prefer actual game descriptions.
@@ -9930,6 +9931,7 @@ end)
 -- ======== END V47 CATGIRL ========
 
 function H.fitMenuToScreen()
+    if H.dashboard and H.dashboard.ready then H.dashboard.fit();return end
     if unloaded or not H.menuUIScale.Parent then return end
     local camera=workspace.CurrentCamera
     if not camera then return end
@@ -10000,7 +10002,8 @@ local function spawnRain()
 if unloaded or not menuOpen or not S.Rain or particles>=7 then return end
 particles+=1
 local size=RNG:NextInteger(15,22)
-local x=RNG:NextInteger(9,310)
+local width=(H.dashboard and H.dashboard.ready) and 146 or 310
+local x=RNG:NextInteger(9,width)
 local drop=H.new("Frame",{Size=UDim2.fromOffset(size,size),
 Position=UDim2.fromOffset(x,-30),
 BackgroundTransparency=1,ZIndex=4},rainLayer)
@@ -10013,7 +10016,7 @@ UDim2.fromScale(0,0),UDim2.fromScale(1,1))
 star.ZIndex=4
 end
 local fall=H.tween(drop,{Position=UDim2.fromOffset(
-math.clamp(x+RNG:NextInteger(-35,35),5,315),640),
+math.clamp(x+RNG:NextInteger(-35,35),5,width+5),640),
 Rotation=RNG:NextInteger(-25,25)},RNG:NextNumber(4,6))
 fall.Completed:Once(function()
 if drop.Parent then drop:Destroy() end
@@ -11078,6 +11081,7 @@ local bowJewel=H.new('Frame',{Position=UDim2.fromOffset(11,11),
 H.round(bowJewel,6)
 local updateStatus
 H.optionSetters={}
+H.dashboardControls={}
 -- Integrated Streamer Mode for THIS Orona version. Normal Discord/OBS
 -- capture sees the same rendered Roblox picture; hide ESP locally to
 -- remove it from the capture. User ESP preferences are never altered.
@@ -11236,6 +11240,7 @@ local dot=H.new("Frame",{Size=UDim2.fromOffset(17,17),
 Position=S[key] and UDim2.fromOffset(26,3) or UDim2.fromOffset(3,3),
 BackgroundColor3=C.white,BorderSizePixel=0,ZIndex=z+2},button)
 H.round(dot,12)
+H.dashboardControls[key]={row=row,label=txt,button=button}
 local function flip()
 if unloaded then return end
 local value=not S[key]
@@ -11301,6 +11306,7 @@ do
         Size=UDim2.new(1,-30,0,67),BackgroundColor3=C.cream,
         BorderSizePixel=0,ZIndex=25},sidePanel)
     H.round(card,10);H.stroke(card,C.pink,1)
+    H.dashboardControls.ping=card
     local heading=H.label(card,'Ping: -- ms',12,C.dark,
         UDim2.fromOffset(9,2),UDim2.new(1,-88,0,23))
     heading.TextXAlignment=Enum.TextXAlignment.Left;heading.ZIndex=26
@@ -11334,7 +11340,7 @@ do
     q.updatePingUI()
     task.spawn(function()
         while not unloaded do
-            if sidePanel.Visible then q.updatePingUI() end
+            if menuOpen and (sidePanel.Visible or (H.dashboard and H.dashboard.ready)) then q.updatePingUI() end
             task.wait(.5)
         end
     end)
@@ -11395,6 +11401,7 @@ do
         Font=Enum.Font.GothamBold,TextSize=11,AutoButtonColor=false,ZIndex=26
     },sidePanel)
     H.round(keyButton,10);H.stroke(keyButton,C.pink,1)
+    H.dashboardControls.teleport={toggle=tp,key=keyButton}
     local function updateTP()
         tp.Text='Click Teleport  •  '..(m.tpEnabled and 'ON' or 'OFF')
         tp.BackgroundColor3=m.tpEnabled and C.soft or C.cream
@@ -11427,6 +11434,7 @@ do
         BackgroundColor3=C.cream,BorderSizePixel=0,ZIndex=25
     },sidePanel)
     H.round(speedRow,10);H.stroke(speedRow,C.pink,1)
+    H.dashboardControls.speed=speedRow
     local value=H.label(speedRow,'WalkSpeed: 16',12,C.dark,
         UDim2.fromOffset(10,1),UDim2.new(1,-87,0,22))
     value.TextXAlignment=Enum.TextXAlignment.Left;value.ZIndex=26
@@ -11470,7 +11478,7 @@ do
     H.con(track.InputBegan,startDrag)
     H.con(knob.InputBegan,startDrag)
     H.con(UIS.InputChanged,function(input)
-        if m.dragging and menuOpen and sidePanel.Visible and
+        if m.dragging and menuOpen and (sidePanel.Visible or (H.dashboard and H.dashboard.ready)) and
             input.UserInputType==Enum.UserInputType.MouseMovement then
             setSpeed(input.Position.X)
         end
@@ -11671,6 +11679,7 @@ do
         AutoButtonColor=false,BorderSizePixel=0,ZIndex=25
     },sidePanel)
     H.round(toggle,10);H.stroke(toggle,C.pink,1)
+    H.dashboardControls.perks=toggle
     local function clear()
         tooltip.Visible=false
         for object,entry in pairs(v.fadeTargets) do
@@ -12003,6 +12012,7 @@ do
         TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
         BorderSizePixel=0,AutoButtonColor=false,ZIndex=26},sidePanel)
     H.round(bind,10);H.stroke(bind,C.pink,1)
+    H.dashboardControls.cursor={toggle=toggle,key=bind}
     function m.refresh()
         toggle.Text='Mouse Unlock  •  '..(m.active and 'FREE' or S.MouseUnlock and 'ON' or 'OFF')
         toggle.BackgroundColor3=S.MouseUnlock and C.soft or C.cream
@@ -12079,6 +12089,7 @@ local bindRow=H.new('Frame',{
     BackgroundColor3=C.cream,BorderSizePixel=0,ZIndex=8
 },panel)
 H.round(bindRow,10)
+H.dashboardControls.moonKey=bindRow
 local bindLabel=H.label(bindRow,'✿ Moonwalk Key',12,C.dark,
     UDim2.fromOffset(10,0),UDim2.new(1,-128,1,0))
 bindLabel.TextXAlignment=Enum.TextXAlignment.Left
@@ -12896,6 +12907,7 @@ do
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
             parryPing={auto=H.parry.autoPing,trim=H.parry.pingOffsetMs},
             mouseUnlockKey=H.freeMouse.key.Name,
+            dashboard=H.dashboard and H.dashboard.ready and {theme=H.dashboard.theme,zoom=H.dashboard.zoom} or nil,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
             moon={bodyTurnDegrees=H.mw.bodyTurnDegrees,
                 sideWeight=H.mw.sideWeight,backwardWeight=H.mw.backwardWeight,
@@ -12972,6 +12984,10 @@ do
                 workspace.CurrentCamera.FieldOfView=H.startingFOV
             end
             H.updateFovVisual()
+        end
+        if type(data.dashboard)=='table' and H.dashboard and H.dashboard.ready then
+            if type(data.dashboard.theme)=='string' then H.dashboard.setTheme(data.dashboard.theme) end
+            if type(data.dashboard.zoom)=='number' then H.dashboard.setZoom(data.dashboard.zoom) end
         end
         if type(data.switches)=='table' then
             for key,desired in pairs(data.switches) do
@@ -13100,6 +13116,7 @@ do
         UDim2.fromOffset(18,462),UDim2.fromOffset(291,40))
     status.ZIndex=58
     status.TextWrapped=true
+    H.dashboardControls.config={name=nameBox,save=save,load=load,delete=delete,auto=autoButton,list=list,status=status,caption=listCaption}
     local function report(message)
         status.Text=message
     end
@@ -13817,6 +13834,7 @@ local function setMenu(value)
     end
     menuOpen=value
     main.Visible=value
+    if value and H.dashboard and H.dashboard.ready then H.dashboard.fit() end
     reopenButton.Visible=not value
     if value then
         modal.Visible=true
@@ -14315,12 +14333,360 @@ for root in pairs(genBars) do
 end
 end
 end)
+
+-- ===== V91 / ROSE ECLIPSE: PRESENTATION LAYER =====
+function H.installDashboard()
+    local d={theme='Eclipse',zoom=1,tab='Overview',items={},nav={},paints={},undo={},links={},ready=false}
+    H.dashboard=d
+    local refs=H.dashboardControls
+    for _,key in ipairs({'Players','Hooks','Generators','Pallets','Vaults','AutoGen','Moonwalk','Streamer',
+        'Kitties','Rain','ExitGates','Traps','AutoParry','Pumpkins','Aimlock','GunAimlock','ping',
+        'teleport','speed','perks','cursor','moonKey','config'}) do
+        assert(refs[key],'Missing dashboard control: '..key)
+    end
+    local themes={
+        Eclipse={shell=Color3.fromRGB(24,18,31),nav=Color3.fromRGB(35,25,45),surface=Color3.fromRGB(45,34,56),
+            raised=Color3.fromRGB(58,43,70),line=Color3.fromRGB(82,56,94),ink=Color3.fromRGB(255,235,248),
+            muted=Color3.fromRGB(199,167,203),accent=Color3.fromRGB(255,125,192),selected=Color3.fromRGB(85,45,79)},
+        Pearl={shell=Color3.fromRGB(255,238,247),nav=Color3.fromRGB(249,221,240),surface=Color3.fromRGB(255,249,253),
+            raised=Color3.fromRGB(248,229,242),line=Color3.fromRGB(224,175,211),ink=Color3.fromRGB(88,43,77),
+            muted=Color3.fromRGB(137,89,126),accent=Color3.fromRGB(190,45,120),selected=Color3.fromRGB(255,195,227)}
+    }
+    d.palette=themes.Eclipse
+    local function change(obj,prop,value)
+        local old=obj[prop]
+        d.undo[#d.undo+1]=function() obj[prop]=old end
+        obj[prop]=value
+    end
+    local function link(signal,fn)
+        local c=H.con(signal,fn)
+        d.links[#d.links+1]=c
+        return c
+    end
+    local function paint(obj,prop,role,existing)
+        if existing then change(obj,prop,d.palette[role]) else obj[prop]=d.palette[role] end
+        d.paints[#d.paints+1]={obj=obj,prop=prop,role=role}
+    end
+    local function frame(parent,name,pos,size,role,radius,z)
+        local o=H.new('Frame',{Name=name,Position=pos,Size=size,BackgroundColor3=d.palette[role],
+            BorderSizePixel=0,ZIndex=z or 5},parent)
+        paint(o,'BackgroundColor3',role)
+        if radius then H.round(o,radius) end
+        return o
+    end
+    local function outline(o,role)
+        local b=H.stroke(o,d.palette[role],1)
+        b.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+        paint(b,'Color',role)
+    end
+    local function label(parent,t,sz,pos,size,role,bold,z)
+        local o=H.label(parent,t,sz,d.palette[role],pos,size)
+        o.TextXAlignment=Enum.TextXAlignment.Left
+        o.Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham
+        o.ZIndex=z or 8
+        paint(o,'TextColor3',role)
+        return o
+    end
+    local function button(parent,t,pos,size,role,fn,z)
+        local o=H.new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,
+            TextColor3=d.palette.ink,BackgroundColor3=d.palette[role],BorderSizePixel=0,
+            AutoButtonColor=true,ZIndex=z or 9},parent)
+        H.round(o,9);paint(o,'TextColor3','ink');paint(o,'BackgroundColor3',role)
+        if fn then link(o.Activated,fn) end
+        return o
+    end
+    local function adopt(o,parent,pos,size)
+        assert(o and o:IsA('GuiObject'),'Missing control')
+        change(o,'Parent',parent);change(o,'Position',pos);change(o,'Size',size)
+        if not o.Visible then change(o,'Visible',true) end
+    end
+    local oldChildren=main:GetChildren()
+    local shell=frame(main,'RoseEclipseDashboard',UDim2.fromScale(0,0),UDim2.fromScale(1,1),'shell',18,6)
+    d.root=shell;shell.ClipsDescendants=true;outline(shell,'line')
+    local nav=frame(shell,'Sidebar',UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14,7)
+    outline(nav,'line')
+    frame(nav,'Accent',UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2,8)
+    local art=H.v54HeaderIcon or H.v52Status or H.statusArtV49 or catgirlImage
+    if art then
+        local portrait=H.new('ImageLabel',{Position=UDim2.fromOffset(12,25),Size=UDim2.fromOffset(44,44),
+            Image=art,ScaleType=Enum.ScaleType.Crop,BackgroundColor3=d.palette.raised,BorderSizePixel=0,ZIndex=9},nav)
+        H.round(portrait,11);outline(portrait,'line');paint(portrait,'BackgroundColor3','raised')
+    else
+        label(nav,'♡',30,UDim2.fromOffset(17,25),UDim2.fromOffset(44,44),'accent',true)
+    end
+    label(nav,'KITTY VISION',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
+    label(nav,'ROSE ECLIPSE',9,UDim2.fromOffset(64,47),UDim2.fromOffset(102,16),'accent',true)
+    label(nav,'WORKSPACE',10,UDim2.fromOffset(14,82),UDim2.fromOffset(142,20),'muted',true)
+    local defs={{'Overview','01','Session dashboard'},{'Visuals','02','Players and objectives'},
+        {'Combat','03','Existing combat controls'},{'Movement','04','Camera and movement'},
+        {'Interface','05','Display and cursor'},{'Profiles','06','Saved configurations'}}
+    local top=frame(shell,'TitleBar',UDim2.fromOffset(194,10),UDim2.new(1,-204,0,74),'surface',14,7)
+    outline(top,'line');top.Active=true
+    local pageTitle=label(top,'Overview',24,UDim2.fromOffset(15,8),UDim2.new(1,-110,0,31),'ink',true)
+    local pageSub=label(top,'Session dashboard',11,UDim2.fromOffset(16,43),UDim2.new(1,-110,0,20),'muted')
+    button(top,'×',UDim2.new(1,-43,0,15),UDim2.fromOffset(30,30),'raised',function() setMenu(false) end).TextSize=20
+    button(top,'◎',UDim2.new(1,-80,0,15),UDim2.fromOffset(30,30),'raised',function()
+        main.Position=UDim2.fromScale(.5,.5);if d.ready then d.fit() end
+    end).TextSize=19
+    local search=H.new('TextBox',{Name='GlobalSearch',Position=UDim2.fromOffset(194,94),
+        Size=UDim2.new(1,-248,0,36),Text='',PlaceholderText='Search all settings...',
+        ClearTextOnFocus=false,TextColor3=d.palette.ink,PlaceholderColor3=d.palette.muted,
+        BackgroundColor3=d.palette.surface,TextSize=13,Font=Enum.Font.Gotham,
+        TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0,ZIndex=8},shell)
+    H.round(search,9);outline(search,'line');paint(search,'TextColor3','ink')
+    paint(search,'PlaceholderColor3','muted');paint(search,'BackgroundColor3','surface')
+    H.new('UIPadding',{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,8)},search)
+    button(shell,'×',UDim2.new(1,-44,0,94),UDim2.fromOffset(34,36),'raised',function() search.Text='' end).TextSize=18
+    local scroll=H.new('ScrollingFrame',{Name='DashboardContent',Position=UDim2.fromOffset(194,141),
+        Size=UDim2.new(1,-204,1,-183),BackgroundTransparency=1,BorderSizePixel=0,
+        CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4,ScrollBarImageColor3=d.palette.accent,
+        ScrollingDirection=Enum.ScrollingDirection.Y,ZIndex=7},shell)
+    paint(scroll,'ScrollBarImageColor3','accent')
+    local layout=H.new('UIListLayout',{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    local function syncCanvas() scroll.CanvasSize=UDim2.fromOffset(0,math.ceil(layout.AbsoluteContentSize.Y)+8) end
+    link(layout:GetPropertyChangedSignal('AbsoluteContentSize'),syncCanvas)
+    local bottom=frame(shell,'Footer',UDim2.new(0,194,1,-34),UDim2.new(1,-204,0,24),'nav',7,7)
+    local footer=label(bottom,'RSHIFT Menu / RCTRL Streamer',10,UDim2.fromOffset(9,0),UDim2.new(1,-18,1,0),'muted')
+    local navState=label(nav,'SESSION READY',10,UDim2.fromOffset(14,458),UDim2.fromOffset(142,20),'accent',true)
+    local navCount=label(nav,'0 features enabled',11,UDim2.fromOffset(14,479),UDim2.fromOffset(142,21),'muted')
+    local themeBadge=label(nav,'V91 / ECLIPSE',10,UDim2.new(0,14,1,-31),UDim2.fromOffset(142,20),'muted',true)
+    local function item(tab,title,keywords,height)
+        local card=frame(scroll,'Card_'..title:gsub('%W',''),UDim2.fromOffset(0,0),UDim2.new(1,-8,0,height),'surface',12,8)
+        outline(card,'line');card.LayoutOrder=#d.items+1
+        d.items[#d.items+1]={tab=tab,keywords=(title..' '..keywords..' '..tab):lower(),card=card}
+        return card
+    end
+    local function section(tab,title,desc,height)
+        local card=item(tab,title,desc,height)
+        label(card,title,15,UDim2.fromOffset(12,8),UDim2.new(1,-24,0,21),'ink',true)
+        label(card,desc,11,UDim2.fromOffset(12,31),UDim2.new(1,-24,0,20),'muted')
+        return card
+    end
+    local function toggleCard(tab,key,title,desc)
+        local ref=refs[key]
+        local card=item(tab,title,desc,56)
+        local row=ref.row
+        adopt(row,card,UDim2.fromOffset(0,0),UDim2.fromScale(1,1))
+        paint(row,'BackgroundColor3','surface',true)
+        for _,o in ipairs(row:GetChildren()) do
+            if o:IsA('UIGradient') then change(o,'Enabled',false)
+            elseif o:IsA('UIStroke') then change(o,'Transparency',1)
+            elseif o:IsA('Frame') then change(o,'Visible',false) end
+        end
+        change(ref.label,'Position',UDim2.fromOffset(13,5))
+        change(ref.label,'Size',UDim2.new(1,-84,0,24))
+        change(ref.label,'Text',title);change(ref.label,'TextSize',14)
+        paint(ref.label,'TextColor3','ink',true)
+        change(ref.button,'Position',UDim2.new(1,-58,.5,-11))
+        local description=label(row,desc,11,UDim2.fromOffset(13,29),UDim2.new(1,-84,0,18),'muted',false,ref.label.ZIndex)
+        d.undo[#d.undo+1]=function() description:Destroy() end
+    end
+    local function controlCard(tab,title,desc,control,height)
+        local card=section(tab,title,desc,height+65)
+        adopt(control,card,UDim2.fromOffset(12,53),UDim2.new(1,-24,0,height))
+        return card
+    end
+    local function pairCard(tab,title,desc,pair)
+        local card=section(tab,title,desc,102)
+        adopt(pair.toggle,card,UDim2.fromOffset(12,55),UDim2.new(1,-118,0,34))
+        adopt(pair.key,card,UDim2.new(1,-98,0,55),UDim2.fromOffset(86,34))
+        return card
+    end
+    local hero=section('Overview','Welcome to Rose Eclipse','A new workspace for Kitty Vision.',128)
+    frame(hero,'HeroAccent',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,2),'accent',2,9)
+    local metrics={}
+    for i,spec in ipairs({{'FEATURES','0 enabled'},{'FRAME RATE','-- FPS'},{'LATENCY','-- ms'}}) do
+        local tile=frame(hero,'Metric_'..i,UDim2.new((i-1)/3,12-(i-1)*8,0,69),
+            UDim2.new(1/3,-16,0,46),'raised',8,9)
+        label(tile,spec[1],9,UDim2.fromOffset(8,4),UDim2.new(1,-16,0,14),'muted',true,10)
+        metrics[i]=label(tile,spec[2],15,UDim2.fromOffset(8,17),UDim2.new(1,-16,0,24),'ink',true,10)
+    end
+    local quick=section('Overview','Quick navigation','Jump directly to your preferred workspace.',143)
+    for i,name in ipairs({'Visuals','Combat','Movement','Profiles'}) do
+        local destination=name
+        local col=(i-1)%2;local line=math.floor((i-1)/2)
+        button(quick,name,UDim2.new(col*.5,12-col*6,0,56+line*38),UDim2.new(.5,-18,0,32),
+            'raised',function() d.select(destination) end)
+    end
+    local note=section('Overview','What is new in V91','Six tabs, global search, themes and live session metrics.',110)
+    local noteText=label(note,'Existing settings, keybinds and perk descriptions are retained. Server-dependent features still require game data.',
+        11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
+    noteText.TextWrapped=true
+    toggleCard('Visuals','Players','Player ESP','Existing player and SCP zombie display.')
+    toggleCard('Visuals','Hooks','Hook ESP','Existing hook display.')
+    toggleCard('Visuals','Generators','Generator ESP','Existing generator display and progress.')
+    toggleCard('Visuals','Pallets','Pallet ESP','Existing pallet display.')
+    toggleCard('Visuals','Vaults','Vault ESP','Existing vault display.')
+    toggleCard('Visuals','ExitGates','Exit Gate ESP','Existing exit gate display.')
+    toggleCard('Visuals','Traps','Trap ESP','Existing trap display.')
+    toggleCard('Visuals','Pumpkins','Pumpkin ESP','Existing pumpkin display.')
+    toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
+    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
+    controlCard('Combat','Ping adjustment','Automatic compensation and manual trim.',refs.ping,67)
+    toggleCard('Combat','Aimlock','Flashlight Aimlock','Existing flashlight control.')
+    toggleCard('Combat','GunAimlock','Gun Aimlock','Existing gun control.')
+    toggleCard('Movement','Moonwalk','Moonwalk','Existing movement toggle.')
+    controlCard('Movement','Moonwalk key','Choose or clear your current keybind.',refs.moonKey,33)
+    pairCard('Movement','Click Teleport','Existing server-authorized teleport control.',refs.teleport)
+    controlCard('Movement','WalkSpeed','Existing speed control and slider.',refs.speed,52)
+    controlCard('Movement','Field of view','Adjust the existing FOV slider.',H.fovPanel,65)
+    toggleCard('Interface','Streamer','Streamer Mode','Existing privacy display setting.')
+    toggleCard('Interface','Kitties','Blinking Kitty Icons','Existing animated kitty icons.')
+    toggleCard('Interface','Rain','Kitty Rain & Sparkles','Decorative particles in the sidebar.')
+    controlCard('Interface','Perk Viewer','Compact translucent roster and hover descriptions.',refs.perks,34)
+    pairCard('Interface','Mouse Unlock','Choose a key to release and restore the cursor.',refs.cursor)
+    local appearance=section('Interface','Appearance','Customize the dashboard.',145)
+    local themeBtn=button(appearance,'Theme: Eclipse',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),
+        'raised',function() d.setTheme(d.theme=='Eclipse' and 'Pearl' or 'Eclipse') end)
+    local zoomLabel=label(appearance,'UI scale: 100%',12,UDim2.fromOffset(58,95),UDim2.new(1,-116,0,32),'ink',true)
+    zoomLabel.TextXAlignment=Enum.TextXAlignment.Center
+    button(appearance,'−',UDim2.fromOffset(12,95),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom-.1) end)
+    button(appearance,'+',UDim2.new(1,-52,0,95),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom+.1) end)
+    local cfg=refs.config
+    local configCard=section('Profiles','Configuration library','Manage existing saved presets.',423)
+    adopt(cfg.name,configCard,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,37))
+    adopt(cfg.save,configCard,UDim2.fromOffset(12,100),UDim2.new(.5,-17,0,34))
+    adopt(cfg.load,configCard,UDim2.new(.5,5,0,100),UDim2.new(.5,-17,0,34))
+    adopt(cfg.delete,configCard,UDim2.fromOffset(12,142),UDim2.new(.5,-17,0,34))
+    adopt(cfg.auto,configCard,UDim2.new(.5,5,0,142),UDim2.new(.5,-17,0,34))
+    adopt(cfg.caption,configCard,UDim2.fromOffset(12,183),UDim2.new(1,-24,0,22))
+    paint(cfg.caption,'TextColor3','accent',true)
+    adopt(cfg.list,configCard,UDim2.fromOffset(12,209),UDim2.new(1,-24,0,150))
+    adopt(cfg.status,configCard,UDim2.fromOffset(12,367),UDim2.new(1,-24,0,40))
+    paint(cfg.status,'TextColor3','muted',true)
+    controlCard('Profiles','Unload','Close Kitty Vision and release its existing connections.',H.unloadButton,40)
+    change(H.unloadButton,'Text','Unload Kitty Vision');change(H.unloadButton,'TextSize',14)
+    local none=frame(scroll,'NoResults',UDim2.fromOffset(0,0),UDim2.new(1,-8,0,76),'surface',10,8)
+    none.LayoutOrder=1000
+    label(none,'No matching settings',15,UDim2.fromOffset(12,12),UDim2.new(1,-24,0,25),'ink',true)
+    label(none,'Try a shorter term or clear the search.',11,UDim2.fromOffset(12,40),UDim2.new(1,-24,0,20),'muted')
+    local function refresh()
+        local query=search.Text:lower():match('^%s*(.-)%s*$') or ''
+        local searching=query~='';local shown=0
+        for _,entry in ipairs(d.items) do
+            local visible=(searching and entry.keywords:find(query,1,true)~=nil) or (not searching and entry.tab==d.tab)
+            entry.card.Visible=visible
+            if visible then shown+=1 end
+        end
+        none.Visible=shown==0
+        pageTitle.Text=searching and 'Search results' or d.tab
+        local subtitle=''
+        for _,spec in ipairs(defs) do if spec[1]==d.tab then subtitle=spec[3] end end
+        pageSub.Text=searching and (tostring(shown)..' matching settings') or subtitle
+        for name,entry in pairs(d.nav) do
+            local selected=not searching and name==d.tab
+            entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
+            entry.bar.Visible=selected
+            entry.label.TextColor3=d.palette[selected and 'ink' or 'muted']
+        end
+        scroll.CanvasPosition=Vector2.zero;syncCanvas()
+    end
+    function d.select(name)
+        d.tab=name;search.Text=''
+        if name=='Profiles' and H.config.refresh then H.config.refresh() end
+        refresh()
+    end
+    for i,spec in ipairs(defs) do
+        local name=spec[1]
+        local tab=button(nav,'',UDim2.fromOffset(9,105+(i-1)*46),UDim2.fromOffset(152,40),'nav',function() d.select(name) end)
+        local marker=frame(tab,'Selected',UDim2.fromOffset(0,6),UDim2.fromOffset(3,28),'accent',2,10)
+        label(tab,spec[2],10,UDim2.fromOffset(11,0),UDim2.fromOffset(22,40),'accent',true,10)
+        local text=label(tab,name,13,UDim2.fromOffset(39,0),UDim2.fromOffset(108,40),'muted',true,10)
+        d.nav[name]={button=tab,bar=marker,label=text}
+    end
+    link(search:GetPropertyChangedSignal('Text'),refresh)
+    function d.setTheme(name)
+        if not themes[name] then return end
+        d.theme=name;d.palette=themes[name]
+        for _,entry in ipairs(d.paints) do if entry.obj.Parent then entry.obj[entry.prop]=d.palette[entry.role] end end
+        themeBtn.Text='Theme: '..name;themeBadge.Text='V91 / '..name:upper();refresh()
+    end
+    function d.fit()
+        local camera=workspace.CurrentCamera
+        if not camera or unloaded then return end
+        local view=camera.ViewportSize
+        if view.X<100 or view.Y<100 then return end
+        local scale=math.max(.1,math.min(d.zoom,(view.X-24)/820,(view.Y-48)/590))
+        H.menuUIScale.Scale=scale
+        local x=view.X*main.Position.X.Scale+main.Position.X.Offset
+        local y=view.Y*main.Position.Y.Scale+main.Position.Y.Offset
+        local w,h=820*scale,590*scale
+        x=math.clamp(x,w*.5+10,math.max(w*.5+10,view.X-w*.5-10))
+        y=math.clamp(y,h*.5+10,math.max(h*.5+10,view.Y-h*.5-32))
+        main.Position=UDim2.fromOffset(x,y)
+    end
+    function d.setZoom(value)
+        if value~=value then return end
+        d.zoom=math.clamp(math.floor(value*10+.5)/10,.7,1.2)
+        zoomLabel.Text=string.format('UI scale: %d%%',math.floor(d.zoom*100+.5))
+        if d.ready then d.fit() end
+    end
+    local drag
+    link(top.InputBegan,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 then drag={point=input.Position,origin=main.Position} end
+    end)
+    link(UIS.InputChanged,function(input)
+        if drag and menuOpen and input.UserInputType==Enum.UserInputType.MouseMovement then
+            local delta=input.Position-drag.point
+            main.Position=UDim2.new(drag.origin.X.Scale,drag.origin.X.Offset+delta.X,
+                drag.origin.Y.Scale,drag.origin.Y.Offset+delta.Y)
+        end
+    end)
+    link(UIS.InputEnded,function(input)
+        if drag and input.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil;d.fit() end
+    end)
+    local hidden=H.new('Frame',{Name='LegacyChrome',Visible=false,BackgroundTransparency=1,Size=UDim2.fromScale(1,1)},main)
+    d.hidden=hidden
+    for _,o in ipairs(oldChildren) do
+        if o:IsA('GuiObject') and o.Parent==main and o~=rainLayer then change(o,'Parent',hidden) end
+    end
+    adopt(rainLayer,nav,UDim2.fromScale(0,0),UDim2.fromScale(1,1))
+    change(rainLayer,'ZIndex',4);change(rainLayer,'Visible',S.Rain)
+    change(main,'Size',UDim2.fromOffset(820,590));change(main,'Position',UDim2.fromScale(.5,.5))
+    change(main,'ClipsDescendants',true)
+    d.ready=true;d.setTheme('Eclipse');d.setZoom(1);d.select('Overview')
+    local frames,elapsed=0,0
+    link(RS.RenderStepped,function(dt)
+        if unloaded or not menuOpen then frames,elapsed=0,0;return end
+        frames+=1;elapsed+=dt
+        if elapsed<.6 then return end
+        local active=0
+        for _,value in pairs(S) do if value==true then active+=1 end end
+        if H.movement.speedEnabled then active+=1 end
+        if H.movement.tpEnabled then active+=1 end
+        local ping=H.parry.samplePing()
+        metrics[1].Text=tostring(active)..' enabled'
+        metrics[2].Text=string.format('%d FPS',math.floor(frames/math.max(elapsed,.01)+.5))
+        metrics[3].Text=ping and string.format('%d ms',math.floor(ping+.5)) or '-- ms'
+        navCount.Text=tostring(active)..' features enabled'
+        navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
+        footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..H.freeMouse.key.Name..' Mouse'
+        frames,elapsed=0,0
+    end)
+end
+do
+    local success,err=pcall(H.installDashboard)
+    if not success then
+        local d=H.dashboard
+        if d then
+            d.ready=false
+            for _,c in ipairs(d.links or {}) do pcall(function() c:Disconnect() end) end
+            for i=#(d.undo or {}),1,-1 do pcall(d.undo[i]) end
+            if d.root then d.root:Destroy() end
+            if d.hidden then d.hidden:Destroy() end
+        end
+        H.dashboard=nil
+        warn('[Kitty Vision] Dashboard failed; restored original V90 menu:',err)
+    end
+end
+-- ===== END V91 DASHBOARD =====
+
 menuOpen=false
 setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V90 LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V91 / ROSE ECLIPSE LOADED ♡' or '♡ KITTY VISION V91 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
-print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
+print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
