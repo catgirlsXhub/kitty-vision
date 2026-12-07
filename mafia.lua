@@ -2931,7 +2931,36 @@ local function setupOverlay()
    e.input.Text='#'..hex;e.swatch.BackgroundColor3=rgb(hex)
   end
   local function apply(key,raw)
-   local hex=type(raw)=='string' and raw:match('^%s*#?(%x%x%x%x%x%x)%s*
+   local hex=type(raw)=='string' and raw:match('^%s*#?(%x%x%x%x%x%x)%s*$')
+   if not hex then refresh(key);return end
+   hex=hex:upper()
+   if hex==appearance.roleDefaults[key] then appearance.roleColors[key]=nil;appearance.roleRGB[key]=nil
+   else appearance.roleColors[key]=hex;appearance.roleRGB[key]=rgb(hex) end
+   refresh(key)
+  end
+  for index,spec in ipairs({{'mafia','Mafia'},{'vigilante','Vigilante'},{'veil','Veil'},{'doctor','Doctor'},{'janitor','Janitor'}}) do
+   local key,name=spec[1],spec[2];local y=64+(index-1)*35
+   label(c,name,UDim2.fromOffset(12,y),UDim2.fromOffset(100,27),'ink',13,true)
+   local swatch=new('Frame',{Position=UDim2.fromOffset(112,y+3),Size=UDim2.fromOffset(23,23),BorderSizePixel=0},c);round(swatch,5);outline(swatch)
+   local input=new('TextBox',{Position=UDim2.fromOffset(142,y),Size=UDim2.new(1,-285,0,27),Text='',ClearTextOnFocus=false,Font=Enum.Font.Code,TextSize=13,BorderSizePixel=0},c);round(input,6);paint(input,'TextColor3','ink');paint(input,'BackgroundColor3','raised')
+   editors[key]={input=input,swatch=swatch}
+   button(c,'Apply',UDim2.new(1,-136,0,y),UDim2.fromOffset(58,27),function() apply(key,input.Text) end)
+   button(c,'Reset',UDim2.new(1,-71,0,y),UDim2.fromOffset(59,27),function() apply(key,appearance.roleDefaults[key]) end)
+   bind(input.FocusLost,function(enter) if enter then apply(key,input.Text) end end)
+   refresh(key)
+  end
+  button(c,'Reset all role colors',UDim2.fromOffset(12,242),UDim2.new(1,-24,0,28),function()
+   for key,hex in pairs(appearance.roleDefaults) do apply(key,hex) end
+  end)
+  configHooks.roleColors={get=function() return table.clone(appearance.roleColors) end,apply=function(data)
+   if type(data)~='table' then return end
+   for key,hex in pairs(appearance.roleDefaults) do
+    apply(key,hex)
+    if type(data[key])=='string' then apply(key,data[key]) end
+   end
+  end}
+ end
+ -- Team channel evidence remains enabled; no separate UI switch.
  configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
   if type(data)~='table' then return end
   for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
@@ -3045,131 +3074,7 @@ do
  local factionTint={Town=rgb('44DD77'),Mafia=rgb('FF5555'),Veil=rgb('FFDD00'),Neutral=rgb('BB77FF'),Dynamic=rgb('AAAAAA')}
  local function plain(entry,classic)
   local desc=classic and entry.classic or entry.description
-  return entry.name..(classic and ' (Classic): ' or ': ')..(desc:gsub('%s+',' '):match('^%s*(.-)%s*
-do
- searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search all features...',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
- round(searchUI.box,7);paint(searchUI.box,'BackgroundColor3','raised');paint(searchUI.box,'TextColor3','ink');paint(searchUI.box,'PlaceholderColor3','muted')
- title.Size=UDim2.new(1,-322,0,32)
- local results=frame(scroll,UDim2.fromOffset(0,0),UDim2.new(1,-8,0,60),'surface',12);outline(results);results.LayoutOrder=0;results.Visible=false;searchUI.frame=results
- local info=label(results,'Search results',UDim2.fromOffset(12,9),UDim2.new(1,-24,0,22),'muted',12,true)
- local index={};local previous='ESP'
- for _,entry in ipairs(cards) do
-  local tab,c,name,desc=entry[1],entry[2],entry[3],entry[4]
-  local keywords={tab,name,desc}
-  for _,obj in ipairs(c:GetChildren()) do if obj:IsA('TextButton') or obj:IsA('TextLabel') or obj:IsA('TextBox') then table.insert(keywords,obj:IsA('TextBox') and obj.PlaceholderText or obj.Text) end end
-  local record={entry=entry,keywords=table.concat(keywords,' '):lower()}
-  record.button=button(results,tab..'  /  '..(name~='' and name or 'Settings'),UDim2.fromOffset(12,40),UDim2.new(1,-24,0,30),function()
-   selectTab(tab);local offset=0
-   for _,row in ipairs(cards) do if row==entry then break elseif row[1]==tab then offset+=row[2].Size.Y.Offset+9 end end
-   scroll.CanvasPosition=Vector2.new(0,math.max(0,offset))
-  end)
-  record.button.Visible=false;table.insert(index,record)
- end
- bind(searchUI.box:GetPropertyChangedSignal('Text'),function()
-  local q=searchUI.box.Text:lower():match('^%s*(.-)%s*$')
-  if q=='' then if selected=='Search' then selectTab(previous) end;return end
-  if selected~='Search' then previous=selected end
-  local count=0
-  for _,record in ipairs(index) do
-   local match=true;for word in q:gmatch('%S+') do if not record.keywords:find(word,1,true) then match=false;break end end
-   record.button.Visible=match;if match then count+=1;record.button.Position=UDim2.fromOffset(12,36+(count-1)*36) end
-  end
-  info.Text=count==0 and 'No matching features' or (tostring(count)..' matching features')
-  results.Size=UDim2.new(1,-8,0,math.max(60,42+count*36))
-  selectTab('Search');sub.Text='Select a result to open its setting.'
- end)
-end
-
-local drag
-bind(top.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag={i.Position,root.Position} end end)
-bind(UIS.InputChanged,function(i) if drag and i.UserInputType==Enum.UserInputType.MouseMovement then local d=i.Position-drag[1];local o=drag[2];root.Position=UDim2.new(o.X.Scale,o.X.Offset+d.X,o.Y.Scale,o.Y.Offset+d.Y) end end)
-bind(UIS.InputEnded,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 and drag then drag=nil;fit() end end)
--- Share one cursor owner between the menu and armed click teleport.
--- Restore the original state only when both are inactive.
-do
- local run=game:GetService('RunService')
- local guiService=game:GetService('GuiService')
- local stepName='KittyMafiaMenuCursor'
- local saved=nil
- local stale=pg:FindFirstChild('KittyMafiaCursorLayer');if stale then stale:Destroy() end
- local cursorLayer=new('ScreenGui',{Name='KittyMafiaCursorLayer',Enabled=false,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
- -- A visible modal button also prevents the default Roblox camera from
- -- recapturing the mouse. Keep its hit region outside the playable area.
- new('TextButton',{Name='CursorModal',Size=UDim2.fromOffset(1,1),Position=UDim2.fromOffset(-4,-4),BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=false,Selectable=false,Modal=true},cursorLayer)
- local fallback=new('TextLabel',{Name='MenuCursorFallback',Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,Text='↖',TextSize=24,Font=Enum.Font.GothamBold,TextColor3=Color3.new(1,1,1),TextStrokeTransparency=0,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Active=false,Selectable=false,Visible=false,ZIndex=100},cursorLayer)
- local function prepareCursor()
-  if not saved then saved={behavior=UIS.MouseBehavior,icon=UIS.MouseIconEnabled} end
- end
- local function applyCursor()
-  if not alive or not (gui.Enabled or cursorOwner.teleport) or not saved then return end
-  if guiService.MenuIsOpen then fallback.Visible=false;cursorLayer.Enabled=false;return end
-  if not cursorLayer.Enabled then cursorLayer.Enabled=true end
-  if UIS.MouseBehavior~=Enum.MouseBehavior.Default then
-   if saved.behavior==Enum.MouseBehavior.Default then saved.icon=UIS.MouseIconEnabled end
-   saved.behavior=UIS.MouseBehavior
-   UIS.MouseBehavior=Enum.MouseBehavior.Default
-  end
-  -- Never override MouseIconEnabled: the native cursor controller owns it.
-  -- Draw our own pointer only if neither native pointer is visible.
-  local native=pg:FindFirstChild('CustomCursorGui')
-  local nativePointer=native and native:IsA('ScreenGui') and native.Enabled and native:FindFirstChild('Cursor')
-  fallback.Visible=not UIS.MouseIconEnabled and not (nativePointer and nativePointer:IsA('GuiObject') and nativePointer.Visible)
-  if fallback.Visible then
-   local pos=UIS:GetMouseLocation()
-   fallback.Position=UDim2.fromOffset(pos.X,pos.Y)
-  end
- end
- local bound=false
- local function releaseCursor()
-  if bound then run:UnbindFromRenderStep(stepName);bound=false end
-  local previous=saved;saved=nil;drag=nil;fallback.Visible=false;cursorLayer.Enabled=false
-  -- Respect a native camera/menu that has already chosen a new mouse state.
-  if previous and not guiService.MenuIsOpen then
-   if UIS.MouseBehavior==Enum.MouseBehavior.Default then UIS.MouseBehavior=previous.behavior end
-   if previous.behavior~=Enum.MouseBehavior.Default and UIS.MouseBehavior==previous.behavior then UIS.MouseIconEnabled=previous.icon end
-  end
- end
- local function syncCursor()
-  if (gui.Enabled or cursorOwner.teleport) and alive then
-   prepareCursor()
-   if bound then return end
-   applyCursor()
-   run:BindToRenderStep(stepName,Enum.RenderPriority.Last.Value+1,applyCursor);bound=true
-  else releaseCursor() end
- end
- local function openMenu()
-  prepareCursor() -- capture before any visible modal can release the game camera
-  gui.Enabled=true
-  syncCursor()
- end
- cursorOwner.sync=syncCursor
- bind(gui:GetPropertyChangedSignal('Enabled'),function()
-  if not gui.Enabled then
-   drag=nil
-   local focused=UIS:GetFocusedTextBox()
-   if focused and focused:IsDescendantOf(gui) then focused:ReleaseFocus() end
-  end
-  syncCursor()
- end)
- bind(UIS.InputBegan,function(i)
-  if i.KeyCode~=Enum.KeyCode.RightShift or UIS:GetFocusedTextBox() then return end
-  if gui.Enabled then gui.Enabled=false else openMenu();fit() end
- end)
- gui.Destroying:Connect(function()
-  cursorOwner.sync=nil;cursorOwner.teleport=false;releaseCursor();cursorLayer:Destroy()
- end)
- openMenu()
-end
-local cameraConnection
-local function watchCamera() if cameraConnection then cameraConnection:Disconnect() end;local camera=workspace.CurrentCamera;if camera then cameraConnection=camera:GetPropertyChangedSignal('ViewportSize'):Connect(fit) end;fit() end
-bind(workspace:GetPropertyChangedSignal('CurrentCamera'),watchCamera)
-gui.Destroying:Connect(function()
- alive=false;autoEnabled=false;generation+=1;releaseEmpSetting()
- if cameraConnection then disconnect(cameraConnection) end
- for _,group in ipairs({connections,shopSubscriptions,roundSubscriptions,rowConnections,pickerConnections,catalogConnections}) do for _,c in ipairs(group) do disconnect(c) end end
-end)
-refreshPalette();selectTab('ESP');watchCamera()
-))
+  return entry.name..(classic and ' (Classic): ' or ': ')..(desc:gsub('%s+',' '):match('^%s*(.-)%s*$'))
  end
  local function copyText(value)
   local fn=type(setclipboard)=='function' and setclipboard or (type(toclipboard)=='function' and toclipboard)
