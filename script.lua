@@ -1,3 +1,4 @@
+-- ORONA V93.3: low-overhead visual maintenance and unload guards; features unchanged.
 -- ORONA V93.2: independent Fullbright and Brighter Flashlight visual toggles.
 -- ORONA V93.1: pure Black / AMOLED preset.
 -- ORONA V93: CHROMA STUDIO - custom UI palette, text outlines, border thickness and profile persistence.
@@ -11256,7 +11257,9 @@ local function setIntegratedStreamer(value)
 end
 -- V93.2: client-only reversible lighting and flashlight effects.
 do
-    local v={lighting=game:GetService('Lighting'),saved={},boosts={},scanClock=0}
+    local v={lighting=game:GetService('Lighting'),saved={},boosts={},scanClock=0,seen={},flashSeen={},effects={},effectsDirty=true}
+    local ambient=Color3.fromRGB(190,190,190)
+    local outdoor=Color3.fromRGB(210,210,210)
     H.visualLighting=v
     local function apply(obj,prop,value,seen)
         local ok,current=pcall(function() return obj[prop] end)
@@ -11280,32 +11283,41 @@ do
     end
     function v.restoreLighting()
         for obj,props in pairs(v.saved) do restore(obj,props) end
-        table.clear(v.saved)
+        table.clear(v.saved);table.clear(v.seen);table.clear(v.effects);v.effectsDirty=true
     end
     local function brighten()
-        local seen={}
+        local seen=v.seen;table.clear(seen)
         local l=v.lighting
         apply(l,'Brightness',3,seen)
-        apply(l,'Ambient',Color3.fromRGB(190,190,190),seen)
-        apply(l,'OutdoorAmbient',Color3.fromRGB(210,210,210),seen)
+        apply(l,'Ambient',ambient,seen)
+        apply(l,'OutdoorAmbient',outdoor,seen)
         apply(l,'ExposureCompensation',0.35,seen)
         apply(l,'GlobalShadows',false,seen)
         apply(l,'FogEnd',100000,seen)
         apply(l,'FogStart',99999,seen)
-        local function inspect(root)
-            if not root then return end
-            for _,o in ipairs(root:GetChildren()) do
+        if v.effectsDirty then
+            v.effectsDirty=false;table.clear(v.effects)
+            local function inspect(root)
+                if not root then return end
+                for _,o in ipairs(root:GetChildren()) do
+                    if o:IsA('Atmosphere') or o:IsA('ColorCorrectionEffect') then
+                        v.effects[#v.effects+1]=o
+                    end
+                end
+            end
+            inspect(l);inspect(workspace.CurrentCamera)
+        end
+        for _,o in ipairs(v.effects) do
+            if o.Parent==l or (workspace.CurrentCamera and o.Parent==workspace.CurrentCamera) then
                 if o:IsA('Atmosphere') then
                     apply(o,'Density',0,seen)
                     apply(o,'Haze',0,seen)
                     apply(o,'Glare',0,seen)
                 elseif o:IsA('ColorCorrectionEffect') then
-                    -- Remove color filters that could darken the scene.
                     apply(o,'Enabled',false,seen)
                 end
             end
         end
-        inspect(l);inspect(workspace.CurrentCamera)
         for obj,props in pairs(v.saved) do
             if not seen[obj] then restore(obj,props);v.saved[obj]=nil end
         end
@@ -11326,10 +11338,13 @@ do
     end
     function v.clearFlashlights()
         for _,light in pairs(v.boosts) do light:Destroy() end
-        table.clear(v.boosts)
+        table.clear(v.boosts);table.clear(v.flashSeen);v.scanClock=0
+    end
+    local function setIfChanged(obj,key,value)
+        if obj[key]~=value then obj[key]=value end
     end
     local function boostFlashlights()
-        local seen={}
+        local seen=v.flashSeen;table.clear(seen)
         local function inspect(root)
             if not root then return end
             for _,source in ipairs(root:GetDescendants()) do
@@ -11344,15 +11359,15 @@ do
                         v.boosts[source]=light
                     end
                     if light.Parent~=source.Parent then light.Parent=source.Parent end
-                    light.Color=source.Color
-                    light.Brightness=math.clamp(source.Brightness*2,0,10)
-                    light.Range=math.clamp(source.Range*2,0,60)
-                    light.Shadows=source.Shadows
+                    setIfChanged(light,'Color',source.Color)
+                    setIfChanged(light,'Brightness',math.clamp(source.Brightness*2,0,10))
+                    setIfChanged(light,'Range',math.clamp(source.Range*2,0,60))
+                    setIfChanged(light,'Shadows',source.Shadows)
                     if source:IsA('SpotLight') or source:IsA('SurfaceLight') then
-                        light.Face=source.Face
-                        light.Angle=math.clamp(source.Angle*1.5,0,120)
+                        setIfChanged(light,'Face',source.Face)
+                        setIfChanged(light,'Angle',math.clamp(source.Angle*1.5,0,120))
                     end
-                    light.Enabled=source.Enabled
+                    setIfChanged(light,'Enabled',source.Enabled)
                 end
             end
         end
@@ -11361,21 +11376,44 @@ do
             if not seen[source] then light:Destroy();v.boosts[source]=nil end
         end
     end
-    function v.set(key,value)
-        if key=='Fullbright' then
-            if value then brighten() else v.restoreLighting() end
-        elseif key=='BrightFlashlight' then
-            if value then boostFlashlights() else v.clearFlashlights() end
+    local function dirty() v.effectsDirty=true end
+    local function watchCamera()
+        if v.cameraAdded then v.cameraAdded:Disconnect();v.cameraAdded=nil end
+        if v.cameraRemoved then v.cameraRemoved:Disconnect();v.cameraRemoved=nil end
+        local camera=workspace.CurrentCamera
+        if camera then
+            v.cameraAdded=camera.ChildAdded:Connect(dirty)
+            v.cameraRemoved=camera.ChildRemoved:Connect(dirty)
         end
+        dirty()
     end
-    H.con(RS.RenderStepped,function(dt)
+    H.con(v.lighting.ChildAdded,dirty);H.con(v.lighting.ChildRemoved,dirty)
+    H.con(workspace:GetPropertyChangedSignal('CurrentCamera'),watchCamera)
+    watchCamera()
+    local function step(dt)
         if unloaded then return end
         if S.Fullbright then brighten() end
         if S.BrightFlashlight then
             v.scanClock+=dt
             if v.scanClock>=.1 then v.scanClock=0;boostFlashlights() end
         end
-    end)
+    end
+    function v.set(key,value)
+        if key=='Fullbright' then
+            if value then brighten() else v.restoreLighting() end
+        elseif key=='BrightFlashlight' then
+            if value then boostFlashlights() else v.clearFlashlights() end
+        end
+        if S.Fullbright or S.BrightFlashlight then
+            if not v.render then v.render=RS.RenderStepped:Connect(step) end
+        elseif v.render then v.render:Disconnect();v.render=nil end
+    end
+    function v.stop()
+        if v.render then v.render:Disconnect();v.render=nil end
+        if v.cameraAdded then v.cameraAdded:Disconnect();v.cameraAdded=nil end
+        if v.cameraRemoved then v.cameraRemoved:Disconnect();v.cameraRemoved=nil end
+        v.restoreLighting();v.clearFlashlights()
+    end
 end
 local function toggleRow(y,name,key,place)
 local parent=place or panel
@@ -14101,7 +14139,7 @@ end)
 local function unload()
 if unloaded then return end
 if H.freeMouse then H.freeMouse.stop(true) end
-if H.visualLighting then H.visualLighting.restoreLighting();H.visualLighting.clearFlashlights() end
+if H.visualLighting then H.visualLighting.stop() end
 restoreMouse()
 CAS:UnbindAction(menuActionName)
 unloaded=true
@@ -14407,7 +14445,7 @@ H.con(workspace.ChildAdded,function(child)
     if unloaded or child.Name~='Map' then return end
     H.invalidateRoundCache()
     task.defer(function()
-        if unloaded then return end
+        if unloaded or child.Parent~=workspace or workspace:FindFirstChild('Map')~=child then return end
         activeMap=child
         H.globalObjectiveIndex.map=nil
         if S.Vaults then H.vaultState.candidates={};H.discoverVaults() end
@@ -14438,6 +14476,7 @@ end)
 task.spawn(function()
     while not unloaded do
         task.wait(PALLET_REFRESH)
+        if unloaded then break end
         if S.Streamer or not H.vaultRoundActive() then
             -- No geometry scans or ESP allocations while streaming/lobby.
             continue
@@ -14490,6 +14529,7 @@ end)
 task.spawn(function()
 while not unloaded do
 task.wait(2)
+if unloaded then break end
 if not H.vaultRoundActive() then continue end
 for _,p in ipairs(Players:GetPlayers()) do H.updatePlayer(p) end
 H.updateNPCs()
@@ -15005,7 +15045,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15118,7 +15158,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V93 / CHROMA STUDIO LOADED ♡' or '♡ KITTY VISION V93 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V93.3 / CHROMA STUDIO LOADED ♡' or '♡ KITTY VISION V93.3 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
