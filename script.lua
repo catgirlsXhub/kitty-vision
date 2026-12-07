@@ -1,3 +1,4 @@
+-- ORONA V88: public perk-reference summaries for hover tooltips; prefer actual game descriptions.
 -- ORONA V87: Kitty Tools spacing, responsive decorative frame, and honest team roster loadout status.
 -- ORONA V86: adjustable latency compensation and dagger availability checks; distinguish input from server outcome.
 -- ORONA V85: native personal shop loadout fallback; confirmed three perk slots and replicated level icons.
@@ -11558,7 +11559,7 @@ do
     H.new('UIListLayout',{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
     local tooltip=H.new('TextLabel',{
         AnchorPoint=Vector2.new(1,0),Position=UDim2.new(0,-8,0,40),
-        Size=UDim2.fromOffset(220,105),BackgroundColor3=dark,
+        Size=UDim2.fromOffset(260,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundColor3=dark,
         TextColor3=pale,TextWrapped=true,TextSize=13,Font=Enum.Font.Gotham,
         TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
         BorderSizePixel=0,Visible=false,ZIndex=70
@@ -11598,6 +11599,104 @@ do
     setEnabled(false)
     -- Confirmed shop schema: GetEquippedPerks() returns the requesting
     -- player's three slots, each with name and level. No target-player argument.
+    -- Short factual reference summaries; not exact live balance text.
+    -- https://violencedistrict.fandom.com/wiki/Perks (partially indexed)
+    -- https://violencedistrict.net/perks/ (Fandom-linked snapshot)
+    -- https://bloxodes.com/wiki/violence-district/perks (additional entries)
+    local perkReference={
+        ['timetogrowup']={name="Time To Grow Up",effect="Longer post-hit sprint."},
+        ['greatcollapse']={name="Great Collapse",effect="Pallet stun grants haste; Winded restriction."},
+        ['leftbehind']={name="Left Behind",effect="Haste after gates power up."},
+        ['perfectlanding']={name="Perfect Landing",effect="Quicker landing recovery; temporary haste."},
+        ['quickrecovery']={name="Quick Recovery",effect="Vault-triggered haste; Winded restriction."},
+        ['snakestep']={name="Snake Step",effect="Faster crouching; periodic aura protection."},
+        ['werestrongertogether']={name="We're Stronger Together",effect="Movement bonus near teammates."},
+        ['againstallodds']={name="Against All Odds",effect="Faster downed heals; killer tracking."},
+        ['ambitiousmedic']={name="Ambitious Medic",effect="Great healing checks restore own health."},
+        ['borninblood']={name="Born In Blood",effect="Finishing a heal boosts both players' movement."},
+        ['enhancedtouch']={name="Enhanced Touch",effect="Healed teammate gains action and movement bonuses."},
+        ['expensivedecor']={name="Expensive Decor",effect="Teammates heal you more quickly."},
+        ['grabmyhand']={name="Grab My Hand",effect="Rescue grants temporary healing acceleration."},
+        ['nobodyleftbehind']={name="Nobody Left Behind",effect="Powered gates boost rescue/healing; teammate tracking."},
+        ['pacifist']={name="Pacifist",effect="Healing accelerates as teammates disappear."},
+        ['absoluteconfidence']={name="Absolute Confidence",effect="Chases improve nearby allies' action speed."},
+        ['callmeback']={name="Call Me Back",effect="Track previously healed allies when injured."},
+        ['debutshowcase']={name="Debut Showcase",effect="Defensive plays expose killer to team."},
+        ['eyesofheaven']={name="Eyes of Heaven",effect="Highlights nearby pallets and windows."},
+        ['flawlessexecution']={name="Flawless Execution",effect="Consecutive great checks accelerate solo repairs."},
+        ['headsup']={name="Heads Up",effect="Nearby killer triggers warning, aura and haste."},
+        ['hearingaid']={name="Hearing Aid",effect="Nearby pallet breaks or generator damage expose killer."},
+        ['laststand']={name="Last Stand",effect="Powered gates restore health and expose killer."},
+        ['onmyown']={name="On My Own",effect="Final survivor gains gate speed and killer vision."},
+        ['perfectionistplanning']={name="Perfectionist Planning",effect="Preferred generators repair faster and become visible."},
+        ['visuallearner']={name="Visual Learner",effect="Longer aura visibility; vaults spend generator tokens."},
+        ['familiarsoul']={name="Familiar Soul",effect="See nearby teammates."},
+        ['builtdifferent']={name="Built Different",effect="One self-pickup; Endurance after recovery."},
+        ['desperate']={name="Desperate",effect="Extra struggle progress when carried."},
+        ['flowstate']={name="Flowstate",effect="Periodically accelerates fast window vaults."},
+        ['groupproject']={name="Group Project",effect="Cooperative repairs gain speed; nonstacking."},
+        ['highkarma']={name="High Karma",effect="Rescue unlocks self-unspike; subsequent Anti Heal."},
+        ['intenseworkout']={name="Intense Workout",effect="Faster rescues; rescued ally gains haste."},
+        ['irontranquility']={name="Iron Tranquility",effect="Spike aura concealment; shorter blood traces."},
+        ['nopainnogain']={name="No Pain No Gain",effect="Permanent injury; no blood pools; self-recovery."},
+        ['onscreenfear']={name="On Screen Fear",effect="Outside chase, terror radius boosts actions."},
+        ['partnersincrime']={name="Partners In Crime",effect="Shared terror radius builds repair tokens."},
+        ['secondwind']={name="Second Wind",effect="Longer post-rescue Endurance."},
+        ['allseeingeye']={name="All Seeing Eye",effect="Detects generators repaired by multiple survivors."},
+        ['eyesofhell']={name="Eyes of Hell",effect="Pallet/window vision; slows vaulting survivors."},
+        ['kingsscourge']={name="King's Scourge",effect="Near-complete generators trigger punishing skill checks."},
+        ['tradeoff']={name="Trade Off",effect="Cursed chains expose leading generators."},
+        ['deepwound']={name="Deep Wound",effect="Cursed rescues cause Anti Heal and bleeding."},
+        ['exposuretherapy']={name="Exposure Therapy",effect="Healing near killer can inflict Vulnerable."},
+        ['murderousacrobatics']={name="Murderous Acrobatics",effect="Chase vaults periodically grant speed."},
+        ['stagefright']={name="Stage Fright",effect="Haste while your aura is exposed."},
+        ['containment']={name="Containment",effect="Your vault blocks survivors' window access."},
+        ['touchofdeath']={name="Touch Of Death",effect="Marked windows expose and weaken survivors."},
+        ['excitement']={name="Excitement",effect="Faster survivor carrying; larger aura."},
+        ['brutalstrength']={name="Brutal Strength",effect="Faster pallet and generator kicks."},
+        ['offscreenscare']={name="Offscreen Scare",effect="Out-of-chase haste away from survivors."},
+        ['predator']={name="Predator",effect="Expose survivors who escape chase."},
+        ['eternaltorment']={name="Eternal Torment",effect="Stunning you makes survivors Vulnerable."},
+        ['playwithyourfood']={name="Play With Your Food",effect="Lost chases earn haste tokens; attacks spend them."},
+        ['terrorspread']={name="Terror Spread",effect="Generator completion causes Winded."},
+        ['sloppymess']={name="Sloppy Mess",effect="Hits worsen bleeding and hinder healing."},
+        ['resentmentclinger']={name="Resentment Clinger",effect="Stuns/spikes earn longer-lunge tokens."},
+        ['echolocation']={name="Echo Location",effect="Generator kicks expose nearby survivors."},
+        ['enhancedsenses']={name="Enhanced Senses",effect="Rushed survivor actions expose their aura."},
+        ['nextinline']={name="Next in Line",effect="Downs expose farthest survivor."},
+        ['hardswing']={name="Hard Swing",effect="Basic hits inflict Winded."},
+        ['combostreak']={name="Combo Streak",effect="Successful basic hits grant haste."},
+        ['crackdown']={name="Crackdown",effect="Generator kicks remove extra progress."},
+        ['corruptedpath']={name="Corrupted Path",effect="Injured survivors trail slowing corruption."},
+        ['abyssalcovenant']={name="Abyssal Covenant",effect="Half-repaired generators can explode and regress."},
+        ['shadowtrace']={name="Shadow Trace",effect="Initial stealth; spiking grants Undetectable."},
+        ['piercingreverie']={name="Piercing Reverie",effect="First spikes block leading generator; stronger regression."},
+        ['bloodbetweenworlds']={name="Blood Between Worlds",effect="Injury accelerates leading generators' regression."},
+        ['echoofthevoid']={name="Echo Of The Void",effect="Survivors staring at you become exposed visually."},
+        ['foundationstaff']={name="Foundation Staff",effect="Rescues penalize healing and repair speed."},
+        ['sustenance']={name="Sustenance",effect="Spike tokens power pallet-break debuffs."},
+        ['desirefortheliving']={name="Desire For The Living",effect="Aura reads expose observers in return."},
+        ['splitthepain']={name="Split the Pain",effect="Retaliatory stun; nearby silence and recharge disruption."},
+        ['bloodhound']={name="Bloodhound",effect="Track blood pools and distant injured survivors."},
+        ['rottenstench']={name="Rotten Stench",effect="Injury slows repair and exposes skill-check users."},
+        ['breakfree']={name="Break Free",effect="Injured vault hides blood; escaping chase grants haste."},
+        ['evasivemanoeuvre']={name="Evasive Manoeuvre",effect="Consecutive vaults grant faster vaulting and haste."},
+        ['nowayback']={name="No Way Back",effect="Blocked windows trigger haste and killer tracking."},
+        ['abrasive']={name="Abrasive",effect="Taking a hit slows and reveals killer."},
+        ['bounceback']={name="Bounce Back",effect="Chain rescue grants haste and broad aura vision."},
+        ['carpenter']={name="Carpenter",effect="Reset dropped pallets; pallet drops reveal killer."},
+        ['perseverance']={name="Perseverance",effect="Injury boosts actions; ground rescues grant protection."},
+        ['diminishingreturns']={name="Diminishing Returns",effect="Damage builds tokens; chaining slows repairs."},
+        ['veiledcorruption']={name="Veiled Corruption",effect="Starting generators blocked; regression highlighted."},
+        ['visceraldrive']={name="Visceral Drive",effect="After chaining, next kick regresses and reveals."},
+        ['dreadharvest']={name="Dread Harvest",effect="Chained survivors enable haste and faster regression."},
+        ['coldblooded']={name="Cold Blooded",effect="Downs slow and expose nearby healthy survivors."},
+        ['surgeofpower']={name="Surge of Power",effect="Haste near completed or regressing generators."},
+        ['silentshadow']={name="Silent Shadow",effect="Repeated unsuccessful chases grant Undetectable."},
+    }
+    local function perkKey(name)
+        return (string.lower(name):gsub('[^%w]',''))
+    end
     local function resolvePerk(raw)
         if type(raw)~='table' or type(raw.name)~='string' or raw.name=='' then
             return {name='',icon='rbxassetid://115375812494391',description='Empty slot'}
@@ -11606,6 +11705,12 @@ do
         local level=tonumber(raw.level) or 1
         local catalog=replicated:FindFirstChild('Perks')
         local folder=catalog and catalog:FindFirstChild(name)
+        if catalog and not folder then
+            local key=perkKey(name)
+            for _,candidate in ipairs(catalog:GetChildren()) do
+                if perkKey(candidate.Name)==key then folder=candidate;break end
+            end
+        end
         local levelImage=folder and folder:FindFirstChild(tostring(level))
         local icon=type(raw.icon)=='string' and raw.icon or ''
         if icon=='' and levelImage and levelImage:IsA('ImageLabel') then
@@ -11623,7 +11728,14 @@ do
         end
         if description=='' then description=readDescription(levelImage) end
         if description=='' then description=readDescription(folder) end
-        return {name=name,level=level,icon=icon,description=description}
+        local source=raw.descriptionSource
+        local reference=perkReference[perkKey(name)]
+        if description=='' and reference then
+            description=reference.effect
+            source='Community reference'
+        end
+        return {name=reference and reference.name or name,level=level,icon=icon,
+            description=description,descriptionSource=source}
     end
     local function ownLoadout()
         local remotes=replicated:FindFirstChild('Remotes')
@@ -11732,6 +11844,7 @@ do
                     if not panel.Visible then return end
                     tooltip.Text=(title~='' and (title..'  •  Level '..tostring(perk.level or 1)) or 'Empty slot')..'\n\n'..
                         (description~='' and description or 'Description not provided by the game data.')
+                        ..(perk.descriptionSource=='Community reference' and '\n\nCommunity reference; values may change.' or '')
                     tooltip.Visible=true
                 end)
                 button.MouseLeave:Connect(function() tooltip.Visible=false end)
@@ -14004,7 +14117,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V87 LOADED ♡')
+print('♡ KITTY VISION ORONA V88 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
