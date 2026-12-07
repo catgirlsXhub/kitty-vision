@@ -1,3 +1,4 @@
+-- ORONA V93.1: pure Black / AMOLED preset.
 -- ORONA V93: CHROMA STUDIO - custom UI palette, text outlines, border thickness and profile persistence.
 -- ORONA V92: PRISM COLLECTION - theme gallery, scale-safe scrolling, independent ESP color palettes.
 -- ORONA V91: ROSE ECLIPSE - tabbed dashboard, global search, live metrics and appearance preferences.
@@ -14420,7 +14421,8 @@ function H.installDashboard()
     themes.Gold=palette('211C13','30271A','3C3222','51432B','76623B','FFF5DC','D3BF93','F3C96C','67512B')
     themes.Sakura=palette('FFEAF0','F9DCE5','FFF7F9','FBE3EC','E8ADC1','682E46','9A516A','CC4777','F7BBD0')
     themes.Neon=palette('10121A','191C29','23273A','32384D','4C556A','F2FFF9','A6C5BD','A4FF72','345344')
-    local themeOrder={'Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
+    themes.Black=palette('000000','050505','090909','141414','383838','FFFFFF','A0A0A0','FFFFFF','252525')
+    local themeOrder={'Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
     local themeButtons={}
     d.custom={};d.borderWidth=1;d.textOutline=false
     local appearanceRoles={{'ink','Main text'},{'muted','Muted text'},{'accent','Accent'},
@@ -14682,7 +14684,7 @@ function H.installDashboard()
     toggleCard('Interface','Rain','Kitty Rain & Sparkles','Decorative particles in the sidebar.')
     controlCard('Interface','Perk Viewer','Compact translucent roster and hover descriptions.',refs.perks,34)
     pairCard('Interface','Mouse Unlock','Choose a key to release and restore the cursor.',refs.cursor)
-    local appearance=section('Customize','Appearance','Choose from 13 themes. Scale controls also stay in the footer.',280)
+    local appearance=section('Customize','Appearance','Choose from 14 themes. Scale controls also stay in the footer.',280)
     for i,name in ipairs(themeOrder) do
         local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
         local b=button(appearance,name,UDim2.new(col/3,12-col*4,0,55+row*34),
