@@ -1,3 +1,4 @@
+-- ORONA V87: Kitty Tools spacing, responsive decorative frame, and honest team roster loadout status.
 -- ORONA V86: adjustable latency compensation and dagger availability checks; distinguish input from server outcome.
 -- ORONA V85: native personal shop loadout fallback; confirmed three perk slots and replicated level icons.
 -- ORONA V84: SCP zombie model recognition; server-authorized perk viewer and click teleport.
@@ -5647,8 +5648,8 @@ end
 local sideOpen=false
 local sidePanel=H.new('Frame',{
     Name='OronaSecondMenu',
-    Size=UDim2.fromOffset(328,657),
-    Position=UDim2.new(1,13,0,121),
+    Size=UDim2.fromOffset(328,720),
+    Position=UDim2.new(1,13,0,15),
     BackgroundColor3=C.cream,BorderSizePixel=0,
     Visible=false,ZIndex=18,ClipsDescendants=false
 },main)
@@ -5707,6 +5708,7 @@ H.stroke(sideExit,C.pink,1.5)
 local bottomDecor=H.label(sidePanel,'♡  KITTY TOOLS  ♡',11,C.hot,
     UDim2.new(0,42,1,-36),UDim2.new(1,-84,0,20))
 bottomDecor.ZIndex=20
+bottomDecor.Visible=false
 
 -- V47 peeking catgirl: the closed clip shows ears/hair/eyes only.
 -- Clicking unfolds her detailed full portrait, and opens Kitty Tools.
@@ -9890,8 +9892,8 @@ local function setSideMenu(show)
     setPeekGlow(false)
     if show then
         sidePanel.Visible=true
-        sidePanel.Position=UDim2.new(1,0,0,121)
-        H.tween(sidePanel,{Position=UDim2.new(1,13,0,121)},.22)
+        sidePanel.Position=UDim2.new(1,0,0,15)
+        H.tween(sidePanel,{Position=UDim2.new(1,13,0,15)},.22)
         catgirlButton.Visible=false
         if H.fullbodyPortrait then H.fullbodyPortrait.Visible=true end
         if H.fullbodyBottomCharm then H.fullbodyBottomCharm.Visible=true end
@@ -9986,10 +9988,7 @@ if H.v52Lace then
         Position=UDim2.fromOffset(18,103),Size=UDim2.fromOffset(319,20),
         BackgroundTransparency=1,Image=H.v52Lace,ScaleType=Enum.ScaleType.Stretch,
         ZIndex=14},main)
-    local sideTrim=H.new('ImageLabel',{
-        Position=UDim2.fromOffset(15,435),Size=UDim2.fromOffset(297,20),
-        BackgroundTransparency=1,Image=H.v52Lace,ScaleType=Enum.ScaleType.Stretch,
-        ZIndex=22},sidePanel)
+    -- The tools menu has a separate unobstructed divider.
 end
 local rainLayer=H.new("Frame",{Size=UDim2.fromScale(1,1),
 ClipsDescendants=true,BackgroundTransparency=1,ZIndex=4},main)
@@ -11295,7 +11294,7 @@ toggleRow(267,"♡ Auto Parry (Need Dagger)","AutoParry",sidePanel)
 -- V86 ping controls directly below the Auto Parry toggle.
 do
     local q=H.parry
-    local card=H.new('Frame',{Position=UDim2.fromOffset(15,302),
+    local card=H.new('Frame',{Position=UDim2.fromOffset(15,304),
         Size=UDim2.new(1,-30,0,67),BackgroundColor3=C.cream,
         BorderSizePixel=0,ZIndex=25},sidePanel)
     H.round(card,10);H.stroke(card,C.pink,1)
@@ -11337,15 +11336,15 @@ do
         end
     end)
 end
-toggleRow(374,"✿ Pumpkin ESP","Pumpkins",sidePanel)
+toggleRow(377,"✿ Pumpkin ESP","Pumpkins",sidePanel)
 H.aimHeader=H.label(sidePanel,'♡  AIM ASSIST  ♡',16,C.dark,
-    UDim2.fromOffset(20,428),UDim2.fromOffset(288,27))
+    UDim2.fromOffset(20,421),UDim2.fromOffset(288,27))
 H.aimHeader.Font=Enum.Font.GothamBold
 H.aimHeader.ZIndex=22
-H.new('Frame',{Size=UDim2.fromOffset(242,1),Position=UDim2.fromOffset(43,457),
+H.new('Frame',{Size=UDim2.fromOffset(242,1),Position=UDim2.fromOffset(43,453),
     BackgroundColor3=C.soft,BorderSizePixel=0,ZIndex=21},sidePanel)
-toggleRow(467,"♡ Flashlight Aimlock","Aimlock",sidePanel)
-toggleRow(502,"♡ Gun Aimlock","GunAimlock",sidePanel)
+toggleRow(462,"♡ Flashlight Aimlock","Aimlock",sidePanel)
+toggleRow(497,"♡ Gun Aimlock","GunAimlock",sidePanel)
 -- V81 movement tools. Scoped to H to avoid increasing top-level local count.
 do
     local m={speed=16,speedEnabled=false,tpEnabled=false,tpKey=Enum.KeyCode.T,
@@ -11639,6 +11638,28 @@ do
         local role=team=='Killer' and 'killer' or team=='Survivors' and 'survivor' or 'unassigned'
         return {{userId=Me.UserId,username=Me.Name,role=role,perks=perks,slotCount=3}}
     end
+    -- Only server-supplied authorized loadouts are shown as known.
+    -- Fill absent roster entries with unavailable status, not fake empty slots.
+    local function mergeRoster(rows)
+        local result,seen={},{}
+        if type(rows)=='table' then
+            for _,row in ipairs(rows) do
+                if type(row)=='table' and type(row.userId)=='number' and not seen[row.userId] then
+                    seen[row.userId]=true
+                    result[#result+1]=row
+                end
+            end
+        end
+        for _,player in ipairs(Players:GetPlayers()) do
+            local team=player.Team and player.Team.Name or ''
+            local role=team=='Killer' and 'killer' or team=='Survivors' and 'survivor' or nil
+            if role and not seen[player.UserId] then
+                result[#result+1]={userId=player.UserId,username=player.Name,role=role,unavailable=true}
+                seen[player.UserId]=true
+            end
+        end
+        return result
+    end
     local function draw(rows)
         local function rank(row)
             local role=tostring(row.role):lower()
@@ -11685,7 +11706,14 @@ do
                 UDim2.fromOffset(51,2),UDim2.new(1,-54,0,17))
             name.ZIndex=63;name.TextXAlignment=Enum.TextXAlignment.Left
             name.TextTruncate=Enum.TextTruncate.AtEnd
-            local slotCount=(row.slotCount==4 or (type(row.perks)=='table' and row.perks[4]~=nil)) and 4 or 3
+            local unavailable=row.unavailable==true or type(row.perks)~='table'
+            if unavailable then
+                local note=H.label(item,'Loadout unavailable',11,pale,
+                    UDim2.fromOffset(51,22),UDim2.new(1,-56,0,27))
+                note.TextXAlignment=Enum.TextXAlignment.Left
+                note.TextTransparency=.22;note.ZIndex=63
+            end
+            local slotCount=unavailable and 0 or ((row.slotCount==4 or row.perks[4]~=nil) and 4 or 3)
             for slot=1,slotCount do
                 local perk=resolvePerk(type(row.perks)=='table' and row.perks[slot] or nil)
                 local title=perk.name
@@ -11730,8 +11758,9 @@ do
                 if not rows and S.PerkViewer and not S.Streamer then rows=ownLoadout() end
                 if unloaded then break end
                 if S.PerkViewer and not S.Streamer then
-                    heading.Text=hasAuthorizedRows and 'KITTY  /  PERK VIEWER' or 'KITTY  /  MY PERKS'
-                    if rows then draw(rows) else status('Personal loadout unavailable.') end
+                    heading.Text=hasAuthorizedRows and 'KITTY  /  PERK VIEWER' or 'KITTY  /  TEAM ROSTER'
+                    local roster=mergeRoster(rows)
+                    if #roster>0 then draw(roster) else status('Personal loadout unavailable.') end
                 end
             else tooltip.Visible=false end
             task.wait(4)
@@ -12471,9 +12500,9 @@ else
 end
 if coutureTools then
     H.new('ImageLabel',{Name='OronaV53KittyToolsRibbons',
-        Position=UDim2.fromOffset(-8,-42),Size=UDim2.fromOffset(344,603),
+        Position=UDim2.fromOffset(-8,-42),Size=UDim2.new(1,16,1,18),
         BackgroundTransparency=1,Image=coutureTools,
-        ScaleType=Enum.ScaleType.Stretch,Active=false,ZIndex=31},sidePanel)
+        ScaleType=Enum.ScaleType.Stretch,Active=false,ZIndex=20},sidePanel)
 else
     drawNativeKittyEars(sidePanel,328)
 end
@@ -13975,7 +14004,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V86 LOADED ♡')
+print('♡ KITTY VISION ORONA V87 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
