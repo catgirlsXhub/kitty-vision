@@ -1,3 +1,4 @@
+-- ORONA V89: translucent perk overlay with smooth full-color hover; preserves tooltips and loadout logic.
 -- ORONA V88: public perk-reference summaries for hover tooltips; prefer actual game descriptions.
 -- ORONA V87: Kitty Tools spacing, responsive decorative frame, and honest team roster loadout status.
 -- ORONA V86: adjustable latency compensation and dagger availability checks; distinguish input from server outcome.
@@ -11534,7 +11535,7 @@ end
 
 -- V84: developer-authorized loadout overlay. Requires KittyV84_Server in the place.
 do
-    local v={signature=nil}
+    local v={signature=nil,hovered=false,fadeTargets={}}
     H.perkViewer=v
     local replicated=game:GetService('ReplicatedStorage')
     local dark=Color3.fromRGB(34,24,38)
@@ -11545,7 +11546,7 @@ do
         BackgroundColor3=dark,BackgroundTransparency=.12,BorderSizePixel=0,
         Visible=false,ZIndex=60
     },gui)
-    H.round(panel,12);H.stroke(panel,C.pink,1.2)
+    H.round(panel,12);local panelStroke=H.stroke(panel,C.pink,1.2)
     panel:SetAttribute('StreamerPrivate',true)
     local heading=H.label(panel,'KITTY  /  PERK VIEWER',13,pale,
         UDim2.fromOffset(9,5),UDim2.new(1,-18,0,24))
@@ -11567,6 +11568,79 @@ do
     H.round(tooltip,9);H.stroke(tooltip,C.pink,1)
     H.new('UIPadding',{PaddingLeft=UDim.new(0,10),PaddingRight=UDim.new(0,10),
         PaddingTop=UDim.new(0,9),PaddingBottom=UDim.new(0,9)},tooltip)
+    -- V89: a quiet translucent overlay when idle; restore original
+    -- colors when the pointer is inside the panel. Tooltips stay opaque.
+    local fadeService=game:GetService('TweenService')
+    local insetService=game:GetService('GuiService')
+    local fadeInfo=TweenInfo.new(.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+    local function applyFade(object,entry,animate)
+        if entry.tween then entry.tween:Cancel();entry.tween=nil end
+        local goals=v.hovered and entry.full or entry.idle
+        if animate then
+            entry.tween=fadeService:Create(object,fadeInfo,goals)
+            entry.tween:Play()
+        else
+            for prop,value in pairs(goals) do object[prop]=value end
+        end
+    end
+    local function registerFade(object,dynamic)
+        if v.fadeTargets[object] then return end
+        local full,idle={},{}
+        local function add(prop,factor,override)
+            local base=object[prop]
+            full[prop]=base
+            idle[prop]=override or (base+(1-base)*factor)
+        end
+        if object:IsA('GuiObject') then
+            if object.BackgroundTransparency<1 then
+                add('BackgroundTransparency',.60,object==panel and .65 or nil)
+            end
+            if object:IsA('TextLabel') or object:IsA('TextButton') then
+                add('TextTransparency',.28)
+                if object.TextStrokeTransparency<1 then add('TextStrokeTransparency',.45) end
+            end
+            if object:IsA('ImageLabel') or object:IsA('ImageButton') then
+                add('ImageTransparency',.32)
+            end
+            if object:IsA('ScrollingFrame') then add('ScrollBarImageTransparency',.50) end
+        elseif object:IsA('UIStroke') then
+            add('Transparency',.58)
+        end
+        if next(full)==nil then return end
+        local entry={full=full,idle=idle,dynamic=dynamic}
+        v.fadeTargets[object]=entry
+        applyFade(object,entry,false)
+    end
+    local function registerRows()
+        for _,object in ipairs(scroll:GetDescendants()) do
+            registerFade(object,true)
+        end
+    end
+    local function updateHover()
+        local hover=false
+        if panel.Visible and robloxHasFocus and not unloaded then
+            local point=UIS:GetMouseLocation()
+            if not gui.IgnoreGuiInset then
+                local topLeft=insetService:GetGuiInset()
+                point-=topLeft
+            end
+            local pos,sz=panel.AbsolutePosition,panel.AbsoluteSize
+            hover=point.X>=pos.X and point.X<pos.X+sz.X
+                and point.Y>=pos.Y and point.Y<pos.Y+sz.Y
+        end
+        if v.hovered==hover then return end
+        v.hovered=hover
+        for object,entry in pairs(v.fadeTargets) do
+            if object.Parent then applyFade(object,entry,panel.Visible) end
+        end
+    end
+    registerFade(panel,false)
+    registerFade(panelStroke,false)
+    registerFade(heading,false)
+    registerFade(scroll,false)
+    -- One panel-bounds check avoids enter/leave flicker between nested icons.
+    H.con(RS.RenderStepped,updateHover)
+    H.con(panel:GetPropertyChangedSignal('Visible'),updateHover)
     local toggle=H.new('TextButton',{
         Name='PerkViewerToggle',Size=UDim2.new(1,-30,0,29),
         Position=UDim2.fromOffset(15,620),BackgroundColor3=C.cream,
@@ -11576,6 +11650,12 @@ do
     H.round(toggle,10);H.stroke(toggle,C.pink,1)
     local function clear()
         tooltip.Visible=false
+        for object,entry in pairs(v.fadeTargets) do
+            if entry.dynamic then
+                if entry.tween then entry.tween:Cancel() end
+                v.fadeTargets[object]=nil
+            end
+        end
         for _,child in ipairs(scroll:GetChildren()) do
             if child:IsA('GuiObject') then child:Destroy() end
         end
@@ -11585,6 +11665,7 @@ do
         v.signature=message;clear()
         local l=H.label(scroll,message,12,pale,UDim2.fromOffset(0,0),UDim2.new(1,-6,0,66))
         l.TextWrapped=true;l.ZIndex=62
+        registerRows()
     end
     local function setEnabled(value)
         S.PerkViewer=value==true
@@ -11850,7 +11931,7 @@ do
                 button.MouseLeave:Connect(function() tooltip.Visible=false end)
             end
         end
-        if #rows==0 then status('No loadouts available.') end
+        if #rows==0 then status('No loadouts available.') else registerRows() end
     end
     task.spawn(function()
         while not unloaded do
@@ -14117,7 +14198,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V88 LOADED ♡')
+print('♡ KITTY VISION ORONA V89 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
