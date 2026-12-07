@@ -1,3 +1,4 @@
+-- ORONA V93.2: independent Fullbright and Brighter Flashlight visual toggles.
 -- ORONA V93.1: pure Black / AMOLED preset.
 -- ORONA V93: CHROMA STUDIO - custom UI palette, text outlines, border thickness and profile persistence.
 -- ORONA V92: PRISM COLLECTION - theme gallery, scale-safe scrolling, independent ESP color palettes.
@@ -73,7 +74,8 @@ local RNG = Random.new()
 local enabled, menuOpen, unloaded = true, true, false
 local S = {Players=false, Kitties=false, Hooks=false, Generators=false,
 Pallets=false, Vaults=false, ExitGates=false, Traps=false, Pumpkins=false, AutoGen=false, Rain=false,
-Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false, MouseUnlock=false}
+Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false, MouseUnlock=false,
+Fullbright=false, BrightFlashlight=false}
 local C = {
 pink=Color3.fromRGB(255,105,180), hot=Color3.fromRGB(255,45,145),
 soft=Color3.fromRGB(255,190,222), pale=Color3.fromRGB(255,230,242),
@@ -11252,6 +11254,129 @@ local function setIntegratedStreamer(value)
         end
     end
 end
+-- V93.2: client-only reversible lighting and flashlight effects.
+do
+    local v={lighting=game:GetService('Lighting'),saved={},boosts={},scanClock=0}
+    H.visualLighting=v
+    local function apply(obj,prop,value,seen)
+        local ok,current=pcall(function() return obj[prop] end)
+        if not ok then return end
+        local props=v.saved[obj]
+        if not props then props={};v.saved[obj]=props end
+        local state=props[prop]
+        if not state then state={original=current,last=current};props[prop]=state
+        elseif current~=state.last then state.original=current end
+        if current~=value then
+            local wrote=pcall(function() obj[prop]=value end)
+            if not wrote then return end
+        end
+        state.last=obj[prop]
+        seen[obj]=true
+    end
+    local function restore(obj,props)
+        for prop,state in pairs(props) do
+            pcall(function() if obj[prop]==state.last then obj[prop]=state.original end end)
+        end
+    end
+    function v.restoreLighting()
+        for obj,props in pairs(v.saved) do restore(obj,props) end
+        table.clear(v.saved)
+    end
+    local function brighten()
+        local seen={}
+        local l=v.lighting
+        apply(l,'Brightness',3,seen)
+        apply(l,'Ambient',Color3.fromRGB(190,190,190),seen)
+        apply(l,'OutdoorAmbient',Color3.fromRGB(210,210,210),seen)
+        apply(l,'ExposureCompensation',0.35,seen)
+        apply(l,'GlobalShadows',false,seen)
+        apply(l,'FogEnd',100000,seen)
+        apply(l,'FogStart',99999,seen)
+        local function inspect(root)
+            if not root then return end
+            for _,o in ipairs(root:GetChildren()) do
+                if o:IsA('Atmosphere') then
+                    apply(o,'Density',0,seen)
+                    apply(o,'Haze',0,seen)
+                    apply(o,'Glare',0,seen)
+                elseif o:IsA('ColorCorrectionEffect') then
+                    -- Remove color filters that could darken the scene.
+                    apply(o,'Enabled',false,seen)
+                end
+            end
+        end
+        inspect(l);inspect(workspace.CurrentCamera)
+        for obj,props in pairs(v.saved) do
+            if not seen[obj] then restore(obj,props);v.saved[obj]=nil end
+        end
+    end
+    local function isFlashlight(source,root)
+        if not source:IsA('Light') or source.Name=='KittyLocalFlashlightBoost' then return false end
+        local item=source
+        while item and item~=root do
+            local name=item.Name:lower():gsub('[%s_%-]','')
+            if name:find('flashlight',1,true) or name:find('torch',1,true)
+                or item:GetAttribute('IsFlashlight')==true or item:GetAttribute('EquippedFlashlight')==true then
+                return true
+            end
+            if item:IsA('Tool') and (source:IsA('SpotLight') or source:IsA('SurfaceLight')) then return true end
+            item=item.Parent
+        end
+        return false
+    end
+    function v.clearFlashlights()
+        for _,light in pairs(v.boosts) do light:Destroy() end
+        table.clear(v.boosts)
+    end
+    local function boostFlashlights()
+        local seen={}
+        local function inspect(root)
+            if not root then return end
+            for _,source in ipairs(root:GetDescendants()) do
+                if isFlashlight(source,root) and source.Parent then
+                    seen[source]=true
+                    local light=v.boosts[source]
+                    if not light or not light.Parent then
+                        light=Instance.new(source.ClassName)
+                        light.Name='KittyLocalFlashlightBoost'
+                        light.Enabled=false
+                        light.Parent=source.Parent
+                        v.boosts[source]=light
+                    end
+                    if light.Parent~=source.Parent then light.Parent=source.Parent end
+                    light.Color=source.Color
+                    light.Brightness=math.clamp(source.Brightness*2,0,10)
+                    light.Range=math.clamp(source.Range*2,0,60)
+                    light.Shadows=source.Shadows
+                    if source:IsA('SpotLight') or source:IsA('SurfaceLight') then
+                        light.Face=source.Face
+                        light.Angle=math.clamp(source.Angle*1.5,0,120)
+                    end
+                    light.Enabled=source.Enabled
+                end
+            end
+        end
+        inspect(Me.Character);inspect(workspace.CurrentCamera)
+        for source,light in pairs(v.boosts) do
+            if not seen[source] then light:Destroy();v.boosts[source]=nil end
+        end
+    end
+    function v.set(key,value)
+        if key=='Fullbright' then
+            if value then brighten() else v.restoreLighting() end
+        elseif key=='BrightFlashlight' then
+            if value then boostFlashlights() else v.clearFlashlights() end
+        end
+    end
+    H.con(RS.RenderStepped,function(dt)
+        if unloaded then return end
+        if S.Fullbright then brighten() end
+        if S.BrightFlashlight then
+            v.scanClock+=dt
+            if v.scanClock>=.1 then v.scanClock=0;boostFlashlights() end
+        end
+    end)
+end
 local function toggleRow(y,name,key,place)
 local parent=place or panel
 local z=(parent==sidePanel) and 22 or 8
@@ -11307,6 +11432,8 @@ elseif key=='Aimlock' or key=='GunAimlock' then
 if not value then aimHeld=false;lockedHead=nil;H.gunLockedTorso=nil end
 elseif key=='Streamer' then
 setIntegratedStreamer(value)
+elseif key=='Fullbright' or key=='BrightFlashlight' then
+H.visualLighting.set(key,value)
 elseif key=='Rain' then
 rainLayer.Visible=value
 elseif key=='Players' or key=='Kitties' then
@@ -11401,6 +11528,8 @@ H.new('Frame',{Size=UDim2.fromOffset(242,1),Position=UDim2.fromOffset(43,453),
     BackgroundColor3=C.soft,BorderSizePixel=0,ZIndex=21},sidePanel)
 toggleRow(462,"♡ Flashlight Aimlock","Aimlock",sidePanel)
 toggleRow(497,"♡ Gun Aimlock","GunAimlock",sidePanel)
+toggleRow(532,"Fullbright","Fullbright",sidePanel)
+toggleRow(567,"Brighter Flashlight","BrightFlashlight",sidePanel)
 -- V81 movement tools. Scoped to H to avoid increasing top-level local count.
 do
     local m={speed=16,speedEnabled=false,tpEnabled=false,tpKey=Enum.KeyCode.T,
@@ -13972,6 +14101,7 @@ end)
 local function unload()
 if unloaded then return end
 if H.freeMouse then H.freeMouse.stop(true) end
+if H.visualLighting then H.visualLighting.restoreLighting();H.visualLighting.clearFlashlights() end
 restoreMouse()
 CAS:UnbindAction(menuActionName)
 unloaded=true
@@ -14615,6 +14745,8 @@ function H.installDashboard()
     local noteText=label(note,'Existing settings, keybinds and perk descriptions are retained. Server-dependent features still require game data.',
         11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
     noteText.TextWrapped=true
+    toggleCard('Visuals','Fullbright','Fullbright','Brightens the scene and counters lighting darkness.')
+    toggleCard('Visuals','BrightFlashlight','Brighter Flashlight','Local flashlight boost: wider beam and longer range.')
     toggleCard('Visuals','Players','Player ESP','Existing player and SCP zombie display.')
     toggleCard('Visuals','Hooks','Hook ESP','Existing hook display.')
     toggleCard('Visuals','Generators','Generator ESP','Existing generator display and progress.')
@@ -14873,7 +15005,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
