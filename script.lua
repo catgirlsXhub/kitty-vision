@@ -1,3 +1,4 @@
+-- ORONA V86: adjustable latency compensation and dagger availability checks; distinguish input from server outcome.
 -- ORONA V85: native personal shop loadout fallback; confirmed three perk slots and replicated level icons.
 -- ORONA V84: SCP zombie model recognition; server-authorized perk viewer and click teleport.
 -- ORONA V83: configurable click-TP key, saved in configs; expanded NPC rig discovery and independent hostile billboard rendering.
@@ -3780,8 +3781,55 @@ H.parry = {
     debug=true,
     -- Add animation IDs from your own killer animations if their names are generic.
     animationIds={},
-    range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10
+    range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
+    autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100,
+    serverCooldownUntil=0, pendingUntil=0, serverLocked=false
 }
+
+function H.parry.samplePing()
+    local q=H.parry
+    local now=os.clock()
+    if now-q.pingSampleAt>=.5 then
+        q.pingSampleAt=now
+        local ok,seconds=pcall(Me.GetNetworkPing,Me)
+        if ok and type(seconds)=='number' and seconds>=0 and seconds<10 then
+            local sample=seconds*1000
+            q.pingMs=q.pingMs and (q.pingMs*.65+sample*.35) or sample
+        end
+    end
+    return q.pingMs
+end
+function H.parry.pingLead()
+    local q=H.parry
+    local ms=(q.autoPing and (H.parry.samplePing() or 0)*.5 or 0)+q.pingOffsetMs
+    return math.clamp(ms/1000,-.1,.18)
+end
+-- Use the same normal eligibility conditions as the dagger controller.
+function H.parry.canAttempt()
+    local q=H.parry
+    local char=Me.Character
+    local dagger=H.parry.dagger()
+    if not char or not dagger then return false end
+    if dagger~=q.cooldownWeapon or char~=q.cooldownCharacter then
+        q.cooldownWeapon=dagger;q.cooldownCharacter=char
+        q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false
+    end
+    if q.serverLocked or os.clock()<math.max(q.serverCooldownUntil,q.pendingUntil) then return false end
+    local hum=char:FindFirstChildOfClass('Humanoid')
+    local root=char:FindFirstChild('HumanoidRootPart')
+    if not hum or hum.Health<=0 or hum.Health<hum.MaxHealth*.5 or not root then return false end
+    if CollectionService:HasTag(char,'Silenced') or CollectionService:HasTag(root,'doing action') then return false end
+    if char:GetAttribute('Trapped') or Me:GetAttribute('IsDead') or char:GetAttribute('IsCarried')
+        or char:GetAttribute('IsHooked') or char:GetAttribute('Parry')==true then return false end
+    local inter=char:FindFirstChild('CheckInterractable')
+    if inter then
+        for _,key in ipairs({'isVaulting','isSliding','isDroppingPallet','isRepairing',
+            'isHealing','isUnhooking','isExiting'}) do
+            if inter:GetAttribute(key) then return false end
+        end
+    end
+    return true
+end
 
 function H.parry.weaponName(obj)
     if not obj then return false end
@@ -3790,7 +3838,8 @@ function H.parry.weaponName(obj)
         or obj:GetAttribute('ParryEnabled')==true then return true end
     local n=obj.Name:lower():gsub('[%s_%-%(%)]','')
     return n=='parrydagger' or n=='daggerparry' or n=='dagger'
-        or n=='weapons' or n=='weapon' or n=='parryingdagger'
+        or n=='parryingdagger'
+        or ((n=='weapons' or n=='weapon') and obj:GetAttribute('useanim')~=nil)
 end
 function H.parry.dagger()
     local char=Me.Character
@@ -3813,19 +3862,14 @@ end
 function H.parry.killer(p)
     if p==Me or not p.Character then return false end
     if H.isKiller(p) then return true end
+    if p.Team and p.Team.Name=='Survivors' then return false end
     local char=p.Character
     local role=char:GetAttribute('Role')
     if char:GetAttribute('IsKiller')==true or
         (type(role)=='string' and role:lower()=='killer') then return true end
     if Me.Team and p.Team and p.Team==Me.Team then return false end
-    -- Some games do not replicate the role attribute. Still observe attack
-    -- tracks for opposing players, but only react to actual attack evidence.
-    local theirRole=p:GetAttribute('Role') or char:GetAttribute('Role')
-    if type(theirRole)=='string' and
-        (theirRole:lower()=='survivor' or theirRole:lower()=='runner') then
-        return false
-    end
-    return true
+    -- Do not interpret unrelated opposing-team animations as killer attacks.
+    return false
 end
 
 function H.parry.attribute(obj,name)
@@ -3886,8 +3930,11 @@ function H.parry.attackName(track)
     label=label:lower():gsub('[%s_%-%(%)]','')
     local id=anim and tostring(anim.AnimationId):match('%d+')
     if id and H.parry.animationIds[id] then return true, label:find('lunge',1,true)~=nil end
-    if label:find('parry',1,true) or label:find('block',1,true)
-        or label:find('idle',1,true) or label:find('walk',1,true) then
+    if label:find('parry',1,true) or label:find('parried',1,true)
+        or label:find('block',1,true) or label:find('idle',1,true)
+        or label:find('walk',1,true) or label:find('recovery',1,true)
+        or label:find('afterattack',1,true) or label:find('endlag',1,true)
+        or label:find('wipe',1,true) or label:find('stun',1,true) then
         return false,false
     end
     local attackWords={'attack','swing','slash','stab','strike','lunge',
@@ -3929,6 +3976,7 @@ end
 function H.parry.confirmMarker(p,lunge)
     if not H.parry.active or not H.parry.killer(p) then return end
     local prior=H.parry.attacks[p]
+    if prior and prior.parried and os.clock()<prior.expires then return end
     if prior and not prior.parried and os.clock()<prior.expires then
         prior.expires=math.max(prior.expires,os.clock()+0.45)
         prior.confirmed=true
@@ -4067,7 +4115,7 @@ end
 function H.parry.evaluate(p)
     if not H.parry.active or unloaded or menuOpen or not S.AutoParry
         or not H.vaultRoundActive() then return end
-    if Me.Character==nil or not H.parry.dagger() or H.isKiller(Me) then return end
+    if Me.Character==nil or H.isKiller(Me) or not H.parry.canAttempt() then return end
     local now=os.clock()
     local attack=H.parry.attacks[p]
     if not attack or attack.parried or now>attack.expires then return end
@@ -4098,7 +4146,10 @@ function H.parry.evaluate(p)
     local isLunge=attack.lunging or lunging
     local maxRange=(isLunge and closing>7) and H.parry.lungeRange or H.parry.range
     -- Allow a small approach lead for a confirmed incoming swing.
-    local lead=math.clamp(math.max(0,closing)*H.parry.approachLead,0,1.25)
+    -- RTT/2 is an estimate of outbound latency; signed trim is in milliseconds.
+    -- Never inflate range indefinitely, and never change server hit validation.
+    local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
+    local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
     if dist>maxRange+lead then return end
     -- A held lunge isn't a swing until the release/strike is observed.
     if charging and not attack.confirmed then return end
@@ -4117,8 +4168,9 @@ function H.parry.evaluate(p)
             'distance:',math.floor(dist*10)/10,'dispatched:',fired)
     end
     if fired then
-        attack.parried=true
+        attack.parried=true -- input was dispatched, not proof of successful parry
         H.parry.lastParry=now
+        H.parry.pendingUntil=now+1.2
     elseif not H.parry.warnedInput then
         H.parry.warnedInput=true
         warn('Orona Auto Parry: detected a threat but the equipped weapon has no supported right-click action. Connect OronaAutoParryRequest inside the dagger controller or provide OronaParryDaggerRightClick.')
@@ -4166,6 +4218,27 @@ function H.parry.step(dt)
     end
 end
 
+-- Passive observation of the existing local player's parry results only.
+function H.parry.bindResult()
+    local q=H.parry
+    if q.resultConnection then return end
+    local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
+    local items=remotes and remotes:FindFirstChild('Items')
+    local folder=items and items:FindFirstChild('Parrying Dagger')
+    local result=folder and folder:FindFirstChild('parryResult')
+    if not result or not result:IsA('RemoteEvent') then return end
+    q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
+        if char~=Me.Character then return end
+        q.pendingUntil=0
+        if chain==true then
+            q.serverLocked=false;q.serverCooldownUntil=0
+        else
+            q.serverLocked=permanent==true
+            q.serverCooldownUntil=os.clock()+math.max(0,tonumber(cd) or 0)
+        end
+        if q.debug then print('[Orona Parry] Server result:',success,'cooldown:',cd,'locked:',q.serverLocked) end
+    end)
+end
 function H.parry.setEnabled(value)
     H.parry.active=value==true
     if not H.parry.active then
@@ -4184,6 +4257,7 @@ function H.parry.setEnabled(value)
         return
     end
     H.parry.clock=0;H.parry.watchClock=.5
+    H.parry.bindResult()
     H.parry.warnedInput=false
     H.parry.lastAttackDiagnostic=0
     local dagger=H.parry.dagger()
@@ -5573,8 +5647,8 @@ end
 local sideOpen=false
 local sidePanel=H.new('Frame',{
     Name='OronaSecondMenu',
-    Size=UDim2.fromOffset(328,585),
-    Position=UDim2.new(1,13,0,193),
+    Size=UDim2.fromOffset(328,657),
+    Position=UDim2.new(1,13,0,121),
     BackgroundColor3=C.cream,BorderSizePixel=0,
     Visible=false,ZIndex=18,ClipsDescendants=false
 },main)
@@ -9816,8 +9890,8 @@ local function setSideMenu(show)
     setPeekGlow(false)
     if show then
         sidePanel.Visible=true
-        sidePanel.Position=UDim2.new(1,0,0,193)
-        H.tween(sidePanel,{Position=UDim2.new(1,13,0,193)},.22)
+        sidePanel.Position=UDim2.new(1,0,0,121)
+        H.tween(sidePanel,{Position=UDim2.new(1,13,0,121)},.22)
         catgirlButton.Visible=false
         if H.fullbodyPortrait then H.fullbodyPortrait.Visible=true end
         if H.fullbodyBottomCharm then H.fullbodyBottomCharm.Visible=true end
@@ -11218,15 +11292,60 @@ toggleRow(162,"✧ Kitty Rain & Sparkles","Rain",sidePanel)
 toggleRow(197,"♡ Exit Gate ESP","ExitGates",sidePanel)
 toggleRow(232,"♡ Trap ESP","Traps",sidePanel)
 toggleRow(267,"♡ Auto Parry (Need Dagger)","AutoParry",sidePanel)
-toggleRow(302,"✿ Pumpkin ESP","Pumpkins",sidePanel)
+-- V86 ping controls directly below the Auto Parry toggle.
+do
+    local q=H.parry
+    local card=H.new('Frame',{Position=UDim2.fromOffset(15,302),
+        Size=UDim2.new(1,-30,0,67),BackgroundColor3=C.cream,
+        BorderSizePixel=0,ZIndex=25},sidePanel)
+    H.round(card,10);H.stroke(card,C.pink,1)
+    local heading=H.label(card,'Ping: -- ms',12,C.dark,
+        UDim2.fromOffset(9,2),UDim2.new(1,-88,0,23))
+    heading.TextXAlignment=Enum.TextXAlignment.Left;heading.ZIndex=26
+    local auto=H.new('TextButton',{Position=UDim2.new(1,-77,0,3),Size=UDim2.fromOffset(70,21),
+        BackgroundColor3=C.soft,TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
+        BorderSizePixel=0,ZIndex=27,AutoButtonColor=false},card)
+    H.round(auto,8)
+    local minus=H.new('TextButton',{Position=UDim2.fromOffset(9,31),Size=UDim2.fromOffset(36,27),
+        BackgroundColor3=C.pale,Text='-10',TextColor3=C.dark,TextSize=12,
+        Font=Enum.Font.GothamBold,ZIndex=27,BorderSizePixel=0},card)
+    H.round(minus,7)
+    local plus=H.new('TextButton',{Position=UDim2.new(1,-45,0,31),Size=UDim2.fromOffset(36,27),
+        BackgroundColor3=C.pale,Text='+10',TextColor3=C.dark,TextSize=12,
+        Font=Enum.Font.GothamBold,ZIndex=27,BorderSizePixel=0},card)
+    H.round(plus,7)
+    local trim=H.new('TextButton',{Position=UDim2.fromOffset(48,31),Size=UDim2.new(1,-96,0,27),
+        BackgroundColor3=C.white,TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
+        ZIndex=27,BorderSizePixel=0},card)
+    H.round(trim,7)
+    function q.updatePingUI()
+        local ms=H.parry.samplePing()
+        heading.Text='Ping: '..(ms and tostring(math.floor(ms+.5)) or '--')..' ms'
+        auto.Text=q.autoPing and 'AUTO ON' or 'MANUAL'
+        auto.BackgroundColor3=q.autoPing and C.soft or C.pale
+        trim.Text=string.format('Trim: %+d ms  |  reset',q.pingOffsetMs)
+    end
+    H.con(auto.Activated,function() q.autoPing=not q.autoPing;q.updatePingUI() end)
+    H.con(minus.Activated,function() q.pingOffsetMs=math.max(-100,q.pingOffsetMs-10);q.updatePingUI() end)
+    H.con(plus.Activated,function() q.pingOffsetMs=math.min(100,q.pingOffsetMs+10);q.updatePingUI() end)
+    H.con(trim.Activated,function() q.pingOffsetMs=0;q.updatePingUI() end)
+    q.updatePingUI()
+    task.spawn(function()
+        while not unloaded do
+            if sidePanel.Visible then q.updatePingUI() end
+            task.wait(.5)
+        end
+    end)
+end
+toggleRow(374,"✿ Pumpkin ESP","Pumpkins",sidePanel)
 H.aimHeader=H.label(sidePanel,'♡  AIM ASSIST  ♡',16,C.dark,
-    UDim2.fromOffset(20,356),UDim2.fromOffset(288,27))
+    UDim2.fromOffset(20,428),UDim2.fromOffset(288,27))
 H.aimHeader.Font=Enum.Font.GothamBold
 H.aimHeader.ZIndex=22
-H.new('Frame',{Size=UDim2.fromOffset(242,1),Position=UDim2.fromOffset(43,385),
+H.new('Frame',{Size=UDim2.fromOffset(242,1),Position=UDim2.fromOffset(43,457),
     BackgroundColor3=C.soft,BorderSizePixel=0,ZIndex=21},sidePanel)
-toggleRow(395,"♡ Flashlight Aimlock","Aimlock",sidePanel)
-toggleRow(430,"♡ Gun Aimlock","GunAimlock",sidePanel)
+toggleRow(467,"♡ Flashlight Aimlock","Aimlock",sidePanel)
+toggleRow(502,"♡ Gun Aimlock","GunAimlock",sidePanel)
 -- V81 movement tools. Scoped to H to avoid increasing top-level local count.
 do
     local m={speed=16,speedEnabled=false,tpEnabled=false,tpKey=Enum.KeyCode.T,
@@ -11263,13 +11382,13 @@ do
         end
     end
     local tp=H.new('TextButton',{
-        Size=UDim2.new(1,-122,0,29),Position=UDim2.fromOffset(15,462),
+        Size=UDim2.new(1,-122,0,29),Position=UDim2.fromOffset(15,534),
         BackgroundColor3=C.cream,BorderSizePixel=0,TextColor3=C.dark,
         Font=Enum.Font.GothamBold,TextSize=12,AutoButtonColor=false,ZIndex=25
     },sidePanel)
     H.round(tp,10);H.stroke(tp,C.pink,1)
     local keyButton=H.new('TextButton',{
-        Size=UDim2.fromOffset(86,29),Position=UDim2.new(1,-101,0,462),
+        Size=UDim2.fromOffset(86,29),Position=UDim2.new(1,-101,0,534),
         BackgroundColor3=C.pale,BorderSizePixel=0,TextColor3=C.dark,
         Font=Enum.Font.GothamBold,TextSize=11,AutoButtonColor=false,ZIndex=26
     },sidePanel)
@@ -11302,7 +11421,7 @@ do
     H.con(tp.MouseButton1Click,toggleTP)
     updateTP()
     local speedRow=H.new('Frame',{
-        Size=UDim2.new(1,-30,0,49),Position=UDim2.fromOffset(15,494),
+        Size=UDim2.new(1,-30,0,49),Position=UDim2.fromOffset(15,566),
         BackgroundColor3=C.cream,BorderSizePixel=0,ZIndex=25
     },sidePanel)
     H.round(speedRow,10);H.stroke(speedRow,C.pink,1)
@@ -11450,7 +11569,7 @@ do
         PaddingTop=UDim.new(0,9),PaddingBottom=UDim.new(0,9)},tooltip)
     local toggle=H.new('TextButton',{
         Name='PerkViewerToggle',Size=UDim2.new(1,-30,0,29),
-        Position=UDim2.fromOffset(15,548),BackgroundColor3=C.cream,
+        Position=UDim2.fromOffset(15,620),BackgroundColor3=C.cream,
         TextColor3=C.dark,TextSize=12,Font=Enum.Font.GothamBold,
         AutoButtonColor=false,BorderSizePixel=0,ZIndex=25
     },sidePanel)
@@ -12440,6 +12559,7 @@ do
             version=1,switches=switches,
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
+            parryPing={auto=H.parry.autoPing,trim=H.parry.pingOffsetMs},
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
             moon={bodyTurnDegrees=H.mw.bodyTurnDegrees,
                 sideWeight=H.mw.sideWeight,backwardWeight=H.mw.backwardWeight,
@@ -12470,6 +12590,13 @@ do
             end
             local t=moonKey and (moonKey==Enum.UserInputType.MouseButton3 and 'Mouse 3' or moonKey.Name) or 'Unbound'
             bindButton.Text=t
+        end
+        if type(data.parryPing)=='table' then
+            if type(data.parryPing.auto)=='boolean' then H.parry.autoPing=data.parryPing.auto end
+            if type(data.parryPing.trim)=='number' then
+                H.parry.pingOffsetMs=math.clamp(math.floor(data.parryPing.trim/10+.5)*10,-100,100)
+            end
+            if H.parry.updatePingUI then H.parry.updatePingUI() end
         end
         if type(data.tpKey)=='string' then
             local ok,key=pcall(function() return Enum.KeyCode[data.tpKey] end)
@@ -13848,7 +13975,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V85 LOADED ♡')
+print('♡ KITTY VISION ORONA V86 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
