@@ -2649,7 +2649,7 @@ local function setupOverlay()
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then table.insert(parts,role)
       elseif not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
-       table.insert(parts,'LIKELY MAFIA');color=factionColors.mafia;effectiveRole='mafia'
+       table.insert(parts,'MAFIA');color=factionColors.mafia;effectiveRole='mafia'
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
