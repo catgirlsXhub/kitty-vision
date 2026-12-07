@@ -1,5 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
--- V16.43: overhead silence status and configurable role highlight colors.
+-- V16.43: faction-aware door clues, overhead silence status and configurable role highlight colors.
 -- V16.42: Mafia lighting options, cursor release and automatic player silence labels.
 -- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
@@ -1877,9 +1877,10 @@ local function setupOverlay()
   return candidate~=player and candidate or nil
  end
  local function evidence(plr,id,counts,own)
-  if not opts.players or redacted then return end
+  if not opts.players then return end
   local _,c=livingRoot(plr);if not c or plr==player then return end
-  local _,_,known=roleFor(plr,counts,own)
+  local label,_,known=roleFor(plr,counts,own)
+  if redacted and not (factions[id]=='veil' and (known=='veil' or label=='VEIL' or channelEvidence[plr.UserId]=='veil')) then return end
   if known and known~=id and not (known=='veil' and factions[id]=='veil') then return end
   local faction=channelEvidence[plr.UserId]
   if (empEvidence[plr] and factions[id]~='mafia') or (faction and faction~=factions[id]) then return end
@@ -2101,21 +2102,40 @@ local function setupOverlay()
    else doorPositions[plr]=nil end
   end
  end
- local function doorActor(position,list)
+ local function doorActor(position,list,id,counts,own)
   local now=os.clock();local closest,first,second=nil,math.huge,math.huge
+  local veilActor,veilFirst,veilSecond=nil,math.huge,math.huge
+  local unknownFirst=math.huge
   for _,plr in ipairs(list) do
    local root,char=livingRoot(plr)
-   if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') then
+   if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') then
     local distance=(root.Position-position).Magnitude
     local previous=doorPositions[plr]
     if previous and previous.character==char and now-previous.time<=.85 then
      distance=math.min(distance,(previous.position-position).Magnitude)
     end
     if distance<first then second=first;first=distance;closest=plr elseif distance<second then second=distance end
+    if id=='saboteur' then
+     local label,_,known=roleFor(plr,counts,own)
+     if plr==player then known=own end
+     local side=factions[known] or channelEvidence[plr.UserId]
+     if side=='veil' or label=='VEIL' then
+      if not known or known=='veil' or known=='saboteur' then
+       if distance<veilFirst then veilSecond=veilFirst;veilFirst=distance;veilActor=plr elseif distance<veilSecond then veilSecond=distance end
+      end
+     elseif not side and not known then unknownFirst=math.min(unknownFirst,distance) end
+    end
    end
   end
+  -- Replicated lock state + proximity is evidence, not a direct actor-bearing event.
+  -- Exclude known incompatible roles when a nearby Veil candidate is available.
+  if id=='saboteur' and veilActor and veilFirst<=15 then
+   if veilActor==player then return nil end
+   local competitor=math.min(veilSecond,unknownFirst)
+   if competitor<=15 and not (veilFirst<=6 and competitor-veilFirst>=5) then return nil end
+   return veilActor
+  end
   if not closest or closest==player or first>15 then return nil end
-  -- Prefer a sole nearby player; permit a close actor only if clearly separated from others.
   if second<=15 and not (first<=6 and second-first>=5) then return nil end
   return closest
  end
@@ -2149,9 +2169,9 @@ local function setupOverlay()
     local last=recentLocks[node];local now=os.clock()
     if last and last.locked==current and now-last.time<.55 then return end
     recentLocks[node]={locked=current,time=now}
-    local list=Players:GetPlayers();local actor=doorActor(position,list);if not actor then return end
-    local counts,own=roleContext(list)
+    local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
+    local actor=doorActor(position,list,id,counts,own);if not actor then return end
     evidence(actor,id,counts,own)
    end)
   end
@@ -2451,10 +2471,10 @@ local function setupOverlay()
       if notices.enabled then notices:roleToast(plr,known) end
       local weapon=weaponEvidence[plr]
       -- Weapon identity belongs to the player until the round is reset.
-      local hint=opts.players and not redacted and inferred[plr]
+      local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
-      if deduction and (not known or known=='veil') and (not hint or hint.id==deduction) then
+      if deduction and (not known or known=='veil') and not hint then
        effectiveRole=deduction
        table.insert(parts,(factions[deduction]=='veil' and 'VEIL | ' or 'MAFIA | ')..'LIKELY '..string.upper(deduction));color=factionColors[factions[deduction]]
       elseif weapon and not known and not (hint and hint.direct) then
