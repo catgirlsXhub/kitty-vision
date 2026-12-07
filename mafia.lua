@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.45: separate Roles and Perks encyclopedias with individual search and clipboard copy.
 -- V16.44: conservative knife-impact and close-range incapacitation notifications.
 -- V16.43: faction-aware door and repeated poison clues, overhead silence status and configurable role highlight colors.
 -- V16.42: Mafia lighting options, cursor release and automatic player silence labels.
@@ -58,7 +59,7 @@ frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
 label(nav,'MAFIA EDITION',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
-local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
+local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
 local refreshInventoryColors
 local onDisguisesOpened
@@ -106,7 +107,7 @@ local function selectTab(name,keepPosition)
  scroll.CanvasSize=UDim2.fromOffset(0,total+math.max(0,count-1)*9+16);if not keepPosition then scroll.CanvasPosition=Vector2.zero end
  if name=='Disguises' and not keepPosition and onDisguisesOpened then onDisguisesOpened() end
 end
-for i,d in ipairs(defs) do local name=d[1];local b=button(nav,string.format('%02d    %s',i,name),UDim2.fromOffset(9,101+(i-1)*42),UDim2.fromOffset(152,36),function() selectTab(name) end);tabs[name]=b end
+for i,d in ipairs(defs) do local name=d[1];local b=button(nav,string.format('%02d    %s',i,name),UDim2.fromOffset(9,101+(i-1)*37),UDim2.fromOffset(152,32),function() selectTab(name) end);tabs[name]=b end
 local badge=label(nav,'BLACK / UI ONLY',UDim2.new(0,14,1,-32),UDim2.fromOffset(142,20),'muted',10,true)
 -- Movement controls: independent state, configurable keys, reversible local changes.
 do
@@ -3037,7 +3038,14 @@ do
  if saved then autoload=saved.autoload==true;updateAuto();if autoload then task.defer(function() if alive then applyProfile(saved) end end) end
  elseif type(writefile)~='function' or type(readfile)~='function' then tell('Local storage unavailable; use JSON import/export.') end
 end
--- Search is a lightweight index of static feature cards, not a per-frame scan.
+-- Local reference snapshot: roles and perksConfig, 2026-12-07.
+do
+ local encyclopedia=game:GetService('HttpService'):JSONDecode([===[{"Roles":[{"id":"civilian","name":"Civilian","description":"Trust is a death sentence. Unmask the liars and vote out every member of the Mafia to secure a Town victory.","category":"Town","seasonal":false},{"id":"detainer","name":"Detainer","description":"Caged souls tell no lies. Lock a suspect away each night to isolate threats and help the Town purge the Mafia.","category":"Town","seasonal":false},{"id":"detective","name":"Detective","description":"Shadows leave scars. Scan the footprints of the players to expose their location and guarantee a Town victory.","category":"Town","seasonal":false},{"id":"doctor","name":"Doctor","description":"Defy the grave. Stitch the wounded back together to keep your allies alive and outnumber the Mafia.","category":"Town","seasonal":false},{"id":"jester","name":"Jester","description":"Paint a target on your back. Trick the Town into executing you at the voting phase to claim a solo victory from beyond the grave.","category":"Neutral","seasonal":false},{"id":"mafia","name":"Mafia","description":"Hunt in silence. Blend with the sheep, then extinguish every last Town member until the night belongs entirely to you.","category":"Mafia","seasonal":false},{"id":"vigilante","name":"Vigilante","description":"Rogue justice. Execute who you believe is Mafia to save the Town, but a mistaken shot will cost your own life.","category":"Town","seasonal":false},{"id":"witch","name":"Witch","description":"Weave a hex. Silence a player's voice each night to dismantle the Town and ensure you and the Mafia win.","category":"Mafia","seasonal":false},{"id":"judge","name":"Judge","description":"The final arbiter. Every ballot is laid bare before you. Break voting ties to force executions and cleanse the Town of the Mafia.","category":"Town","seasonal":false},{"id":"suppressor","name":"Suppressor","description":"Cut the strings. Strip a player's right to vote during trials in order to swing the ballots in favour of the Town.","category":"Town","seasonal":false},{"id":"bodyguard","name":"Bodyguard","description":"Bound by blood. Protect your assigned target at all costs; if they die, you perish. Keep them breathing to win with your team, albeit the Mafia or the Town.","category":"Dynamic","seasonal":false},{"id":"phantom","name":"Phantom","description":"Arbiter of the dying. When blood is spilled, reap the soul to grow stronger or spare the body to bind it to you. Survive with two souls or a spared player still breathing.","category":"Neutral","seasonal":true},{"id":"snowspirit","name":"Snow Spirit","description":"An icy gaze. Numb the abilities of those around you from the shadows. Outlast the frost and survive until the very end to win.","category":"Neutral","seasonal":true},{"id":"saboteur","name":"Saboteur","description":"Feed the paranoia. Seal doors, closets and lockers to cage them where they stand, and litter the floor with traps. Every door you lock drives the Veil's corruption deeper.","category":"Veil","seasonal":false},{"id":"janitor","name":"Janitor","description":"Clean up the carnage. Wipe away the wreckage left behind by the Saboteur and protect them; survive with the Town to win.","category":"Town","seasonal":false},{"id":"harbinger","name":"Harbinger","description":"Herald of what is coming. Call a player's role aloud before the Town. Call it truly and the sky strikes them down. Call it falsely and it takes you instead.","category":"Veil","seasonal":false},{"id":"mirage","name":"Mirage","description":"No blade, no poison. Only dread. Haunt the Town night after night and let a rising Terror pull their minds apart while your hands stay clean.","category":"Veil","seasonal":false},{"id":"poisoner","name":"Poisoner","description":"Patience kills slower. Draw a toxin from the Veil's power, detonate it into a lingering gas, and let anyone who stays inside rot. Stepping out slows the rot. It never undoes it.","category":"Veil","seasonal":false}],"Perks":[{"name":"Cheap Trick","description":"Stage an attack on yourself to sell your innocence.\n\n    - Once per game, shared between the stab and shot choices.\n    - Uses the Mafia's attack for the night and puts you into the normal wounded state.\n    - A Doctor must save you before you bleed out.\n    - PC: tap the perk key or card to get stabbed; hold for 0.6 seconds to automatically get shot.\n    - Console: tap D-pad Down to get stabbed; hold for 0.6 seconds to automatically get shot.\n    - Mobile: use the separate stab and shot buttons on the left.\n    - Works for Mafia and Witch. Unavailable while detained.","image":"rbxassetid://128726172764892","category":"Mafia","rarity":"Enhanced","vaulted":false},{"name":"The Boogeyman","description":"You slip from one hiding place into another.\n\n    - While hidden in a locker, look at another one and activate to blink into it.\n    - Once per night.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://122565116012829","category":"Mafia","rarity":"Elite","vaulted":false},{"name":"Hardened Vitality","description":"Your body resists collapse against all odds.\n\n    - You survive longer while wounded before dying.\n    - Gives the Doctor more time to save you.","image":"rbxassetid://104313089589843","category":"Town","rarity":"Basic","vaulted":false},{"name":"Stronger Flashlight","description":"Your light cuts deeper into the dark.\n\n    - Flashlight beam strength increased by 66%.","image":"rbxassetid://100631285673187","category":"Town","rarity":"Basic","vaulted":false},{"name":"Paranoia","description":"Your senses sharpen around the fallen.\n\n    - Heartbeats pound when a corpse or wounded player is near.\n    - Helps you locate dead and dying bodies.","image":"rbxassetid://132925575925070","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"Adapted Eyesight","description":"Your eyes strain to pierce the dark.\n\n    - Activate at night for a short burst of night vision that even an EMP cannot blind.\n    - Your sight turns blurred and noisy while it lasts.\n    - The Mafia see your eyes glow bright green. Once per night.","image":"rbxassetid://112951184726183","category":"Town","rarity":"Elite","vaulted":false},{"name":"SOS","description":"Your desperate call alerts your saviors.\n\n    - When attacked, a signal appears over your wounded body.\n    - Visible to the Doctor, giving them a chance to save you.","image":"rbxassetid://132025110975121","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"Paramedic","description":"Your care keeps allies clinging to life.\n\n    - Aim at a wounded player and activate to stabilize them.\n    - Extends their wounded state by 4 seconds.\n    - Only one Paramedic can stabilize each wounded player.","image":"rbxassetid://93010464314432","category":"Town","rarity":"Basic","vaulted":false},{"name":"Reverberate","description":"The walls whisper back everything that moves.\n\n    - After hiding in a locker for 10 seconds, nearby players are slowly revealed through walls.\n    - Reaches 40 studs and lingers on the dead.","image":"rbxassetid://82067217636166","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"Solitary Thoughts","description":"In perfect isolation, your mind reaches out.\n\n    - After 15 seconds completely alone, you enter Solitude.\n    - In Solitude, every player is slowly revealed through walls.\n    - Ends when anyone comes close or into view.","image":"rbxassetid://94507805686210","category":"Town","rarity":"Elite","vaulted":false},{"name":"Beneath the Radar","description":"You slip beneath every watchful eye.\n\n    - Attempts to reveal your location to the Mafia are blocked.\n    - You are notified each time an attempt is blocked.","image":"rbxassetid://113090549517367","category":"Town","rarity":"Basic","vaulted":false},{"name":"Silencer","description":"Your firearm strikes with deadly silence.\n\n    - Gunshots are suppressed, quiet and show no screen flash to others.\n    - Your target stays downed for longer. Does not stack with the victim's Hardened Vitality.\n\n    For witch:\n    - Players you silence can still type, but their messages are silently dropped and never reach anyone.","image":"rbxassetid://93580669119751","category":"Mafia","rarity":"Basic","vaulted":false},{"name":"Deception","description":"Your enemies hear danger where there is none.\n\n    - Activate to play a fake gunshot away from all Mafia, drawing attention elsewhere.\n    - Twice per night per Mafia member.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://78619492284167","category":"Mafia","rarity":"Basic","vaulted":false},{"name":"Bloodlust","description":"Your hunger for blood fuels deadly precision.\n\n    - Knife attacks kill instantly, skipping the wounded phase.\n    - Your stabs are louder and unmistakable.\n    - Shared cooldown: once anyone's Bloodlust stab kills instantly, stabs wound normally for the next two nights.\n\n    For witch:\n    - You may silence two different players each night instead of one.","image":"rbxassetid://81464163936517","category":"Mafia","rarity":"Elite","vaulted":false},{"name":"Advanced EMP Device","description":"Overclock the syndicate's EMP.\n\n    - Every Mafia member carries an EMP that cuts every flashlight on the map, twice per night, shared across the team.\n    - With this perk equipped, the blackouts you set off last 5 seconds instead of 3.5.\n\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://131701719312543","category":"Mafia","rarity":"Enhanced","vaulted":false,"classic":"Plunge the night into darkness.\n\n    - Activate to disable every flashlight on the map for 5 seconds.\n    - Twice per night, shared across the Mafia.\n\n    For witch:\n    - Works exactly as it does for the Mafia."},{"name":"xXx_N0SC0P3R_xXx","description":"ok so. u shoot a guy and it becomes everyones problem. dev only because we do not trust you people.\n\n    - everyone within 40 studs is legally required to watch ur killcam xD\n    - they die instantly at the drop btw. no downed no doctor just rekt\n    - 3 seconds of hold on... hold on... and then it happens\n    - the entire map hears the shot. no there is no setting to turn that off\n    - hitmarkers doritos and airhorns included at no extra cost\n\n    For witch:\n    - nothing. get a gun","image":"rbxassetid://116707771636446","category":"Mafia","rarity":"Elite","vaulted":true},{"name":"Dead Hard","description":"Activatable Perk. You can take a beating.\n\n    - Once per night, tap into your adrenaline bank to avoid damage.\n    - Activate to gain Endurance for the next 0.5 seconds: one hit that would drop you is shrugged off entirely.\n    - Tanking a hit sets off the endurance glow and a burst of speed, as tradition demands.\n    - Yes, this is from the wrong game. No, we are not adding hooks.\n\n    \"I swear he could dodge bullets.\" - Unknown, Notebook","image":"rbxassetid://87017471181854","category":"Town","rarity":"Elite","vaulted":true},{"name":"Hard Edit","description":"Passive. Your shot deserves an audience.\n\n    - Massively boosts your chances of rolling Vigilante.\n    - As the Vigilante, your shot becomes a 15 second edit on everyone's screen. Phonk, speed ramps, whip pans, the works.\n    - The bullet lands on the beat drop. Obviously.\n    - Not the Vigilante? It does nothing. Skill issue.\n\n    \"bro really thought nobody was watching\" - the comments","image":"rbxassetid://103885420338045","category":"Town","rarity":"Elite","vaulted":true},{"name":"Soviet EMP","description":"Passive. In Soviet Russia, EMP powers YOU.\n\n    - Your EMP no longer cuts the lights. It overloads them.\n    - The power spins back up: every light on the map AND every flashlight comes back on at 5x brightness, whether their owners want it or not.\n    - Everyone's screen gets blasted almost fully white while the grid is overloaded.\n    - Runs on the same shared charges as the normal EMP.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://102770065637340","category":"Mafia","rarity":"Elite","vaulted":true,"classic":"Activatable Perk. In Soviet Russia, EMP powers YOU.\n\n    - Activate and the power spins back up: every light on the map AND every flashlight comes back on at 5x brightness, whether their owners want it or not.\n    - Everyone's screen gets blasted almost fully white while the grid is overloaded.\n    - Twice per night, shared across the Mafia.\n\n    For witch:\n    - Works exactly as it does for the Mafia."},{"name":"Death Marked","description":"Once chosen, your prey has nowhere to hide.\n\n    - Aim at a player and activate to mark them. Once per night.\n    - Marked players stay highlighted to evil players through walls.\n    - Marked players can be shot inside lockers.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://85377680110385","category":"Mafia","rarity":"Enhanced","vaulted":false},{"name":"Quick Draw","description":"Your shots come faster than they expect.\n\n    - Your gun fires almost the instant you draw it.\n    - 1 in 6 chance to misfire. A misfire costs nothing: line up the shot again.\n\n    For witch:\n    - Your silence has unlimited range, but a 1 in 6 chance to fail.","image":"rbxassetid://81279842689306","category":"Mafia","rarity":"Basic","vaulted":false},{"name":"Without a Trace","description":"Your actions leave no evidence behind.\n\n    - Victims' corpses turn pitch black, unidentifiable and impossible to report.\n    - They leave no corpse outline, even to the Detective.\n    - While active, you leave no footprints or handprints.\n\n    For witch:\n    - Activate to wipe ALL footprints and handprints (from every role) within 50 studs. Once per night.","image":"rbxassetid://136453229089706","category":"Mafia","rarity":"Basic","vaulted":false},{"name":"Identity Fraud","description":"You wear your victims like a mask.\n\n    - Once per match, activate near the corpse of someone you killed.\n    - You take their appearance and name; the body wears your old face.\n\n    For witch:\n    - Activate during the day to permanently become a regular Mafia (you gain the kill kit and lose your silence). Once per match.","image":"rbxassetid://126410490636086","category":"Mafia","rarity":"Elite","vaulted":false},{"name":"[REDACTED]","description":"Your identity is struck from the record.\n\n    - Activate at night to hide yourself behind a glitched black box until morning.\n    - Once per night, for every Mafia member who has it.\n\n    For witch:\n    - Players you silence are censored: their head is hidden so they cannot even nod during the discussion. Expires at night.","image":"rbxassetid://113329104670705","category":"Mafia","rarity":"Elite","vaulted":false},{"name":"Survivor's Surge","description":"Adrenaline floods your veins.\n\n    - When wounded, you stay upright in a faster hurting walk instead of crawling.\n    - A pulsing red aura marks your struggle to everyone around you.\n    - But your body gives out a few seconds sooner.","image":"rbxassetid://135717947285626","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"All Seeing Eye","description":"The dark hides nothing from your gaze.\n\n    - Once per night, send out a pulse that reveals every player within 200 studs for 12 seconds.\n    - Revealed players can be shot inside lockers.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://94124941688185","category":"Mafia","rarity":"Enhanced","vaulted":false},{"name":"Parting Dread","description":"Your last breath leaves fear behind.\n\n    - When you die, living players within 24 studs rise to at least 65% Terror.\n    - At the table, only your five nearest living neighbors are affected, at 55% Terror.\n    - Your kin in the Veil are spared.\n    - Higher Terror is preserved. A Doctor can calm the fear.\n    - The Terror feeds the Veil's Corruption as usual.","image":"rbxassetid://84221439378931","category":"Veil","rarity":"Basic","vaulted":false},{"name":"Communion","description":"You are given, so that you may give.\n\n    - Aim at a living member of the Veil and activate to channel your power into them.\n    - Two of your charges become one of theirs. The Veil taxes every gift.\n    - Give as often as you can afford. You cannot channel into yourself.","image":"rbxassetid://89537488942891","category":"Veil","rarity":"Basic","vaulted":false},{"name":"I, Puppeteer","description":"Their strings were always yours to pull.\n\n    - Activate, then press a player to seize their body for 10 seconds.\n    - You walk as them and wield their light; they can only watch.\n    - Their perks and abilities stay beyond your reach.\n    - Kin revealed when the Veil parts cannot be seized.\n    - They can fight the strings: every mark they time cleanly cuts up to a second off your hold.\n    - Once per night.","image":"rbxassetid://89115093554827","category":"Veil","rarity":"Elite","vaulted":false},{"name":"Pallbearer","description":"No mantle of the Congregation is buried with its bearer.\n\n    - When a Veil member dies or leaves, their role lies unclaimed.\n    - Activate at night to open the list of unclaimed mantles and take one as your own.\n    - Your old role is abandoned forever; there is no switching back.\n    - A mantle whose bearer still lives cannot be claimed.","image":"rbxassetid://120568478447659","category":"Veil","rarity":"Enhanced","vaulted":false},{"name":"Minigun","description":"A perfectly balanced addition to the Congregation's toolkit.\n\n    - Activate to exchange your flashlight for a minigun. Activate again to put it away.\n    - Hold LMB to spin up and fire. Anyone hit dies instantly, with no wounded phase.\n    - Clearly audible across the entire map, which is a fair and proportionate drawback.\n    - The community said the Veil \"might as well have a minigun\". We listened. You're welcome.","image":"rbxassetid://139262800101880","category":"Veil","rarity":"Elite","vaulted":true},{"name":"Eagle 500KG","description":"Activatable Perk. A gift from the Super Earth Ministry of Defense, hand-delivered by Eagle-1 to the least liberated corner of the map.\n\n    - Activate (or hold Left Ctrl, like a true patriot) to open the stratagem menu, then input Up, Right, Down, Down, Down with WASD, the arrow keys or the D-pad. Fumbling the code is a sign of dissent and has been reported to your Democracy Officer.\n    - Throw the beacon with LMB. Eagle-1 delivers 500KG of Managed Democracy to it a few seconds later.\n    - Every citizen within 28 studs of the beacon is liberated instantly, no wounded phase. That includes you and your kin, who die knowing they were free. Friendly fire is a statistical inevitability of freedom.\n    - One delivery per night. Even Liberty has to rearm.\n\n    \"How about a nice cup of Liber-tea?\"","image":"rbxassetid://134866536270037","category":"Veil","rarity":"Elite","vaulted":true},{"name":"Perception","description":"At night, nearby sounds leave a trace.\n\n    - Rings mark where gunshots, stabs and other sounds came from.\n    - Sounds behind you appear at the edge of the screen.\n    - Only sounds within 60 studs leave a mark.\n    - Steady background noise leaves no trace.","image":"rbxassetid://102931477079177","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"Sixth Sense","description":"A psychic echo answers every kill.\n\n    - When you kill a player, their true role is whispered only to the Mafia.\n    - The reveal appears in the syndicate (Mafia) chat, seen by no one else.\n\n    For witch:\n    - Activate on a teammate to grant THEM Sixth Sense for the night (their kills reveal roles to the Mafia).","image":"rbxassetid://115878581414712","category":"Mafia","rarity":"Enhanced","vaulted":false},{"name":"Face Value","description":"Even in death, no secrets remain.\n\n    - On death, a blue flame over your corpse reveals your name and role to all.","image":"rbxassetid://124758019727020","category":"Town","rarity":"Elite","vaulted":false},{"name":"Strange Encounters","description":"A presence lingers just beyond the dark.\n\n    - At night, players you can directly see within 75 studs are scanned and outlined in gold.\n    - At the table, you know who you previously saw.","image":"rbxassetid://129592983718085","category":"Town","rarity":"Enhanced","vaulted":false},{"name":"Sinking Ship","description":"If you go down, you do not go down alone.\n\n    - A Doctor who pulls you off the ground dies where they kneel.\n    - You die with them, instantly, before the revive ever lands.\n    - Poison and terror can still be treated safely.","image":"rbxassetid://109478461857693","category":"Veil","rarity":"Enhanced","vaulted":false},{"name":"Last Rites","description":"Every death in the Congregation is owed back to you.\n\n    - Each Veil member who dies, by any means, grants you a surge of bonus power charges.\n    - On top of the charge every death already feeds the Veil.","image":"rbxassetid://140095347484306","category":"Veil","rarity":"Basic","vaulted":false},{"name":"No Rest For The Damned","description":"Death cannot dismiss you from the Congregation.\n\n    - When you die, your voice still carries to the Veil, marked [DEAD].\n    - You keep reading the main channel, but you can never speak in it.\n    - You may only spectate your surviving kin.","image":"rbxassetid://129980540151183","category":"Veil","rarity":"Elite","vaulted":false}]}]===])
+ local ts=game:GetService('TextService')
+ local factionTint={Town=rgb('44DD77'),Mafia=rgb('FF5555'),Veil=rgb('FFDD00'),Neutral=rgb('BB77FF'),Dynamic=rgb('AAAAAA')}
+ local function plain(entry,classic)
+  local desc=classic and entry.classic or entry.description
+  return entry.name..(classic and ' (Classic): ' or ': ')..(desc:gsub('%s+',' '):match('^%s*(.-)%s*
 do
  searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search all features...',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
  round(searchUI.box,7);paint(searchUI.box,'BackgroundColor3','raised');paint(searchUI.box,'TextColor3','ink');paint(searchUI.box,'PlaceholderColor3','muted')
@@ -3161,142 +3169,112 @@ gui.Destroying:Connect(function()
  for _,group in ipairs({connections,shopSubscriptions,roundSubscriptions,rowConnections,pickerConnections,catalogConnections}) do for _,c in ipairs(group) do disconnect(c) end end
 end)
 refreshPalette();selectTab('ESP');watchCamera()
-)
-   if not hex then refresh(key);return end
-   hex=hex:upper()
-   if hex==appearance.roleDefaults[key] then appearance.roleColors[key]=nil;appearance.roleRGB[key]=nil
-   else appearance.roleColors[key]=hex;appearance.roleRGB[key]=rgb(hex) end
-   refresh(key)
+))
+ end
+ local function copyText(value)
+  local fn=type(setclipboard)=='function' and setclipboard or (type(toclipboard)=='function' and toclipboard)
+  if not fn then return false end
+  return pcall(fn,value)
+ end
+ local function make(tab)
+  local entries=encyclopedia[tab]
+  table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
+  local c=card(tab,tab..' encyclopedia','Search names, descriptions, factions and rarity.',440)
+  local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
+  new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
+  local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
+  local chosenFilter='All';local filterButtons={}
+  local left=frame(c,UDim2.fromOffset(12,134),UDim2.new(.41,-15,0,265),'nav',8)
+  local list=new('ScrollingFrame',{Position=UDim2.fromOffset(5,5),Size=UDim2.new(1,-10,1,-10),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.fromOffset(0,0),Active=true},left);paint(list,'ScrollBarImageColor3','accent')
+  local right=frame(c,UDim2.new(.41,4,0,134),UDim2.new(.59,-16,0,265),'nav',8)
+  local heading=label(right,'Select an entry',UDim2.fromOffset(11,6),UDim2.new(1,-55,0,22),'ink',15,true)
+  local meta=label(right,'',UDim2.fromOffset(11,30),UDim2.new(1,-20,0,18),'muted',11)
+  local detailScroll=new('ScrollingFrame',{Position=UDim2.fromOffset(9,53),Size=UDim2.new(1,-18,1,-64),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,Active=true},right);paint(detailScroll,'ScrollBarImageColor3','accent')
+  local detail=new('TextBox',{Position=UDim2.fromOffset(3,0),Size=UDim2.new(1,-10,0,30),Text='',TextEditable=false,ClearTextOnFocus=false,MultiLine=true,TextWrapped=true,TextSize=13,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,BackgroundTransparency=1,BorderSizePixel=0},detailScroll);paint(detail,'TextColor3','ink')
+  local status=label(c,'Select a result to read its description. ⧉ copies it.',UDim2.fromOffset(12,408),UDim2.new(1,-24,0,21),'muted',11)
+  local current=nil;local usingClassic=false;local manualCopy=false;local rows={}
+  local classicButton
+  local function layoutDetail()
+   local width=math.max(100,detail.AbsoluteSize.X)
+   local height=math.max(35,math.ceil(ts:GetTextSize(detail.Text,13,Enum.Font.Gotham,Vector2.new(width,100000)).Y)+18)
+   detail.Size=UDim2.new(1,-10,0,height);detailScroll.CanvasSize=UDim2.fromOffset(0,height+4)
   end
-  for index,spec in ipairs({{'mafia','Mafia'},{'vigilante','Vigilante'},{'veil','Veil'},{'doctor','Doctor'},{'janitor','Janitor'}}) do
-   local key,name=spec[1],spec[2];local y=64+(index-1)*35
-   label(c,name,UDim2.fromOffset(12,y),UDim2.fromOffset(100,27),'ink',13,true)
-   local swatch=new('Frame',{Position=UDim2.fromOffset(112,y+3),Size=UDim2.fromOffset(23,23),BorderSizePixel=0},c);round(swatch,5);outline(swatch)
-   local input=new('TextBox',{Position=UDim2.fromOffset(142,y),Size=UDim2.new(1,-285,0,27),Text='',ClearTextOnFocus=false,Font=Enum.Font.Code,TextSize=13,BorderSizePixel=0},c);round(input,6);paint(input,'TextColor3','ink');paint(input,'BackgroundColor3','raised')
-   editors[key]={input=input,swatch=swatch}
-   button(c,'Apply',UDim2.new(1,-136,0,y),UDim2.fromOffset(58,27),function() apply(key,input.Text) end)
-   button(c,'Reset',UDim2.new(1,-71,0,y),UDim2.fromOffset(59,27),function() apply(key,appearance.roleDefaults[key]) end)
-   bind(input.FocusLost,function(enter) if enter then apply(key,input.Text) end end)
-   refresh(key)
+  local function show(entry,classic)
+   current=entry;usingClassic=classic==true and entry.classic~=nil;manualCopy=false
+   heading.Text=entry.name
+   meta.Text=entry.category..(entry.rarity and ('  /  '..entry.rarity) or '')..(entry.vaulted and '  /  VAULTED' or '')..(entry.seasonal and '  /  SEASONAL (disabled in snapshot)' or '')
+   detail.TextEditable=false;detail.Text=usingClassic and entry.classic or entry.description
+   classicButton.Visible=entry.classic~=nil;classicButton.Text=usingClassic and 'Standard' or 'Classic'
+   detailScroll.CanvasPosition=Vector2.zero;layoutDetail()
   end
-  button(c,'Reset all role colors',UDim2.fromOffset(12,242),UDim2.new(1,-24,0,28),function()
-   for key,hex in pairs(appearance.roleDefaults) do apply(key,hex) end
-  end)
-  configHooks.roleColors={get=function() return table.clone(appearance.roleColors) end,apply=function(data)
-   if type(data)~='table' then return end
-   for key,hex in pairs(appearance.roleDefaults) do
-    apply(key,hex)
-    if type(data[key])=='string' then apply(key,data[key]) end
+  local function copy(entry,classic)
+   show(entry,classic)
+   local value=plain(entry,classic)
+   if copyText(value) then
+    status.Text='Copied '..entry.name..(classic and ' (Classic)' or '')..' — paste in chat with Ctrl+V.'
+   else
+    manualCopy=true;detail.TextEditable=true;detail.Text=value;layoutDetail()
+    status.Text='Clipboard unavailable. Select the text and press Ctrl+C.'
+    detail:CaptureFocus()
+    pcall(function() detail.CursorPosition=#value+1;detail.SelectionStart=1 end)
    end
-  end}
- end
- -- Team channel evidence remains enabled; no separate UI switch.
- configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
-  if type(data)~='table' then return end
-  for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
-  for id,render in pairs(appearance.sliders) do
-   local value=data[id]
-   if value==nil and (id=='playerFill' or id=='medkitFill') and type(data.transparency)=='number' then value=data.transparency*100 end
-   local bounds=appearance.ranges[id]
-   if type(value)=='number' and value==value and value<math.huge and value>-math.huge then appearance[id]=math.floor(math.clamp(value,bounds[1],bounds[2])/5+.5)*5;render() end
   end
-  sync();appearance.refresh()
- end}
- bind(gui.Destroying,function() stop();notices.enabled=false;notices:clear(false);if notices.layer then notices.layer:Destroy();notices.layer=nil;notices.holder=nil end end)
- sync()
+  button(right,'⧉',UDim2.new(1,-43,0,5),UDim2.fromOffset(34,28),function() if current then copy(current,usingClassic) end end).TextSize=19
+  classicButton=button(c,'Classic',UDim2.new(1,-106,0,105),UDim2.fromOffset(94,22),function() if current and current.classic then show(current,not usingClassic) end end);classicButton.Visible=false
+  bind(detailScroll:GetPropertyChangedSignal('AbsoluteSize'),layoutDetail)
+  bind(detail.FocusLost,function() if manualCopy and current then show(current,usingClassic) end end)
+  for index,e in ipairs(entries) do
+   local entry=e
+   local row=frame(list,UDim2.fromOffset(0,0),UDim2.new(1,-5,0,39),'surface',6)
+   if entry.image then
+    new('ImageLabel',{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(28,28),BackgroundTransparency=1,Image=entry.image,ScaleType=Enum.ScaleType.Fit},row)
+   else
+    local chip=new('TextLabel',{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(28,28),BackgroundColor3=factionTint[entry.category] or rgb('AAAAAA'),Text=entry.name:sub(1,1),TextColor3=rgb('101010'),Font=Enum.Font.GothamBold,TextSize=14,BorderSizePixel=0},row);round(chip,6)
+   end
+   local titleButton=new('TextButton',{Position=UDim2.fromOffset(38,2),Size=UDim2.new(1,-76,0,20),Text=entry.name,TextSize=12,TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamBold,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1,AutoButtonColor=false,BorderSizePixel=0},row);paint(titleButton,'TextColor3','ink')
+   bind(titleButton.Activated,function() show(entry,false) end)
+   local group=label(row,entry.category..(entry.rarity and (' / '..entry.rarity) or ''),UDim2.fromOffset(38,20),UDim2.new(1,-76,0,15),'muted',10)
+   local cp=button(row,'⧉',UDim2.new(1,-34,0,6),UDim2.fromOffset(28,27),function() copy(entry,false) end);cp.TextSize=17
+   rows[#rows+1]={entry=entry,frame=row,words=(entry.name..' '..entry.category..' '..(entry.rarity or '')..' '..entry.description..' '..(entry.classic or '')..(entry.vaulted and ' vaulted' or '')..(entry.seasonal and ' seasonal' or '')):lower()}
+  end
+  local countLabel=label(c,'',UDim2.fromOffset(12,105),UDim2.new(1,-128,0,22),'muted',11)
+  local function filter()
+   local query=search.Text:lower();local count=0;local first=nil;local retained=false
+   for _,row in ipairs(rows) do
+    local entry=row.entry;local match=chosenFilter=='All' or chosenFilter==entry.category or (chosenFilter=='Vaulted' and entry.vaulted)
+    if match then for word in query:gmatch('%S+') do if not row.words:find(word,1,true) then match=false;break end end end
+    row.frame.Visible=match
+    if match then
+     row.frame.Position=UDim2.fromOffset(0,count*43);count+=1;first=first or entry
+     if entry==current then retained=true end
+    end
+   end
+   countLabel.Text=string.format('%d / %d entries',count,#entries)
+   list.CanvasSize=UDim2.fromOffset(0,count*43);list.CanvasPosition=Vector2.zero
+   if not retained then
+    if first then show(first,false) else current=nil;heading.Text='No results';meta.Text='';detail.Text='Try a different search or filter.';classicButton.Visible=false;layoutDetail() end
+   end
+  end
+  countLabel.Position=UDim2.fromOffset(12,404)
+  status.Position=UDim2.fromOffset(12,430);c.Size=UDim2.new(1,-8,0,456)
+  classicButton.Position=UDim2.new(1,-106,0,404)
+  local function showFilter()
+   for name,b in pairs(filterButtons) do b.Text=(name==chosenFilter and '• ' or '')..name end
+  end
+  for i,name in ipairs(filters) do
+   local filterName=name
+   local b=button(c,name,UDim2.new((i-1)/#filters,12-(i-1)*24/#filters,0,97),UDim2.new(1/#filters,-28/#filters,0,25),function()
+    chosenFilter=filterName;showFilter();filter();status.Text='Filter: '..filterName..' — select an entry to copy.'
+   end)
+   filterButtons[filterName]=b
+  end
+  showFilter()
+  bind(search:GetPropertyChangedSignal('Text'),filter)
+  filter()
+ end
+ make('Roles');make('Perks')
 end
-setupOverlay()
 
-local themeCard=card('Customize','Theme gallery','Select a preset. Black is the default.',235)
-local themeButtons={};local refreshPalette
-for i,name in ipairs(order) do local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
- local b=button(themeCard,name,UDim2.new(col/3,12-col*4,0,60+row*33),UDim2.new(1/3,-16,0,28),function() theme=chosen;overrides={};refreshPalette() end);themeButtons[chosen]=b
- local sw=new('Frame',{Position=UDim2.fromOffset(6,9),Size=UDim2.fromOffset(10,10),BackgroundColor3=themes[chosen].accent,BorderSizePixel=0},b);round(sw,5)
-end
-local studio=card('Customize','Custom colors','Select a menu element and enter any six-digit HEX color.',250)
-local roles={{'ink','Main text'},{'muted','Muted text'},{'accent','Accent'},{'shell','Window'},{'nav','Sidebar'},{'surface','Cards'},{'raised','Buttons'},{'selected','Selection'},{'line','Borders'}}
-local selectedRole='ink';local roleButtons={}
-local preview=new('Frame',{Position=UDim2.fromOffset(12,161),Size=UDim2.fromOffset(32,30),BorderSizePixel=0},studio);round(preview,6);outline(preview)
-local input=new('TextBox',{Position=UDim2.fromOffset(52,161),Size=UDim2.new(1,-156,0,30),Text='',PlaceholderText='#RRGGBB',ClearTextOnFocus=false,Font=Enum.Font.Gotham,TextSize=13,BorderSizePixel=0},studio);round(input,7);paint(input,'BackgroundColor3','raised');paint(input,'TextColor3','ink');paint(input,'PlaceholderColor3','muted')
-local status=label(studio,'',UDim2.fromOffset(12,195),UDim2.new(1,-24,0,20),'muted',11)
-local function refreshEditor() local c=p[selectedRole];preview.BackgroundColor3=c;input.Text=string.format('#%02X%02X%02X',math.floor(c.R*255+.5),math.floor(c.G*255+.5),math.floor(c.B*255+.5));status.Text=overrides[selectedRole] and 'Custom color' or 'Preset color';for k,b in pairs(roleButtons) do b.BackgroundColor3=p[k==selectedRole and 'selected' or 'raised'] end end
-for i,d in ipairs(roles) do local key,name=d[1],d[2];local col=(i-1)%3;local row=math.floor((i-1)/3);roleButtons[key]=button(studio,name,UDim2.new(col/3,12-col*4,0,60+row*32),UDim2.new(1/3,-16,0,27),function() selectedRole=key;refreshEditor() end) end
-local function apply() local h=input.Text:match('^%s*#?(%x%x%x%x%x%x)%s*$');if not h then status.Text='Enter six HEX digits';return end;overrides[selectedRole]=rgb(h);refreshPalette() end
-button(studio,'Apply',UDim2.new(1,-96,0,161),UDim2.fromOffset(84,30),apply);bind(input.FocusLost,function(enter) if enter then apply() end end)
-button(studio,'Reset selected',UDim2.fromOffset(12,218),UDim2.new(.5,-17,0,25),function() overrides[selectedRole]=nil;refreshPalette() end)
-button(studio,'Reset colors',UDim2.new(.5,5,0,218),UDim2.new(.5,-17,0,25),function() overrides={};refreshPalette() end)
-local edge=card('Customize','Borders','Adjust menu outline thickness.',100)
-local edgeLabel=label(edge,'1 px',UDim2.fromOffset(55,60),UDim2.fromOffset(80,27),'ink',12,true);edgeLabel.TextXAlignment=Enum.TextXAlignment.Center
-local function edgeUpdate() for i=#strokes,1,-1 do local s=strokes[i];if s.Parent then s.Thickness=borderWidth;s.Enabled=borderWidth>0 else table.remove(strokes,i) end end;edgeLabel.Text=string.format('%g px',borderWidth) end
-button(edge,'−',UDim2.fromOffset(12,60),UDim2.fromOffset(35,27),function() borderWidth=math.max(0,borderWidth-.5);edgeUpdate() end)
-button(edge,'+',UDim2.fromOffset(143,60),UDim2.fromOffset(35,27),function() borderWidth=math.min(4,borderWidth+.5);edgeUpdate() end)
-refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for i=#paints,1,-1 do if not paints[i][1].Parent then table.remove(paints,i) end end;for _,d in ipairs(paints) do d[1][d[2]]=p[d[3]] end;for k,b in pairs(tabs) do b.BackgroundColor3=p[k==selected and 'selected' or 'nav'] end;for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..' / MAFIA';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
-
--- Configuration profile: local file storage when available, JSON otherwise.
-do
- local http=game:GetService('HttpService')
- local path='KittyVisionMafia.config.json'
- local autoload=false;local saved=nil;local autoButton;local busy=false
- local cfg=card('Config','Configuration','Save preferences and keybinds. Movement actions are never auto-armed.',135)
- local transfer=card('Config','Import / export','Copy or paste a JSON profile if local file storage is unavailable.',140)
- local text=new('TextBox',{Position=UDim2.fromOffset(12,57),Size=UDim2.new(1,-24,0,40),Text='',PlaceholderText='Profile JSON',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},transfer)
- round(text,7);paint(text,'BackgroundColor3','raised');paint(text,'TextColor3','ink');paint(text,'PlaceholderColor3','muted')
- local message=label(cfg,'',UDim2.fromOffset(12,108),UDim2.new(1,-24,0,20),'muted',11)
- local function tell(t) if alive then message.Text=t end end
- local function updateAuto() autoButton.Text='Auto-load: '..(autoload and 'ON' or 'OFF') end
- local function snapshot()
-  local colors={};for k,v in pairs(overrides) do colors[k]={v.R,v.G,v.B} end
-  local data={version=1,autoload=autoload,appearance={theme=theme,colors=colors,border=borderWidth,zoom=zoom},settings={}}
-  for k,hook in pairs(configHooks) do data.settings[k]=hook.get() end
-  return data
- end
- local function decode(raw)
-  if type(raw)~='string' or #raw>65536 then return nil end
-  local ok,data=pcall(http.JSONDecode,http,raw)
-  if ok and type(data)=='table' and data.version==1 and type(data.settings)=='table' then return data end
-  return nil
- end
- local function readProfile()
-  if type(readfile)~='function' then return nil end
-  local ok,raw=pcall(readfile,path);return ok and decode(raw) or nil
- end
- local function persist(data)
-  local ok,raw=pcall(http.JSONEncode,http,data)
-  if not ok then tell('Could not encode configuration.');return false end
-  saved=data;text.Text=raw
-  if type(writefile)~='function' then tell('Session saved. Copy JSON for future sessions.');return false end
-  local written=pcall(writefile,path,raw)
-  tell(written and 'Configuration saved.' or 'File write failed. Copy JSON instead.')
-  return written
- end
- local function applyProfile(data)
-  if busy then return end;busy=true
-  local errors=0;local a=data.appearance
-  if type(a)=='table' then
-   if type(a.theme)=='string' and themes[a.theme] then theme=a.theme end
-   overrides={}
-   if type(a.colors)=='table' then for k,v in pairs(a.colors) do if p[k] and type(v)=='table' and type(v[1])=='number' and type(v[2])=='number' and type(v[3])=='number' and v[1]==v[1] and v[2]==v[2] and v[3]==v[3] then overrides[k]=Color3.new(math.clamp(v[1],0,1),math.clamp(v[2],0,1),math.clamp(v[3],0,1)) end end end
-   if type(a.border)=='number' and a.border==a.border then borderWidth=math.clamp(a.border,0,4) end
-   if type(a.zoom)=='number' and a.zoom==a.zoom then zoom=math.clamp(a.zoom,.6,1.4) end
-   refreshPalette();edgeUpdate();fit()
-  end
-  autoload=data.autoload==true;updateAuto()
-  for _,k in ipairs({'movement','esp','identity','disguise','emp','notifications'}) do
-   if data.settings[k]~=nil and configHooks[k] then local ok,err=pcall(configHooks[k].apply,data.settings[k]);if not ok then errors+=1;warn('[Kitty Config] '..k..': '..tostring(err)) end end
-  end
-  busy=false;tell(errors==0 and 'Configuration loaded.' or ('Loaded with '..errors..' setting errors.'))
- end
- button(cfg,'Save config',UDim2.fromOffset(12,56),UDim2.new(1/3,-12,0,34),function() if not busy then persist(snapshot()) end end)
- button(cfg,'Load config',UDim2.new(1/3,4,0,56),UDim2.new(1/3,-12,0,34),function() local data=readProfile() or saved;if data then applyProfile(data) else tell('No saved configuration.') end end)
- autoButton=button(cfg,'Auto-load: OFF',UDim2.new(2/3,-4,0,56),UDim2.new(1/3,-8,0,34),function()
-  if busy then return end;autoload=not autoload;updateAuto();local data=readProfile() or saved or snapshot();data.autoload=autoload;persist(data)
- end)
- button(transfer,'Export JSON',UDim2.fromOffset(12,103),UDim2.new(.5,-18,0,27),function() local ok,raw=pcall(http.JSONEncode,http,snapshot());if ok then text.Text=raw;tell('JSON ready to copy.') end end)
- button(transfer,'Import JSON',UDim2.new(.5,6,0,103),UDim2.new(.5,-18,0,27),function() local data=decode(text.Text);if data then applyProfile(data) else tell('Invalid configuration JSON.') end end)
- saved=readProfile()
- if saved then autoload=saved.autoload==true;updateAuto();if autoload then task.defer(function() if alive then applyProfile(saved) end end) end
- elseif type(writefile)~='function' or type(readfile)~='function' then tell('Local storage unavailable; use JSON import/export.') end
-end
 -- Search is a lightweight index of static feature cards, not a per-frame scan.
 do
  searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search all features...',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
