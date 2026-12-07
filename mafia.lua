@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
 -- No secondary network wrappers or service reinitialization. Run once per client.
 local Players = game:GetService('Players')
@@ -2385,6 +2386,8 @@ local function setupOverlay()
     end
    end
   end
+  -- Discard stale work if an asynchronous service read outlived the overlay.
+  if not alive or currentEpoch~=epoch or not overlay or not any() then return end
   -- Labels have no range or count cap; sort highlights only if over budget.
   if highlightCount>maxHighlights then
    for _,v in ipairs(candidates) do
@@ -2395,6 +2398,7 @@ local function setupOverlay()
   end
   local n=0
   for _,v in ipairs(candidates) do
+   if not alive or currentEpoch~=epoch or not overlay then return end
    local shade=v.shade and n<maxHighlights
    if shade then n+=1 end
    if shade or v.text~='' then
@@ -2402,6 +2406,7 @@ local function setupOverlay()
     if ok then wanted[v.target]=true elseif os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP mark] '..tostring(err)) end
    end
   end
+  if not alive or currentEpoch~=epoch or not overlay then return end
   for target in pairs(marks) do if not wanted[target] then clearMark(target) end end
  end
  local function sync()
@@ -2426,10 +2431,12 @@ local function setupOverlay()
   table.insert(hooks,workspace.ChildRemoved:Connect(function(o) if o.Name=='Map' then stopDoors();table.clear(recoveryStates);clearMarks();local ok,started=pcall(function() return svc.gameStarted:get() end);if not ok or started~=true then clearRoleData() end end end))
   lastResolve=-math.huge
   local elapsed=.5;local busy=false
+  local tickEpoch=epoch
   tickConnection=Run.Heartbeat:Connect(function(dt)
+   if not alive or tickEpoch~=epoch then return end
    elapsed+=dt;if elapsed<(lightweight and .65 or .4) or busy then return end;elapsed=0;busy=true
    local ok,err=pcall(update);busy=false
-   if not ok and alive then
+   if not ok and alive and tickEpoch==epoch then
     local message=tostring(err);statusText.Text='ESP retrying; see Output'
     if lastError~=message or os.clock()-lastErrorAt>=3 then lastError=message;lastErrorAt=os.clock();warn('[Kitty Mafia ESP] '..message) end
    else lastError=nil end
@@ -2653,7 +2660,7 @@ local function setupOverlay()
   end
   sync();appearance.refresh()
  end}
- bind(gui.Destroying,function() stop();if notices.layer then notices.layer:Destroy();notices.layer=nil;notices.holder=nil end end)
+ bind(gui.Destroying,function() stop();notices.enabled=false;notices:clear(false);if notices.layer then notices.layer:Destroy();notices.layer=nil;notices.holder=nil end end)
  sync()
 end
 setupOverlay()
@@ -2678,10 +2685,10 @@ button(studio,'Reset selected',UDim2.fromOffset(12,218),UDim2.new(.5,-17,0,25),f
 button(studio,'Reset colors',UDim2.new(.5,5,0,218),UDim2.new(.5,-17,0,25),function() overrides={};refreshPalette() end)
 local edge=card('Customize','Borders','Adjust menu outline thickness.',100)
 local edgeLabel=label(edge,'1 px',UDim2.fromOffset(55,60),UDim2.fromOffset(80,27),'ink',12,true);edgeLabel.TextXAlignment=Enum.TextXAlignment.Center
-local function edgeUpdate() for _,s in ipairs(strokes) do s.Thickness=borderWidth;s.Enabled=borderWidth>0 end;edgeLabel.Text=string.format('%g px',borderWidth) end
+local function edgeUpdate() for i=#strokes,1,-1 do local s=strokes[i];if s.Parent then s.Thickness=borderWidth;s.Enabled=borderWidth>0 else table.remove(strokes,i) end end;edgeLabel.Text=string.format('%g px',borderWidth) end
 button(edge,'−',UDim2.fromOffset(12,60),UDim2.fromOffset(35,27),function() borderWidth=math.max(0,borderWidth-.5);edgeUpdate() end)
 button(edge,'+',UDim2.fromOffset(143,60),UDim2.fromOffset(35,27),function() borderWidth=math.min(4,borderWidth+.5);edgeUpdate() end)
-refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for _,d in ipairs(paints) do if d[1].Parent then d[1][d[2]]=p[d[3]] end end;for k,b in pairs(tabs) do b.BackgroundColor3=p[k==selected and 'selected' or 'nav'] end;for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..' / MAFIA';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
+refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for i=#paints,1,-1 do if not paints[i][1].Parent then table.remove(paints,i) end end;for _,d in ipairs(paints) do d[1][d[2]]=p[d[3]] end;for k,b in pairs(tabs) do b.BackgroundColor3=p[k==selected and 'selected' or 'nav'] end;for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..' / MAFIA';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
 
 -- Configuration profile: local file storage when available, JSON otherwise.
 do
