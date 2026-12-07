@@ -1,5 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
--- V16.42: Mafia Fullbright and Brighter Flashlight visual settings.
+-- V16.42: Mafia lighting options, cursor release and automatic player silence labels.
 -- V16.41: lifecycle and UI housekeeping; all V16.40 features and action timing retained.
 -- V16.40: confirmation-based Doctor Heal Return and Mafia Stab Return; preserves V16.39 silence tracking.
 -- No secondary network wrappers or service reinitialization. Run once per client.
@@ -13,7 +13,7 @@ if old then old:Destroy() end
 local oldNotices=pg:FindFirstChild('KittyMafiaNotifications');if oldNotices then oldNotices:Destroy() end
 -- V15.9+ placed labels directly under PlayerGui. Remove only our exact legacy names.
 for _,child in ipairs(pg:GetChildren()) do
- if ((child.Name=='KittyOverlayLabel' or child.Name=='KittyEMPMarker') and child:IsA('BillboardGui')) or (child.Name=='KittyMafiaOverlay' and child:IsA('Folder')) then child:Destroy() end
+ if ((child.Name=='KittyOverlayLabel' or child.Name=='KittyEMPMarker' or child.Name=='KittySilenceLabel') and child:IsA('BillboardGui')) or (child.Name=='KittyMafiaOverlay' and child:IsA('Folder')) then child:Destroy() end
 end
 for _,child in ipairs(workspace:GetChildren()) do
  if child.Name=='KittyMafiaLocalHighlights' and child:IsA('Folder') then child:Destroy() end
@@ -1535,6 +1535,7 @@ local function setupOverlay()
  end
  local function clearMark(target)
   local m=marks[target];if not m then return end
+  if m.silenceBill then m.silenceBill:Destroy() end
   releaseNative(m);if m.highlight then m.highlight:Destroy() end;if m.empMarker then m.empMarker:Destroy() end;m.bill:Destroy();marks[target]=nil
  end
  local function clearMarks()
@@ -2187,7 +2188,7 @@ local function setupOverlay()
    if m.bill.Parent then appearance.apply(target,m) end
   end
  end
- local function mark(target,adornee,anchor,color,text,showFill,knownRole)
+ local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence)
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
   if m and not m.bill.Parent then clearMark(target);m=nil end
@@ -2227,6 +2228,17 @@ local function setupOverlay()
    m.bill.Enabled=text~='';m.lastText=text
   end
   appearance.apply(target,m)
+  if silence and target:IsA('Player') then
+   local root=adornee:FindFirstChild('HumanoidRootPart') or anchor
+   if not m.silenceBill or not m.silenceBill.Parent then
+    local b=new('BillboardGui',{Name='KittySilenceLabel',Adornee=root,Size=UDim2.fromOffset(168,22),StudsOffsetWorldSpace=Vector3.new(0,-3,0),AlwaysOnTop=true,LightInfluence=0,MaxDistance=math.huge},pg)
+    local t=new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('21152D'),BackgroundTransparency=.15,BorderSizePixel=0,TextColor3=rgb('E0B4FF'),TextStrokeTransparency=.6,TextSize=12,Font=Enum.Font.GothamBold},b);round(t,5)
+    m.silenceBill=b;m.silenceText=t
+   end
+   if m.silenceBill.Adornee~=root then m.silenceBill.Adornee=root end
+   local caption=silence=='explicit' and 'SILENCED' or 'POSSIBLY SILENCED'
+   if m.silenceText.Text~=caption then m.silenceText.Text=caption end
+  elseif m.silenceBill then m.silenceBill:Destroy();m.silenceBill=nil;m.silenceText=nil end
   local native=target:IsA('Player') and adornee:FindFirstChild('managedHighlight') or nil
   if native and (not native:IsA('Highlight') or not native.Enabled) then native=nil end
   if showFill and native and knownRole then
@@ -2377,6 +2389,26 @@ local function setupOverlay()
   local wanted={};local candidates={};local highlightCount=0
   if opts.players then
    local playerList=Players:GetPlayers();local disguiseCounts={};local myRole=currentOwnRole()
+   -- General channel restrictions are only a clue during normal discussion.
+   -- No source or all sources disabled means no usable evidence.
+   local restricted={}
+   if phase=='Discussion' then
+    local channels=game:GetService('TextChatService'):FindFirstChild('TextChannels')
+    local general=channels and channels:FindFirstChild('RBXGeneral')
+    if general and general:IsA('TextChannel') then
+     local open=false
+     for _,source in ipairs(general:GetChildren()) do
+      if source:IsA('TextSource') then
+       local p=Players:GetPlayerByUserId(source.UserId);local c=p and p.Character
+       local h=c and c:FindFirstChildOfClass('Humanoid')
+       if p and c and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') then
+        if source.CanSend then open=true else restricted[p.UserId]=true end
+       end
+      end
+     end
+     if not open then table.clear(restricted) end
+    end
+   end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
    -- Individual voter estimates require both pointing and a matching isolated tally change.
    local meetingVotes=nil
@@ -2444,8 +2476,10 @@ local function setupOverlay()
       end
       local distance=(rootPart.Position-camera.CFrame.Position).Magnitude
       if opts.players and (plr:GetAttribute('Detained')==true or char:GetAttribute('Detained')==true) then table.insert(parts,'DETAINED') end
-      -- Explicit manual note only; never infer a hidden status or Witch identity.
-      if opts.players and silenceNotes.marked[plr.UserId] then table.insert(parts,'SILENCED (MANUAL)') end
+      -- Explicit replicated flags are definitive when present; CanSend alone is not.
+      local silence=nil
+      if plr:GetAttribute('WitchSilenced')==true or char:GetAttribute('WitchSilenced')==true or plr:GetAttribute('Silenced')==true or char:GetAttribute('Silenced')==true then silence='explicit'
+      elseif restricted[plr.UserId] then silence='possible' end
       if showMeetingVotes then
        -- Mirror the native voteBillboard created by gameController.onTalliedVotes.
        local count=meetingVotes and tonumber(meetingVotes[plr.UserId] or meetingVotes[tostring(plr.UserId)]) or nil
@@ -2473,7 +2507,7 @@ local function setupOverlay()
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
-      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority})
+      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence})
      end
      end)
      if not targetOk and os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP player] '..tostring(targetErr)) end
@@ -2509,7 +2543,7 @@ local function setupOverlay()
    local shade=v.shade and n<maxHighlights
    if shade then n+=1 end
    if shade or v.text~='' then
-    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole)
+    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence)
     if ok then wanted[v.target]=true elseif os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP mark] '..tostring(err)) end
    end
   end
@@ -2587,63 +2621,11 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Silence Tracker','',200)
-  local ownStatus=label(c,'You: no silence notification',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,20),'muted',12,true)
-  local targetLabel=label(c,'No other players',UDim2.fromOffset(49,64),UDim2.new(1,-98,0,26),'ink',13,true)
-  targetLabel.TextXAlignment=Enum.TextXAlignment.Center
-  local selectedUid=nil
-  local markButton,countLabel
-  local function roster()
-   local list={}
-   for _,p in ipairs(Players:GetPlayers()) do if p~=player then table.insert(list,p) end end
-   table.sort(list,function(a,b) return a.UserId<b.UserId end)
-   return list
-  end
-  local function current(list)
-   for i,p in ipairs(list) do if p.UserId==selectedUid then return i,p end end
-   return nil,nil
-  end
-  local function refresh()
-   local list=roster();local _,p=current(list)
-   if not p then p=list[1];selectedUid=p and p.UserId or nil end
-   local count=0
-   for _ in pairs(notes.marked) do count+=1 end
-   ownStatus.Text=notes.selfSilenced and 'You: SILENCED (game notification)' or 'You: no silence notification'
-   targetLabel.Text=p and (notices:name(p)..'  (@'..p.Name..')') or 'No other players'
-   markButton.Text=p and notes.marked[p.UserId] and 'Remove silence note' or 'Mark publicly known silence'
-   markButton.Active=p~=nil
-   countLabel.Text=string.format('%d manual note(s) • %s',count,notes.phaseReady and 'clears next discussion' or 'phase unavailable')
-  end
   local function clear()
-   table.clear(notes.marked);notes.selfSilenced=false;notes.serial+=1;refresh()
+   notes.selfSilenced=false;notes.serial+=1
   end
-  local function step(dir)
-   local list=roster();if #list==0 then return end
-   local i=current(list) or 1
-   selectedUid=list[(i-1+dir)%#list+1].UserId;refresh()
-  end
-  button(c,'‹',UDim2.fromOffset(12,64),UDim2.fromOffset(32,28),function() step(-1) end)
-  button(c,'›',UDim2.new(1,-44,0,64),UDim2.fromOffset(32,28),function() step(1) end)
-  markButton=button(c,'Mark publicly known silence',UDim2.fromOffset(12,100),UDim2.new(1,-24,0,32),function()
-   local _,p=current(roster());if not p then return end
-   if notes.marked[p.UserId] then notes.marked[p.UserId]=nil
-   else
-    notes.marked[p.UserId]=true;notes.serial+=1
-    notices:push('silence-note:'..notes.serial,'MANUAL SILENCE NOTE',notices:name(p)..' marked as silenced (manual).',rgb('C084FC'))
-   end
-   refresh()
-  end)
-  button(c,'Clear all silence notes',UDim2.fromOffset(12,139),UDim2.new(1,-24,0,28),clear)
-  countLabel=label(c,'',UDim2.fromOffset(12,173),UDim2.new(1,-24,0,20),'muted',11)
-  bind(Players.PlayerAdded,refresh)
-  bind(Players.PlayerRemoving,function(p)
-   notes.marked[p.UserId]=nil
-   if selectedUid==p.UserId then selectedUid=nil end
-   task.defer(function() if alive and not notes.closed then refresh() end end)
-  end)
-  refresh()
   -- Observe the same local system-message feed used by chatController.
-  -- Never read other players' chat permissions or infer a Witch actor.
+  -- Personal notification only; no hidden relay or actor inference.
   task.spawn(function()
    local chatBound,roundBound=false,false
    while alive and not notes.closed and not (chatBound and roundBound) do
@@ -2656,7 +2638,6 @@ local function setupOverlay()
        if not notes.selfSilenced then
         notes.selfSilenced=true;notes.serial+=1
         notices:push('self-silence:'..notes.serial,'WITCH SILENCE','You have been silenced until the next discussion.',rgb('C084FC'))
-        refresh()
        end
       end)
      end)
@@ -2682,7 +2663,7 @@ local function setupOverlay()
      end)
      if ok and alive and not notes.closed then
       for _,conn in ipairs(pending) do table.insert(notes.connections,conn) end
-      roundBound=true;notes.phaseReady=true;refresh()
+      roundBound=true;notes.phaseReady=true
      else for _,conn in ipairs(pending) do disconnect(conn) end end
     end
     if not (chatBound and roundBound) then task.wait(2) end
@@ -2915,13 +2896,17 @@ do
  new('TextButton',{Name='CursorModal',Size=UDim2.fromOffset(1,1),Position=UDim2.fromOffset(-4,-4),BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=false,Selectable=false,Modal=true},cursorLayer)
  local fallback=new('TextLabel',{Name='MenuCursorFallback',Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,Text='↖',TextSize=24,Font=Enum.Font.GothamBold,TextColor3=Color3.new(1,1,1),TextStrokeTransparency=0,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Active=false,Selectable=false,Visible=false,ZIndex=100},cursorLayer)
  local function prepareCursor()
-  if not saved then saved={behavior=UIS.MouseBehavior} end
+  if not saved then saved={behavior=UIS.MouseBehavior,icon=UIS.MouseIconEnabled} end
  end
  local function applyCursor()
   if not alive or not (gui.Enabled or cursorOwner.teleport) or not saved then return end
   if guiService.MenuIsOpen then fallback.Visible=false;cursorLayer.Enabled=false;return end
   if not cursorLayer.Enabled then cursorLayer.Enabled=true end
-  if UIS.MouseBehavior~=Enum.MouseBehavior.Default then UIS.MouseBehavior=Enum.MouseBehavior.Default end
+  if UIS.MouseBehavior~=Enum.MouseBehavior.Default then
+   if saved.behavior==Enum.MouseBehavior.Default then saved.icon=UIS.MouseIconEnabled end
+   saved.behavior=UIS.MouseBehavior
+   UIS.MouseBehavior=Enum.MouseBehavior.Default
+  end
   -- Never override MouseIconEnabled: the native cursor controller owns it.
   -- Draw our own pointer only if neither native pointer is visible.
   local native=pg:FindFirstChild('CustomCursorGui')
@@ -2937,8 +2922,9 @@ do
   if bound then run:UnbindFromRenderStep(stepName);bound=false end
   local previous=saved;saved=nil;drag=nil;fallback.Visible=false;cursorLayer.Enabled=false
   -- Respect a native camera/menu that has already chosen a new mouse state.
-  if previous and not guiService.MenuIsOpen and UIS.MouseBehavior==Enum.MouseBehavior.Default then
-   UIS.MouseBehavior=previous.behavior
+  if previous and not guiService.MenuIsOpen then
+   if UIS.MouseBehavior==Enum.MouseBehavior.Default then UIS.MouseBehavior=previous.behavior end
+   if previous.behavior~=Enum.MouseBehavior.Default and UIS.MouseBehavior==previous.behavior then UIS.MouseIconEnabled=previous.icon end
   end
  end
  local function syncCursor()
