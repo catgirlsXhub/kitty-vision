@@ -1,3 +1,4 @@
+-- ORONA V90: compact auto-height perk overlay and configurable free-cursor hotkey.
 -- ORONA V89: translucent perk overlay with smooth full-color hover; preserves tooltips and loadout logic.
 -- ORONA V88: public perk-reference summaries for hover tooltips; prefer actual game descriptions.
 -- ORONA V87: Kitty Tools spacing, responsive decorative frame, and honest team roster loadout status.
@@ -68,7 +69,7 @@ local RNG = Random.new()
 local enabled, menuOpen, unloaded = true, true, false
 local S = {Players=false, Kitties=false, Hooks=false, Generators=false,
 Pallets=false, Vaults=false, ExitGates=false, Traps=false, Pumpkins=false, AutoGen=false, Rain=false,
-Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false}
+Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false, MouseUnlock=false}
 local C = {
 pink=Color3.fromRGB(255,105,180), hot=Color3.fromRGB(255,45,145),
 soft=Color3.fromRGB(255,190,222), pale=Color3.fromRGB(255,230,242),
@@ -11407,10 +11408,10 @@ do
     m.validTPKey=function(key)
         return key and key~=Enum.KeyCode.Unknown and key~=Enum.KeyCode.Escape
             and key~=Enum.KeyCode.RightShift and key~=Enum.KeyCode.RightControl
-            and key~=moonKey
+            and key~=moonKey and (not H.freeMouse or key~=H.freeMouse.key)
     end
     H.con(keyButton.MouseButton1Click,function()
-        if unloaded or choosingMoonKey then return end
+        if unloaded or choosingMoonKey or (H.freeMouse and H.freeMouse.choosing) then return end
         m.choosingTPKey=not m.choosingTPKey
         updateTP()
     end)
@@ -11486,7 +11487,7 @@ do
     end)
     H.con(RS.Heartbeat,applySpeed)
     H.con(UIS.InputBegan,function(input,processed)
-        if unloaded then return end
+        if unloaded or (H.freeMouse and H.freeMouse.choosing) then return end
         if m.choosingTPKey then
             if input.KeyCode==Enum.KeyCode.Escape then m.cancelBinding()
             elseif input.UserInputType==Enum.UserInputType.Keyboard and m.validTPKey(input.KeyCode) then
@@ -11501,7 +11502,7 @@ do
             toggleTP()
             return
         end
-        if not m.tpEnabled or menuOpen or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        if not m.tpEnabled or menuOpen or (H.freeMouse and H.freeMouse.active) or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
         local char=Me.Character
         local hum=char and char:FindFirstChildOfClass('Humanoid')
         local root=char and char:FindFirstChild('HumanoidRootPart')
@@ -11542,7 +11543,7 @@ do
     local pale=Color3.fromRGB(255,214,234)
     local panel=H.new('Frame',{
         Name='OronaPerkViewer',AnchorPoint=Vector2.new(1,0),
-        Position=UDim2.new(1,-14,0,14),Size=UDim2.new(0,242,.64,0),
+        Position=UDim2.new(1,-14,0,14),Size=UDim2.fromOffset(242,96),
         BackgroundColor3=dark,BackgroundTransparency=.12,BorderSizePixel=0,
         Visible=false,ZIndex=60
     },gui)
@@ -11557,7 +11558,29 @@ do
         BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=C.pink,
         AutomaticCanvasSize=Enum.AutomaticSize.Y,CanvasSize=UDim2.fromOffset(0,0),ZIndex=61
     },panel)
-    H.new('UIListLayout',{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    local rosterLayout=H.new('UIListLayout',{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    local function fitRoster()
+        local camera=workspace.CurrentCamera
+        local viewport=camera and camera.ViewportSize.Y or 720
+        local maxHeight=math.max(96,math.floor(viewport*.64))
+        local content=rosterLayout.AbsoluteContentSize.Y
+        panel.Size=UDim2.fromOffset(242,math.clamp(math.ceil(content)+45,60,maxHeight))
+        scroll.ScrollingEnabled=content>panel.Size.Y.Offset-41
+    end
+    H.con(rosterLayout:GetPropertyChangedSignal('AbsoluteContentSize'),fitRoster)
+    H.con(panel:GetPropertyChangedSignal('Visible'),fitRoster)
+    local function watchRosterViewport()
+        if v.viewportConnection then v.viewportConnection:Disconnect();v.viewportConnection=nil end
+        local camera=workspace.CurrentCamera
+        if camera then v.viewportConnection=H.con(camera:GetPropertyChangedSignal('ViewportSize'),fitRoster) end
+        fitRoster()
+    end
+    H.con(workspace:GetPropertyChangedSignal('CurrentCamera'),watchRosterViewport)
+    watchRosterViewport()
+    H.new('UIGradient',{Rotation=90,Transparency=NumberSequence.new({
+        NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(.88,0),
+        NumberSequenceKeypoint.new(1,.35)
+    })},panel)
     local tooltip=H.new('TextLabel',{
         AnchorPoint=Vector2.new(1,0),Position=UDim2.new(0,-8,0,40),
         Size=UDim2.fromOffset(260,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundColor3=dark,
@@ -11932,6 +11955,7 @@ do
             end
         end
         if #rows==0 then status('No loadouts available.') else registerRows() end
+        fitRoster()
     end
     task.spawn(function()
         while not unloaded do
@@ -11962,6 +11986,93 @@ do
     end)
 end
 
+-- Independent cursor release for normal GUI interaction.
+do
+    local m={key=Enum.KeyCode.F6,choosing=false,active=false,step='OronaFreeCursorV90'}
+    H.freeMouse=m
+    local gs=game:GetService('GuiService')
+    local toggle=H.new('TextButton',{
+        Name='MouseUnlockToggle',Position=UDim2.fromOffset(15,655),
+        Size=UDim2.new(1,-122,0,29),BackgroundColor3=C.cream,
+        TextColor3=C.dark,TextSize=12,Font=Enum.Font.GothamBold,
+        BorderSizePixel=0,AutoButtonColor=false,ZIndex=25},sidePanel)
+    H.round(toggle,10);H.stroke(toggle,C.pink,1)
+    local bind=H.new('TextButton',{
+        Name='MouseUnlockKey',Position=UDim2.new(1,-101,0,655),
+        Size=UDim2.fromOffset(86,29),BackgroundColor3=C.pale,
+        TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
+        BorderSizePixel=0,AutoButtonColor=false,ZIndex=26},sidePanel)
+    H.round(bind,10);H.stroke(bind,C.pink,1)
+    function m.refresh()
+        toggle.Text='Mouse Unlock  •  '..(m.active and 'FREE' or S.MouseUnlock and 'ON' or 'OFF')
+        toggle.BackgroundColor3=S.MouseUnlock and C.soft or C.cream
+        bind.Text=m.choosing and 'Press key...' or ('Key: '..m.key.Name)
+    end
+    function m.valid(key)
+        return typeof(key)=='EnumItem' and key.EnumType==Enum.KeyCode
+            and key~=Enum.KeyCode.Unknown and key~=Enum.KeyCode.Escape
+            and key~=Enum.KeyCode.RightShift and key~=Enum.KeyCode.RightControl
+            and key~=moonKey and key~=H.movement.tpKey
+    end
+    function m.stop(restore)
+        if not m.active then return end
+        m.active=false
+        RS:UnbindFromRenderStep(m.step)
+        if restore and m.character==Me.Character and m.camera==workspace.CurrentCamera
+            and m.cameraMode==Me.CameraMode then
+            UIS.MouseBehavior=m.priorBehavior
+            UIS.MouseIconEnabled=m.priorIcon
+        end
+        m.character=nil;m.camera=nil;m.cameraMode=nil
+        m.refresh()
+    end
+    function m.start()
+        if unloaded or menuOpen or not S.MouseUnlock or not robloxHasFocus or m.active then return end
+        m.priorBehavior=UIS.MouseBehavior
+        m.priorIcon=UIS.MouseIconEnabled
+        m.character=Me.Character;m.camera=workspace.CurrentCamera;m.cameraMode=Me.CameraMode
+        m.active=true
+        local function releaseCursor()
+            if unloaded or not m.active or menuOpen or not robloxHasFocus or gs.MenuIsOpen then return end
+            UIS.MouseBehavior=Enum.MouseBehavior.Default
+            UIS.MouseIconEnabled=true
+        end
+        RS:BindToRenderStep(m.step,Enum.RenderPriority.Last.Value+11,releaseCursor)
+        releaseCursor()
+        m.refresh()
+    end
+    function m.setEnabled(value)
+        S.MouseUnlock=value==true
+        if not S.MouseUnlock then m.choosing=false;m.stop(true) end
+        m.refresh()
+    end
+    H.optionSetters.MouseUnlock=m.setEnabled
+    H.con(toggle.Activated,function() m.setEnabled(not S.MouseUnlock) end)
+    H.con(bind.Activated,function()
+        if unloaded or choosingMoonKey or H.movement.choosingTPKey then return end
+        m.choosing=not m.choosing;m.refresh()
+    end)
+    H.con(UIS.InputBegan,function(input,processed)
+        if unloaded then return end
+        if m.choosing then
+            if input.KeyCode==Enum.KeyCode.Escape then m.choosing=false;m.refresh()
+            elseif input.UserInputType==Enum.UserInputType.Keyboard and m.valid(input.KeyCode) then
+                m.key=input.KeyCode;m.choosing=false;m.refresh()
+            end
+            return
+        end
+        if processed or menuOpen or choosingMoonKey or H.movement.choosingTPKey
+            or UIS:GetFocusedTextBox() or gs.MenuIsOpen then return end
+        if S.MouseUnlock and input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode==m.key then
+            if m.active then m.stop(true) else m.start() end
+        end
+    end)
+    H.con(Me.CharacterAdded,function() m.stop(false) end)
+    H.con(workspace:GetPropertyChangedSignal('CurrentCamera'),function() m.stop(false) end)
+    H.con(Me:GetPropertyChangedSignal('CameraMode'),function() m.stop(false) end)
+    H.con(UIS.WindowFocusReleased,function() m.stop(true) end)
+    m.refresh()
+end
 -- Choose moonwalk key without editing the script.
 local bindRow=H.new('Frame',{
     Size=UDim2.new(1,-30,0,31),Position=UDim2.fromOffset(15,294),
@@ -11981,6 +12092,7 @@ local bindButton=H.new('TextButton',{
 H.round(bindButton,10)
 H.con(bindButton.MouseButton1Click,function()
     if H.movement then H.movement.cancelBinding() end
+    if H.freeMouse and H.freeMouse.choosing then return end
     choosingMoonKey=true
     finishMoonwalk()
     bindButton.Text='Press key/mouse...'
@@ -12783,6 +12895,7 @@ do
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
             parryPing={auto=H.parry.autoPing,trim=H.parry.pingOffsetMs},
+            mouseUnlockKey=H.freeMouse.key.Name,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
             moon={bodyTurnDegrees=H.mw.bodyTurnDegrees,
                 sideWeight=H.mw.sideWeight,backwardWeight=H.mw.backwardWeight,
@@ -12827,6 +12940,10 @@ do
                 H.movement.tpKey=key
                 H.movement.updateTP()
             end
+        end
+        if type(data.mouseUnlockKey)=='string' then
+            local ok,key=pcall(function() return Enum.KeyCode[data.mouseUnlockKey] end)
+            if ok and H.freeMouse.valid(key) then H.freeMouse.key=key;H.freeMouse.refresh() end
         end
         if type(data.moon)=='table' then
             local m=data.moon
@@ -13690,6 +13807,7 @@ local function setMenu(value)
     if unloaded then return end
     if value then finishMoonwalk();aimHeld=false end
     if value and not menuOpen then
+        if H.freeMouse then H.freeMouse.stop(true);H.freeMouse.choosing=false;H.freeMouse.refresh() end
         savedMouse=UIS.MouseBehavior
         savedIcon=UIS.MouseIconEnabled
         menuCharacter=Me.Character
@@ -13741,7 +13859,8 @@ end
 local menuActionName='OronaMenuActionV48'
 local lastMenuPress=-100
 local function requestMenuToggle()
-    if unloaded or choosingMoonKey or (H.movement and H.movement.choosingTPKey) or UIS:GetFocusedTextBox() then return end
+    if unloaded or choosingMoonKey or (H.movement and H.movement.choosingTPKey)
+        or (H.freeMouse and H.freeMouse.choosing) or UIS:GetFocusedTextBox() then return end
     local now=os.clock()
     if now-lastMenuPress<.2 then return end
     lastMenuPress=now
@@ -13780,6 +13899,7 @@ end
 end)
 local function unload()
 if unloaded then return end
+if H.freeMouse then H.freeMouse.stop(true) end
 restoreMouse()
 CAS:UnbindAction(menuActionName)
 unloaded=true
@@ -13830,7 +13950,8 @@ local function keyDisplay(key)
     return names[key] or key.Name
 end
 H.con(UIS.InputBegan,function(input,processed)
-    if unloaded or (H.movement and H.movement.choosingTPKey) then return end
+    if unloaded or (H.movement and H.movement.choosingTPKey)
+        or (H.freeMouse and H.freeMouse.choosing) then return end
     if choosingMoonKey then
         if input.KeyCode==Enum.KeyCode.Escape then
             choosingMoonKey=false
@@ -13842,7 +13963,8 @@ H.con(UIS.InputBegan,function(input,processed)
             choosingMoonKey=false
             bindButton.Text=keyDisplay(moonKey)
         elseif input.KeyCode~=Enum.KeyCode.Unknown
-            and input.KeyCode~=Enum.KeyCode.RightShift then
+            and input.KeyCode~=Enum.KeyCode.RightShift
+            and input.KeyCode~=H.freeMouse.key and input.KeyCode~=H.movement.tpKey then
             moonKey=input.KeyCode
             choosingMoonKey=false
             bindButton.Text=keyDisplay(moonKey)
@@ -14198,7 +14320,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V89 LOADED ♡')
+print('♡ KITTY VISION ORONA V90 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
