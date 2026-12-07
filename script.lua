@@ -1,3 +1,4 @@
+-- ORONA V85: native personal shop loadout fallback; confirmed three perk slots and replicated level icons.
 -- ORONA V84: SCP zombie model recognition; server-authorized perk viewer and click teleport.
 -- ORONA V83: configurable click-TP key, saved in configs; expanded NPC rig discovery and independent hostile billboard rendering.
 -- ORONA V82: hostile Player ESP detects zombie/infectant/servant NPCs and infected player roles; killer-pink visual color only.
@@ -11477,6 +11478,48 @@ do
     H.optionSetters.PerkViewer=setEnabled
     H.con(toggle.MouseButton1Click,function() setEnabled(not S.PerkViewer) end)
     setEnabled(false)
+    -- Confirmed shop schema: GetEquippedPerks() returns the requesting
+    -- player's three slots, each with name and level. No target-player argument.
+    local function resolvePerk(raw)
+        if type(raw)~='table' or type(raw.name)~='string' or raw.name=='' then
+            return {name='',icon='rbxassetid://115375812494391',description='Empty slot'}
+        end
+        local name=raw.name
+        local level=tonumber(raw.level) or 1
+        local catalog=replicated:FindFirstChild('Perks')
+        local folder=catalog and catalog:FindFirstChild(name)
+        local levelImage=folder and folder:FindFirstChild(tostring(level))
+        local icon=type(raw.icon)=='string' and raw.icon or ''
+        if icon=='' and levelImage and levelImage:IsA('ImageLabel') then
+            icon=levelImage.Image
+        end
+        local description=type(raw.description)=='string' and raw.description or ''
+        local function readDescription(instance)
+            if not instance then return '' end
+            local attr=instance:GetAttribute('Description')
+            if type(attr)=='string' and attr~='' then return attr end
+            local value=instance:FindFirstChild('Description')
+            if value and value:IsA('StringValue') then return value.Value end
+            if value and value:IsA('TextLabel') then return value.Text end
+            return ''
+        end
+        if description=='' then description=readDescription(levelImage) end
+        if description=='' then description=readDescription(folder) end
+        return {name=name,level=level,icon=icon,description=description}
+    end
+    local function ownLoadout()
+        local remotes=replicated:FindFirstChild('Remotes')
+        local shop=remotes and remotes:FindFirstChild('Shop')
+        local get=shop and shop:FindFirstChild('GetEquippedPerks')
+        if not get or not get:IsA('RemoteFunction') then return nil end
+        local ok,data=pcall(function() return get:InvokeServer() end)
+        if not ok or type(data)~='table' then return nil end
+        local perks={}
+        for i=1,3 do perks[i]=resolvePerk(data[i]) end
+        local team=Me.Team and Me.Team.Name or ''
+        local role=team=='Killer' and 'killer' or team=='Survivors' and 'survivor' or 'unassigned'
+        return {{userId=Me.UserId,username=Me.Name,role=role,perks=perks,slotCount=3}}
+    end
     local function draw(rows)
         local function rank(row)
             local role=tostring(row.role):lower()
@@ -11523,11 +11566,12 @@ do
                 UDim2.fromOffset(51,2),UDim2.new(1,-54,0,17))
             name.ZIndex=63;name.TextXAlignment=Enum.TextXAlignment.Left
             name.TextTruncate=Enum.TextTruncate.AtEnd
-            for slot=1,4 do
-                local perk=type(row.perks)=='table' and row.perks[slot] or nil
-                local title=type(perk)=='table' and tostring(perk.name or '') or ''
-                local description=type(perk)=='table' and tostring(perk.description or '') or ''
-                local icon=type(perk)=='table' and tostring(perk.icon or '') or ''
+            local slotCount=(row.slotCount==4 or (type(row.perks)=='table' and row.perks[4]~=nil)) and 4 or 3
+            for slot=1,slotCount do
+                local perk=resolvePerk(type(row.perks)=='table' and row.perks[slot] or nil)
+                local title=perk.name
+                local description=perk.description
+                local icon=perk.icon
                 local button=H.new('ImageButton',{Position=UDim2.fromOffset(51+(slot-1)*34,21),
                     Size=UDim2.fromOffset(30,30),Image=icon,BackgroundColor3=dark,
                     BorderSizePixel=0,AutoButtonColor=true,ZIndex=63},item)
@@ -11539,8 +11583,8 @@ do
                 end
                 button.MouseEnter:Connect(function()
                     if not panel.Visible then return end
-                    tooltip.Text=(title~='' and title or 'Unknown perk')..'\n\n'..
-                        (description~='' and description or 'No description supplied by the server.')
+                    tooltip.Text=(title~='' and (title..'  •  Level '..tostring(perk.level or 1)) or 'Empty slot')..'\n\n'..
+                        (description~='' and description or 'Description not provided by the game data.')
                     tooltip.Visible=true
                 end)
                 button.MouseLeave:Connect(function() tooltip.Visible=false end)
@@ -11554,18 +11598,24 @@ do
             if panel.Visible then
                 local remotes=replicated:FindFirstChild('KittyV84Remotes')
                 local loadouts=remotes and remotes:FindFirstChild('Loadouts')
-                if not loadouts or not loadouts:IsA('RemoteFunction') then
-                    status('Install KittyV84_Server to connect the perk viewer.')
-                else
-                    local success,rows=pcall(function() return loadouts:InvokeServer() end)
-                    if unloaded then break end
-                    if S.PerkViewer and not S.Streamer then
-                        if success and type(rows)=='table' then draw(rows)
-                        else status('Loadouts unavailable or access not authorized.') end
+                local rows=nil
+                local hasAuthorizedRows=false
+                if loadouts and loadouts:IsA('RemoteFunction') then
+                    local success,result=pcall(function() return loadouts:InvokeServer() end)
+                    if success and type(result)=='table' and #result>0 then
+                        rows=result
+                        hasAuthorizedRows=true
                     end
                 end
+                if unloaded then break end
+                if not rows and S.PerkViewer and not S.Streamer then rows=ownLoadout() end
+                if unloaded then break end
+                if S.PerkViewer and not S.Streamer then
+                    heading.Text=hasAuthorizedRows and 'KITTY  /  PERK VIEWER' or 'KITTY  /  MY PERKS'
+                    if rows then draw(rows) else status('Personal loadout unavailable.') end
+                end
             else tooltip.Visible=false end
-            task.wait(1.25)
+            task.wait(4)
         end
     end)
 end
@@ -13798,7 +13848,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print('♡ KITTY VISION ORONA V84 LOADED ♡')
+print('♡ KITTY VISION ORONA V85 LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  LEFT CATGIRL = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
