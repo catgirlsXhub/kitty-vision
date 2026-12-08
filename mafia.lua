@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.71: hide unresolved Mafia faction text while retaining red highlights and existing role evidence.
 -- V16.70: remove Prism pointing estimates and colored toggle outlines; retain native vote display and purple switches.
 -- V16.69: preserve shared Bodyguard allowance and prevent last-Witch deductions while Bodyguard slots remain unresolved.
 -- V16.68: distinguish Mafia faction from exact killer role; require stronger weapon actions and guard last-Witch deductions against roster loss.
@@ -121,7 +122,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.70',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.71',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3079,16 +3080,16 @@ local function setupOverlay()
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
       elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
-       table.insert(parts,'MAFIA FACTION');color=factionColors.mafia
+       color=factionColors.mafia
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
        local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
        local prefix=hint.direct and '' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
-      elseif role and (opts.players or (hint and known==hint.id)) then table.insert(parts,role)
-       if not known and color==factionColors.mafia and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then table.insert(parts,'POSSIBLE STAB') end
+      elseif role and (opts.players or (hint and known==hint.id)) then
+       if role~='MAFIA FACTION' then table.insert(parts,role) end
       elseif not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
-       table.insert(parts,'POSSIBLE MAFIA');color=factionColors.mafia;effectiveRole='mafia'
+       color=factionColors.mafia;effectiveRole='mafia'
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
