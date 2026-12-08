@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.51: role-compatible recovery and lock clues, round-scoped cooldown and duplicate-event rejection.
 -- V16.50: experimental observable chat restriction indicator with stability checks and recovery cleanup.
 -- V16.49: shared Bodyguard slot accounting across Mafia, Veil and Town; joint faction deduction.
 -- V16.48: distinguish generic Mafia membership from confirmed killer slots; account for Bodyguards.
@@ -1907,27 +1908,38 @@ local function setupOverlay()
   if not c or not root or not root:IsA('BasePart') or not h or h.Health<=0 or not c:IsDescendantOf(workspace) or plr:GetAttribute('Dead') or c:GetAttribute('Dead') then return nil end
   return root,c
  end
- local function uniqueNearby(position,radius,excluded,list)
+ -- Compare only eligible nearby actors. Unknown roles remain competing candidates.
+ local function roleCandidate(plr,id,counts,own)
+  local label,color,known=roleFor(plr,counts,own)
+  if plr==player then known=own;label=nil;color=nil end
+  if known and known~='veil' and known~=id then return false end
+  local side=known and factions[known] or channelEvidence[plr.UserId]
+  if not side and color==factionColors.mafia then side='mafia' end
+  if not side and (label=='VEIL' or color==factionColors.veil) then side='veil' end
+  if empEvidence[plr] then side='mafia' end
+  if side and side~=factions[id] then return false end
+  return true,known==id
+ end
+ local function uniqueNearby(position,radius,excluded,list,id,counts,own)
   local found,count=nil,0
   for _,plr in ipairs(list) do
    if plr~=excluded then
     local root,c=livingRoot(plr)
     if root and not c:GetAttribute('Downed') and not plr:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not c:GetAttribute('Detained') and (root.Position-position).Magnitude<=radius then
-     count=count+1;found=plr
+     if roleCandidate(plr,id,counts,own) then count+=1;found=plr end
     end
    end
   end
   if count==1 then return found,count end
   return nil,count
  end
- -- A recent lone visitor can be evidence even if they walk away as recovery replicates.
- -- A different visitor, crowded scene or local healer invalidates attribution.
+ -- Require a recent observed visit, not somebody arriving only after the recovery.
  local function recoveryActor(state,current,count,now)
   if count>1 or state.crowded then return nil end
   local recent=state.nearby and now-(state.nearbyAt or -math.huge)<=1.4 and state.nearby or nil
-  if recent and count==1 and current~=recent then return nil end
-  local candidate=recent or (count==1 and current or nil)
-  return candidate~=player and candidate or nil
+  if not recent or (count==1 and current~=recent) then return nil end
+  if (state.visits or 0)<2 and current~=recent then return nil end
+  return recent~=player and recent or nil
  end
  local function evidence(plr,id,counts,own)
   if not opts.players then return end
@@ -2151,25 +2163,26 @@ local function setupOverlay()
     local root=char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart
     local downed=char:GetAttribute('Downed')==true or patient:GetAttribute('Downed')==true
     local state=recoveryStates[patient]
-    if not state or state.character~=char or now-state.sample>1.5 then
-     state={character=char,downed=downed,sample=now,untilTime=0};recoveryStates[patient]=state
+    if not state or state.character~=char or now-state.sample>1.5 or state.phase~=phase then
+     state={character=char,downed=downed,sample=now,untilTime=0,phase=phase};recoveryStates[patient]=state
     end
     if root and root:IsA('BasePart') and phase=='Night' then
      if downed or state.downed then
-      local candidate,count=uniqueNearby(root.Position,7,patient,list)
+      local candidate,count=uniqueNearby(root.Position,7,patient,list,'doctor',counts,own)
       if downed then
-       if count==1 then state.nearby=candidate;state.nearbyAt=now;state.crowded=false
-       elseif count>1 then state.nearby=nil;state.nearbyAt=nil;state.crowded=true end
+       if count==1 then state.visits=state.nearby==candidate and math.min(3,(state.visits or 0)+1) or 1;state.nearby=candidate;state.nearbyAt=now;state.crowded=false
+       elseif count>1 then state.nearby=nil;state.nearbyAt=nil;state.visits=0;state.crowded=true
+       elseif state.nearbyAt and now-state.nearbyAt>1.4 then state.nearby=nil;state.nearbyAt=nil;state.visits=0 end
       else
        local actor=recoveryActor(state,candidate,count,now)
        if actor then
         local _,actorChar=livingRoot(actor)
-        if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then evidence(actor,'doctor',counts,own) end
+        if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then evidence(actor,'doctor',counts,own) end
        end
       end
      end
     else state.nearby=nil;state.nearbyAt=nil end
-    if state.downed and not downed then state.untilTime=now+6;state.nearby=nil;state.nearbyAt=nil end
+    if state.downed and not downed then state.untilTime=now+6;state.nearby=nil;state.nearbyAt=nil;state.visits=0 end
     if downed then state.untilTime=0 end
     state.downed=downed;state.sample=now
    else recoveryStates[patient]=nil end
@@ -2301,37 +2314,18 @@ local function setupOverlay()
  end
  local function doorActor(position,list,id,counts,own)
   local now=os.clock();local closest,first,second=nil,math.huge,math.huge
-  local veilActor,veilFirst,veilSecond=nil,math.huge,math.huge
-  local unknownFirst=math.huge
   for _,plr in ipairs(list) do
    local root,char=livingRoot(plr)
-   if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') then
+   if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') and roleCandidate(plr,id,counts,own) then
     local distance=(root.Position-position).Magnitude
     local previous=doorPositions[plr]
     if previous and previous.character==char and now-previous.time<=.85 then
      distance=math.min(distance,(previous.position-position).Magnitude)
     end
     if distance<first then second=first;first=distance;closest=plr elseif distance<second then second=distance end
-    if id=='saboteur' then
-     local label,_,known=roleFor(plr,counts,own)
-     if plr==player then known=own end
-     local side=factions[known] or channelEvidence[plr.UserId]
-     if side=='veil' or label=='VEIL' then
-      if not known or known=='veil' or known=='saboteur' then
-       if distance<veilFirst then veilSecond=veilFirst;veilFirst=distance;veilActor=plr elseif distance<veilSecond then veilSecond=distance end
-      end
-     elseif not side and not known then unknownFirst=math.min(unknownFirst,distance) end
-    end
    end
   end
-  -- Replicated lock state + proximity is evidence, not a direct actor-bearing event.
-  -- Exclude known incompatible roles when a nearby Veil candidate is available.
-  if id=='saboteur' and veilActor and veilFirst<=15 then
-   if veilActor==player then return nil end
-   local competitor=math.min(veilSecond,unknownFirst)
-   if competitor<=15 and not (veilFirst<=6 and competitor-veilFirst>=5) then return nil end
-   return veilActor
-  end
+  -- Both abilities have a configured 15-stud range. Competing unknowns stay ambiguous.
   if not closest or closest==player or first>15 then return nil end
   if second<=15 and not (first<=6 and second-first>=5) then return nil end
   return closest
@@ -2341,7 +2335,7 @@ local function setupOverlay()
   if not opts.players then stopDoors();return end
   if map==doorFolder then return end
   stopDoors();doorFolder=map;if not map then return end
-  local names={Doors=true,Closets=true,Lockers=true};local recentLocks={}
+  local names={Doors=true,Closets=true,Lockers=true};local recentLocks={};local actorLocks={};local lockEpoch=appearance.poisonEpoch or 0
   local function inTargetFolder(o)
    local node=o
    while node and node.Parent~=map do node=node.Parent end
@@ -2354,7 +2348,8 @@ local function setupOverlay()
    doorHooks[o]=o:GetAttributeChangedSignal('Locked'):Connect(function()
     local current=o:GetAttribute('Locked');local before=previous;previous=current
     if not alive or not opts.players or before==current then return end
-    if current==nil and before==true then current=false end
+    -- Missing state can be streaming/removal, not a confirmed unlock.
+    if current==nil then return end
     if type(current)~='boolean' then return end
     -- New/streamed objects may initialize Locked; do not count initialization as an action.
     if type(before)~='boolean' and not (before==nil and current==true and os.clock()-watchedAt>1) then return end
@@ -2363,12 +2358,18 @@ local function setupOverlay()
     while node.Parent and node.Parent~=map and not names[node.Parent.Name] do node=node.Parent end
     local base=node:FindFirstChild('Base',true)
     local position=base and base:IsA('BasePart') and base.Position or o:GetPivot().Position
-    local last=recentLocks[node];local now=os.clock()
-    if last and last.locked==current and now-last.time<.55 then return end
+    local now=os.clock()
+    if lockEpoch~=(appearance.poisonEpoch or 0) then table.clear(recentLocks);table.clear(actorLocks);lockEpoch=appearance.poisonEpoch or 0 end
+    local last=recentLocks[node]
+    if last and last.locked==current and now-last.time<1.0 then return end
     recentLocks[node]={locked=current,time=now}
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
     local actor=doorActor(position,list,id,counts,own);if not actor then return end
+    local previousAction=actorLocks[actor]
+    -- Config cooldown is 3s; allow a small replication tolerance.
+    if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
+    actorLocks[actor]={id=id,character=actor.Character,time=now}
     evidence(actor,id,counts,own)
    end)
   end
