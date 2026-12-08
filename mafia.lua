@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.75: walking noclip collision maintenance and bounded horizontal wall-crossing fallback, independent of flight.
 -- V16.74: remove native ballot popup entirely; retain overhead vote labels only.
 -- V16.73: compact overhead voting observations, separate approximate totals from actual ballots; no Prism graphics.
 -- V16.72: inset account identity footer, reserve padding, and keep faction borders unobstructed.
@@ -126,7 +127,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.74',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.75',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -207,6 +208,8 @@ do
  flightCast.RespectCanCollide=true
  flightCast.IgnoreWater=true
  local collisionCharacter=nil;local collisionParts={};local collisionHooks={}
+ local noclipWalk={root=nil,position=nil,manual=false};local noclipCast=RaycastParams.new()
+ noclipCast.FilterType=Enum.RaycastFilterType.Exclude;noclipCast.RespectCanCollide=true;noclipCast.IgnoreWater=true
  local stopped=false
  local actionFns={}
  local function character()
@@ -249,7 +252,7 @@ do
  local function restoreCollision()
   -- Restore local collision properties without moving the character to an old position.
   for _,hook in ipairs(collisionHooks) do hook:Disconnect() end;table.clear(collisionHooks)
-  collisionCharacter=nil
+  collisionCharacter=nil;noclipWalk.root=nil;noclipWalk.position=nil;noclipWalk.manual=false
   for _,conn in pairs(collisionParts) do conn:Disconnect() end;table.clear(collisionParts)
   for part,original in pairs(collisions) do if part.Parent and not part.CanCollide then part.CanCollide=original end end
   table.clear(collisions)
@@ -329,7 +332,7 @@ do
   end)
   sliderRefresh[id]=update;update()
  end
- local descriptions={fov='Camera field of view. Drag to apply immediately.',speed='Local humanoid speed. Drag to apply immediately.',fly='WASD to move, Space up, Left Control down.',noclip='Temporarily disables character-part collisions.',tp='Click a surface. If Mouse 1 is bound, hold Left Shift and click.'}
+ local descriptions={fov='Camera field of view. Drag to apply immediately.',speed='Local humanoid speed. Drag to apply immediately.',fly='WASD to move, Space up, Left Control down.',noclip='Disables local character collisions; assists walking through obstructing walls.',tp='Click a surface. If Mouse 1 is bound, hold Left Shift and click.'}
  for _,id in ipairs(order) do
   local feature=id
   local c=card('Movement',names[feature],descriptions[feature],values[feature] and 151 or 94)
@@ -624,6 +627,35 @@ do
   if state.noclip then
    trackCollisionParts(c)
    for part in pairs(collisionParts) do disablePartCollision(part) end
+   -- The humanoid may still block movement against terrain or a wall even when
+   -- every local character part is noncollidable. Assist only walking, never flight.
+   if not state.fly and not r.Anchored and not h.SeatPart and not h.PlatformStand and not gui.Enabled and not guiService.MenuIsOpen and not UIS:GetFocusedTextBox() then
+    local st=h:GetState()
+    local valid=st~=Enum.HumanoidStateType.Ragdoll and st~=Enum.HumanoidStateType.FallingDown and st~=Enum.HumanoidStateType.Physics and st~=Enum.HumanoidStateType.Dead
+    local move=Vector3.new(h.MoveDirection.X,0,h.MoveDirection.Z)
+    local stepDt=math.clamp(dt or 1/60,0,.05)
+    if valid and move.Magnitude>.01 and stepDt>0 and h.WalkSpeed>0 then
+     local direction=move.Unit
+     local amount=math.min(h.WalkSpeed*math.min(move.Magnitude,1)*stepDt,3)
+     local prior=noclipWalk.root==r and noclipWalk.position or nil
+     local progress=prior and (r.Position-prior):Dot(direction) or amount
+     noclipCast.FilterDescendantsInstances={c};noclipCast.CollisionGroup=r.CollisionGroup
+     local hit=workspace:Raycast(r.Position,direction*(math.max(r.Size.X,r.Size.Z)*.5+amount+.2),noclipCast)
+     local wall=hit and math.abs(hit.Normal.Y)<.55
+     local stalled=prior and progress<amount*.25
+     if (wall or noclipWalk.manual) and stalled then
+      -- No vertical displacement, no stored destination, and no changes to fly.
+      -- Reset manual carry as soon as movement is no longer blocked.
+      r.CFrame=r.CFrame+direction*amount
+      local v=r.AssemblyLinearVelocity
+      r.AssemblyLinearVelocity=Vector3.new(0,v.Y,0)
+      noclipWalk.manual=wall==true
+     else
+      noclipWalk.manual=wall==true
+     end
+     noclipWalk.root=r;noclipWalk.position=r.Position
+    else noclipWalk.root=nil;noclipWalk.position=nil;noclipWalk.manual=false end
+   else noclipWalk.root=nil;noclipWalk.position=nil;noclipWalk.manual=false end
   end
   if state.fly then
    if flightState and flightState.root~=r then restoreFly() end
