@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.66 Prism: visible pointing observations, distinct from native ballots; polished overlay cards.
 -- V16.65: display known Mafia faction labels even when exact role is unavailable; clarify knife wound attribution.
 -- V16.64: validate player-origin weapon effects and use native knife victim/possible attacker pairs.
 -- V16.63: observe native public ballot updates, clarify unavailable counts and use named attributed attack alerts only.
@@ -116,7 +117,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.65',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.66',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1406,7 +1407,7 @@ end
 local function setupOverlay()
  local CS=game:GetService('CollectionService')
  local Run=game:GetService('RunService')
- local opts={players=true,medkits=false,votes=false,boxes=true}
+ local opts={players=true,medkits=false,votes=false,estimate=true,boxes=true}
  local appearance={playerSize=100,medkitSize=100,playerFill=45,medkitFill=45,sliders={},ranges={},drag=nil}
  local factions={mafia='mafia',witch='mafia',harbinger='veil',mirage='veil',poisoner='veil',saboteur='veil',civilian='town',detective='town',doctor='town',detainer='town',judge='town',suppressor='town',vigilante='town',janitor='town',jester='neutral',bodyguard='dynamic',veil='veil'}
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
@@ -1445,12 +1446,12 @@ local function setupOverlay()
    local color=item.color or rgb('E6E6E6')
    local titleText=item.title or 'NOTICE'
    local factionNotice=titleText=='MAFIA MEMBER' or titleText=='VEIL MEMBER'
-   local glyph=factionNotice and (titleText=='MAFIA MEMBER' and 'M' or 'V') or titleText:find('STAB',1,true) and '!' or titleText:find('GUN',1,true) and '!' or titleText:find('WITCH',1,true) and 'W' or titleText:find('DOCTOR',1,true) and '+' or titleText:find('JANITOR',1,true) and 'J' or '◆'
+   local glyph=factionNotice and (titleText=='MAFIA MEMBER' and 'M' or 'V') or (titleText:find('STAB',1,true) or titleText:find('KNIFE',1,true)) and '!' or titleText:find('GUN',1,true) and '!' or titleText:find('WITCH',1,true) and 'W' or titleText:find('DOCTOR',1,true) and '+' or titleText:find('JANITOR',1,true) and 'J' or '◆'
    local size=game:GetService('TextService'):GetTextSize(item.text,13,Enum.Font.GothamMedium,Vector2.new(250,1000))
    local height=math.max(86,math.ceil(size.Y)+54)
    local slot=new('Frame',{Size=UDim2.new(1,0,0,height),BackgroundTransparency=1,LayoutOrder=item.order,ClipsDescendants=true},self.holder)
    local box=new('Frame',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0},slot);round(box,13)
-   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color:Lerp(rgb('3F4358'),.70)),ColorSequenceKeypoint.new(.45,rgb('373B4C')),ColorSequenceKeypoint.new(1,rgb('252937'))}),Rotation=35},box)
+   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color:Lerp(rgb('2B2339'),.77)),ColorSequenceKeypoint.new(.45,rgb('292738')),ColorSequenceKeypoint.new(1,rgb('171722'))}),Rotation=35},box)
    new('UIStroke',{Thickness=1.5,Color=color:Lerp(rgb('FFFFFF'),.25),Transparency=.12,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
    local rail=new('Frame',{Position=UDim2.fromOffset(7,12),Size=UDim2.new(0,3,1,-24),BackgroundColor3=color,BorderSizePixel=0},box);round(rail,3)
    new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.65),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(1,.65)}),Rotation=90},rail)
@@ -1459,7 +1460,7 @@ local function setupOverlay()
    new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color:Lerp(rgb('FFFFFF'),.55)},iconBox)
    new('TextLabel',{Position=UDim2.fromOffset(72,23),Size=UDim2.new(1,-86,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=12,TextColor3=color:Lerp(rgb('FFFFFF'),.48),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
    new('TextLabel',{Position=UDim2.fromOffset(72,43),Size=UDim2.new(1,-86,1,-54),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
-   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  FIELD INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('D1D7E7'),TextXAlignment=Enum.TextXAlignment.Left},box)
+   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  PRISM INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('D1D7E7'),TextXAlignment=Enum.TextXAlignment.Left},box)
    local track=new('Frame',{Position=UDim2.new(0,13,1,-7),Size=UDim2.new(1,-26,0,3),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
    local progress=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundColor3=color,BorderSizePixel=0},track);round(progress,2)
    table.insert(self.visible,slot)
@@ -1520,9 +1521,16 @@ local function setupOverlay()
  local clueConnection=nil;local clues={};local activeNight=false
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false}
- -- Public counts only; never infer voter identities from pointing.
- local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false}
+ -- Native ballots are authoritative. Visible pointing is an observation, never a confirmed vote.
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,pointTracks={},links={},rings={}}
+ function voteState:clearPointing()
+  table.clear(self.pointTracks)
+  for _,line in pairs(self.links) do line:Destroy() end;table.clear(self.links)
+  for _,ring in pairs(self.rings) do ring:Destroy() end;table.clear(self.rings)
+ end
  function voteState:reset()
+  self:clearPointing()
+  if self.drawConnection then self.drawConnection:Disconnect();self.drawConnection=nil end
   self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
   table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows)
   if self.layer then self.layer:Destroy();self.layer=nil end
@@ -1531,7 +1539,12 @@ local function setupOverlay()
   if self.layer and self.layer.Parent then return end
   self.signature=nil;table.clear(self.rows)
   self.layer=new('ScreenGui',{Name='KittyMafiaPublicVotes',ResetOnSpawn=false,DisplayOrder=99,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
-  local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0},self.layer);round(panel,12)
+  self.linkLayer=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Active=false,ZIndex=1},self.layer)
+  if self.drawConnection then self.drawConnection:Disconnect() end
+  self.drawConnection=Run.RenderStepped:Connect(function()
+   if self.source=='estimate' and self.linkLayer and self.linkLayer.Parent then self:drawLinks() end
+  end)
+  local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,ZIndex=4},self.layer);round(panel,12)
   new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
   new('UIStroke',{Color=rgb('76E3D1'),Transparency=.40,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
   new('TextLabel',{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,14),BackgroundTransparency=1,Text='KITTY / PUBLIC BALLOTS',Font=Enum.Font.GothamBold,TextSize=10,TextColor3=rgb('82E9D9'),TextXAlignment=Enum.TextXAlignment.Left},panel)
@@ -1549,8 +1562,9 @@ local function setupOverlay()
    sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
   end
   local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
-  self.header.Text=source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
-  if source=='waiting' then self.status.Text='Counts not publicly available'
+  self.header.Text=source=='estimate' and 'POINTING ESTIMATES' or source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
+  if source=='estimate' then self.status.Text=total>0 and (tostring(total)..' stable aims | votes unknown') or 'No stable pointing | votes unknown'
+  elseif source=='waiting' then self.status.Text='Counts not publicly available'
   elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
   elseif top==0 then self.status.Text='No target votes recorded'
   elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
@@ -1560,8 +1574,8 @@ local function setupOverlay()
   local wanted={}
   for i,e in ipairs(entries) do
    wanted[e.uid]=true
-   local lead=e.count>0 and e.count==top and source=='public'
-   local tint=lead and (leaders>1 and rgb('F2CE79') or rgb('76E3D1')) or rgb('AAB8CE')
+   local lead=e.count>0 and e.count==top and (source=='public' or source=='estimate')
+   local tint=lead and (leaders>1 and rgb('F2CE79') or (source=='estimate' and rgb('F794D9') or rgb('76E3D1'))) or rgb('AAB8CE')
    local r=self.rows[e.uid]
    if not r or not r.frame.Parent then
     local row=new('Frame',{Size=UDim2.new(1,-5,0,30),BorderSizePixel=0},self.list);round(row,6)
@@ -1573,15 +1587,109 @@ local function setupOverlay()
     r.count=new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
     self.rows[e.uid]=r
    end
-   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B')
+   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and (source=='estimate' and rgb('40263F') or rgb('243B3D')) or rgb('171F2B')
    local ratio=top>0 and math.clamp(e.count/top,0,1) or 0
    r.bar.Size=UDim2.new(ratio,0,0,2);r.bar.BackgroundColor3=tint;r.bar.Visible=ratio>0
    r.rank.Text=lead and (leaders>1 and '=' or '1') or tostring(i);r.rank.TextColor3=tint;r.name.Text=e.name
    local change=self.changes[e.uid];local delta=change and change.untilAt>now and change.delta or 0
    r.delta.Text=delta~=0 and string.format('%+d',delta) or '';r.delta.TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99')
-   r.count.Text=tostring(e.count);r.count.TextColor3=tint
+   r.count.Text=(source=='estimate' and '~' or '')..tostring(e.count);r.count.TextColor3=tint
   end
   for uid,r in pairs(self.rows) do if not wanted[uid] then r.frame:Destroy();self.rows[uid]=nil end end
+ end
+ -- Observe rendered, on-screen arm poses only. No private ballot requests.
+ function voteState:samplePointing(players,now)
+  local camera=workspace.CurrentCamera
+  if not camera then self:clearPointing();return {},{} end
+  local entries,visible,counts={}, {}, {}
+  local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.IgnoreWater=true
+  ray.FilterDescendantsInstances=player.Character and {player.Character} or {}
+  for _,p in ipairs(players) do
+   local c=p.Character;local root=c and c:FindFirstChild('HumanoidRootPart');local head=c and c:FindFirstChild('Head');local h=c and c:FindFirstChildOfClass('Humanoid')
+   if p~=player and c and c:IsDescendantOf(workspace) and root and root:IsA('BasePart') and head and head:IsA('BasePart') and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') then
+    local screen,on=camera:WorldToViewportPoint(head.Position)
+    if on and screen.Z>0 then
+     local result=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,ray)
+     if not result or result.Instance:IsDescendantOf(c) then
+      local name=p:GetAttribute('RedactedLabel')
+      if type(name)~='string' or name=='' then name=notices:name(p) end
+      visible[p.UserId]={char=c,root=root,name=name}
+     end
+    end
+   end
+  end
+  local nextTracks={}
+  for uid,actor in pairs(visible) do
+   local c=actor.char
+   local arm=c:FindFirstChild('RightUpperArm');local hand=c:FindFirstChild('RightHand')
+   local joint=arm and arm:FindFirstChild('RightShoulder')
+   if joint and joint:IsA('Motor6D') and joint.Part0 and hand and hand:IsA('BasePart') and not c:FindFirstChild('Gun') and not c:FindFirstChild('Flashlight') and not c:FindFirstChild('Minigun') then
+    local origin=(joint.Part0.CFrame*joint.C0).Position
+    local direction=hand.Position-origin
+    if direction.Magnitude>.25 then
+     direction=direction.Unit
+     if direction.Y>-.7 and math.abs(direction.Y)<.94 then
+      local best,first,second=nil,-1,-1
+      for targetId,target in pairs(visible) do
+       if targetId~=uid then
+        local offset=target.root.Position-origin
+        if offset.Magnitude>1 then
+         local score=direction:Dot(offset.Unit)
+         if score>first then second=first;first=score;best=targetId elseif score>second then second=score end
+        end
+       end
+      end
+      if best and first>=.965 and first-second>=.025 then
+       local old=self.pointTracks[uid]
+       local since=old and old.target==best and old.char==c and old.targetChar==visible[best].char and now-old.last<=1.3 and old.since or now
+       local duration=now-since
+       nextTracks[uid]={target=best,char=c,targetChar=visible[best].char,since=since,last=now,stable=duration>=.8,held=duration>=1.8,name=visible[best].name}
+       if duration>=.8 then counts[best]=(counts[best] or 0)+1 end
+      end
+     end
+    end
+   end
+  end
+  self.pointTracks=nextTracks
+  for uid,entry in pairs(visible) do if counts[uid] then entries[#entries+1]={uid=uid,name=entry.name,count=counts[uid]} end end
+  return counts,entries
+ end
+ function voteState:drawLinks()
+  local camera=workspace.CurrentCamera
+  if not camera then for _,line in pairs(self.links) do line.Visible=false end;for _,ring in pairs(self.rings) do ring.Visible=false end;return end
+  local used,targets={},{}
+  local now=os.clock()
+  for uid,track in pairs(self.pointTracks) do
+   local a=track.char and track.char:FindFirstChild('Head');local b=track.targetChar and track.targetChar:FindFirstChild('Head')
+   if track.stable and now-track.last<=1.3 and a and b and a:IsA('BasePart') and b:IsA('BasePart') and a:IsDescendantOf(workspace) and b:IsDescendantOf(workspace) then
+    local av,onA=camera:WorldToScreenPoint(a.Position);local bv,onB=camera:WorldToScreenPoint(b.Position)
+    if onA and onB and av.Z>0 and bv.Z>0 then
+     local delta=Vector2.new(bv.X-av.X,bv.Y-av.Y)
+     if delta.Magnitude>4 then
+      local tint=track.held and rgb('F794D9') or rgb('F2CE79')
+      local line=self.links[uid]
+      if not line then
+       line=new('Frame',{AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,BackgroundTransparency=.3,ZIndex=2,Active=false},self.linkLayer);round(line,2)
+       new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.75),NumberSequenceKeypoint.new(.55,.15),NumberSequenceKeypoint.new(1,0)})},line)
+       self.links[uid]=line
+      end
+      line.BackgroundColor3=tint;line.Position=UDim2.fromOffset((av.X+bv.X)/2,(av.Y+bv.Y)/2);line.Size=UDim2.fromOffset(delta.Magnitude,track.held and 2 or 1);line.Rotation=math.deg(math.atan2(delta.Y,delta.X));line.Visible=true
+      used[uid]=true
+      if self.leaders[track.target] then targets[track.target]={point=bv,tint=self.tied and rgb('F2CE79') or rgb('F794D9')} end
+     end
+    end
+   end
+  end
+  for uid,line in pairs(self.links) do if not used[uid] then line:Destroy();self.links[uid]=nil end end
+  for uid,info in pairs(targets) do
+   local ring=self.rings[uid]
+   if not ring then
+    ring=new('Frame',{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,BorderSizePixel=0,Active=false,ZIndex=3},self.linkLayer);round(ring,12)
+    new('UIStroke',{Name='RingStroke',Thickness=1.4,Transparency=.25},ring);self.rings[uid]=ring
+   end
+   ring.Position=UDim2.fromOffset(info.point.X,info.point.Y);ring.RingStroke.Color=info.tint;ring.Visible=true
+  end
+  for uid,ring in pairs(self.rings) do if not targets[uid] then ring:Destroy();self.rings[uid]=nil end end
  end
  function voteState:tick(enabled,tally,players,phase)
   if not enabled then self:reset();return end
@@ -1615,6 +1723,10 @@ local function setupOverlay()
    end
   end
   if source~='public' and #entries>0 then source='native' end
+  if source=='waiting' and phase=='Voting' and opts.estimate then
+   source='estimate';counts,entries=self:samplePointing(players,now);total=0;top=0
+   for _,entry in ipairs(entries) do total+=entry.count;top=math.max(top,entry.count) end
+  else self:clearPointing() end
   if self.source~=source or self.phase~=phase then self.previous=nil;table.clear(self.changes) end
   self.source=source;self.phase=phase;table.clear(self.leaders)
   for _,e in ipairs(entries) do
@@ -1630,6 +1742,12 @@ local function setupOverlay()
   self:render(entries,phase,total,top,leaders,source,now)
  end
  function voteState:label(plr)
+  if self.source=='estimate' then
+   local parts={};local n=self.counts[plr.UserId];local track=self.pointTracks[plr.UserId]
+   if n and n>0 then parts[#parts+1]=tostring(n)..' AIMED AT'..(self.leaders[plr.UserId] and (self.tied and ' | TIED AIM' or ' | MOST AIMED AT') or '') end
+   if track and track.stable then parts[#parts+1]='AIM > '..track.name..(track.held and ' [HELD]' or ' [STABLE]') end
+   return #parts>0 and table.concat(parts,'\n') or nil
+  end
   local n=self.counts[plr.UserId];if n==nil then return nil end
   local ch=self.changes[plr.UserId]
   local suffix=ch and string.format(' (%+d)',ch.delta) or ''
@@ -2650,14 +2768,14 @@ local function setupOverlay()
   local scaleFactor=percent/100
   local height=m.baseHeight+(m.accountRow and 20 or 0)
   if m.lastHeight~=height or m.lastScale~=percent then
-   m.panel.Size=UDim2.fromOffset(136,height)
+   m.panel.Size=UDim2.fromOffset(156,height)
    m.uiScale.Scale=scaleFactor
-   m.bill.Size=UDim2.fromOffset(math.max(1,math.ceil(136*scaleFactor)),math.max(1,math.ceil(height*scaleFactor)))
+   m.bill.Size=UDim2.fromOffset(math.max(1,math.ceil(156*scaleFactor)),math.max(1,math.ceil(height*scaleFactor)))
    m.lastHeight=height;m.lastScale=percent
   end
   if m.lastBoxes~=opts.boxes then
-   m.panel.BackgroundTransparency=opts.boxes and .12 or 1
-   m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes;if m.dot then m.dot.Visible=opts.boxes end
+   m.panel.BackgroundTransparency=opts.boxes and .06 or 1
+   m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes;if m.dot then m.dot.Visible=opts.boxes end;if m.rail then m.rail.Visible=opts.boxes end
    m.name.TextStrokeTransparency=opts.boxes and 1 or .35
    m.text.TextStrokeTransparency=opts.boxes and 1 or .35
    m.silenceText.TextStrokeTransparency=opts.boxes and 1 or .35
@@ -2685,17 +2803,19 @@ local function setupOverlay()
    if m.highlight then m.highlight.Adornee=adornee end
   end
   if not m then
-   local b=new('BillboardGui',{Name='KittyOverlayLabel',Adornee=anchor,Size=UDim2.fromOffset(136,22),StudsOffsetWorldSpace=target:IsA('Player') and Vector3.new(0,2.8,0) or Vector3.new(0,2.5,0),AlwaysOnTop=true,LightInfluence=0,Enabled=true,MaxDistance=math.huge},pg)
-   local panel=new('Frame',{Size=UDim2.fromOffset(136,22),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.12,BorderSizePixel=0},b);round(panel,7)
-   new('UIGradient',{Color=ColorSequence.new(rgb('252B3A'),rgb('0A0C14')),Rotation=90},panel)
+   local b=new('BillboardGui',{Name='KittyOverlayLabel',Adornee=anchor,Size=UDim2.fromOffset(156,25),StudsOffsetWorldSpace=target:IsA('Player') and Vector3.new(0,2.8,0) or Vector3.new(0,2.5,0),AlwaysOnTop=true,LightInfluence=0,Enabled=true,MaxDistance=math.huge},pg)
+   local panel=new('Frame',{Size=UDim2.fromOffset(156,25),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.06,BorderSizePixel=0},b);round(panel,8)
+   local gradient=new('UIGradient',{Color=ColorSequence.new(color:Lerp(rgb('242235'),.86),rgb('0A0B13')),Rotation=100},panel)
    local uiScale=new('UIScale',{Scale=1},panel)
-   local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1.1,Transparency=.32,Color=color},panel)
+   local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1.2,Transparency=.24,Color=color},panel)
    local accent=new('Frame',{Position=UDim2.fromOffset(3,4),Size=UDim2.new(0,3,1,-8),BackgroundColor3=color,BorderSizePixel=0},panel);round(accent,2)
-   local dot=new('Frame',{Position=UDim2.new(1,-12,0,8),Size=UDim2.fromOffset(5,5),BackgroundColor3=color,BorderSizePixel=0},panel);round(dot,3)
-   local name=new('TextLabel',{Position=UDim2.fromOffset(9,2),Size=UDim2.new(1,-24,0,18),BackgroundTransparency=1,TextSize=12,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
-   local role=new('TextLabel',{Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=10,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
-   local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
-   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=22};marks[target]=m
+   local dot=new('Frame',{Position=UDim2.new(1,-13,0,9),Size=UDim2.fromOffset(6,6),Rotation=45,BackgroundColor3=color,BorderSizePixel=0},panel);round(dot,1)
+   local rail=new('Frame',{Position=UDim2.fromOffset(13,0),Size=UDim2.new(1,-26,0,2),BackgroundColor3=color,BorderSizePixel=0},panel);round(rail,2)
+   new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.5,.1),NumberSequenceKeypoint.new(1,1)})},rail)
+   local name=new('TextLabel',{Position=UDim2.fromOffset(9,3),Size=UDim2.new(1,-24,0,19),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
+   local role=new('TextLabel',{Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
+   local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
+   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
@@ -2712,13 +2832,13 @@ local function setupOverlay()
    local height=0
    if detail~='' then
     -- Measure wrapped details only when the label text changes.
-    height=math.max(12,math.ceil(game:GetService('TextService'):GetTextSize(detail,10,Enum.Font.GothamBold,Vector2.new(124,10000)).Y)+2)
+    height=math.max(12,math.ceil(game:GetService('TextService'):GetTextSize(detail,11,Enum.Font.GothamBold,Vector2.new(144,10000)).Y)+2)
    end
    local silenceHeight=silence and 15 or 0
    m.silenceText.Visible=silence~=nil
    m.silenceText.Text=silence=='explicit' and 'SILENCED' or (silence and 'POSSIBLY SILENCED' or '')
-   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,20+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
-   m.baseHeight=22+height+silenceHeight
+   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
+   m.baseHeight=25+height+silenceHeight
    m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence
   end
   appearance.apply(target,m)
@@ -2757,7 +2877,7 @@ local function setupOverlay()
    if m.empFill.BackgroundTransparency~=fillTransparency then m.empFill.BackgroundTransparency=fillTransparency end
    if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color;m.empStroke.Color=color end
   elseif m.empMarker then m.empMarker:Destroy();m.empMarker=nil;m.empFill=nil;m.empStroke=nil end
-  if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;if m.dot then m.dot.BackgroundColor3=color end;m.lastColor=color end
+  if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;if m.dot then m.dot.BackgroundColor3=color end;if m.rail then m.rail.BackgroundColor3=color end;if m.gradient then m.gradient.Color=ColorSequence.new(color:Lerp(rgb('242235'),.86),rgb('0A0B13')) end;m.lastColor=color end
   if knownRole and target:IsA('Player') and (baseColor==factionColors.mafia or baseColor==factionColors.veil) then
    local rendered=m.native or m.highlight
    reportRole((baseColor==factionColors.mafia and 'mafia ' or 'veil ')..target.UserId,rendered and (rendered.Enabled and 'team fill enabled' or 'team fill disabled by game') or 'team fill unavailable')
@@ -3237,7 +3357,7 @@ local function setupOverlay()
    table.clear(notes.connections)
   end)
  end
- local votesCard=card('ESP','Live public voting','Ranked scoreboard, ties and vote changes.',76)
+ local votesCard=card('ESP','Voting / Prism estimates','Visible pointing is not a confirmed vote.',116)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
@@ -3246,6 +3366,11 @@ local function setupOverlay()
    sync()
   end)
   buttons.votes={b,'Show Votes'}
+  local e
+  e=button(votesCard,'Pointing Estimates: ON',UDim2.fromOffset(12,73),UDim2.new(1,-24,0,32),function()
+   opts.estimate=not opts.estimate;e.Text='Pointing Estimates: '..(opts.estimate and 'ON' or 'OFF');if not opts.estimate then voteState:clearPointing();if voteState.source=='estimate' then voteState:reset() end end;sync()
+  end)
+  buttons.estimate={e,'Pointing Estimates'}
  end
  -- Independent label sizes; use existing UI input events, not a render loop.
  function appearance.addSlider(id,titleText,minValue,maxValue)
@@ -3338,7 +3463,7 @@ local function setupOverlay()
   end}
  end
  -- Team channel evidence remains enabled; no separate UI switch.
- configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
+ configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,estimate=opts.estimate,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
   if type(data)~='table' then return end
   for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
   for id,render in pairs(appearance.sliders) do
