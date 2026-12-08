@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.63: observe native public ballot updates, clarify unavailable counts and use named attributed attack alerts only.
 -- V16.62: brighter ordinary-frame notifications, knife audio recognition and local flight rollback cleanup.
 -- V16.61: customizable amethyst switches and explicit role-required feedback before return actions.
 -- V16.60: concise Roles encyclopedia with only native objective summary and original description.
@@ -113,7 +114,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.62',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.63',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1518,9 +1519,9 @@ local function setupOverlay()
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false}
  -- Public counts only; never infer voter identities from pointing.
- local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil}
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false}
  function voteState:reset()
-  self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil
+  self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
   table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows)
   if self.layer then self.layer:Destroy();self.layer=nil end
  end
@@ -1546,8 +1547,8 @@ local function setupOverlay()
    sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
   end
   local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
-  self.header.Text=phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES'
-  if source=='waiting' then self.status.Text='Waiting for public tally'
+  self.header.Text=source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
+  if source=='waiting' then self.status.Text='Counts not publicly available'
   elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
   elseif top==0 then self.status.Text='No target votes recorded'
   elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
@@ -1819,6 +1820,17 @@ local function setupOverlay()
  end
  local function connectRoleSources()
   if not svc then return end
+  -- Same read-only public property observed by the native gameController.
+  if opts.votes then
+   bindRoleSource('publicBallots',function()
+    local sourceEpoch=epoch
+    return svc.talliedVotes:observe(function(data)
+     if not alive or epoch~=sourceEpoch or not opts.players or not opts.votes then return end
+     voteState.received=true
+     voteState.public=type(data)=='table' and type(data.votes)=='table' and table.clone(data.votes) or nil
+    end)
+   end)
+  end
   bindRoleSource('currentRole',function()
    local sourceEpoch=epoch
    local state=existingService('roleService').role
@@ -2390,9 +2402,10 @@ local function setupOverlay()
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
       if not known and not side and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
-      local title=knife and 'STAB DETECTED' or 'CLOSE-RANGE ATTACK'
-      local detail=knife and ('Knife impact near '..notices:name(victim)..'; likely attacker: '..notices:name(p.actor)) or (notices:name(victim)..' went down near '..notices:name(p.actor)..'; no matching gunshot observed')
-      notices:push('stab-clue:'..self.serial,title,detail,appearance.roleRGB.mafia or factionColors.mafia)
+      if knife then
+       local detail=notices:name(p.actor)..' likely stabbed '..notices:name(victim)..'.'
+       notices:push('stab-clue:'..self.serial,'POSSIBLE STAB',detail,appearance.roleRGB.mafia or factionColors.mafia)
+      end
      end
     end
    end
@@ -2776,13 +2789,7 @@ local function setupOverlay()
    if not clue or type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
    if activeNight then
     appearance.stab:signal(isShot and 'shot' or 'knife',event.position,nil)
-    if isKnife then
-     local camera=workspace.CurrentCamera
-     local hearing=type(event.maxDistance)=='number' and math.min(event.maxDistance,40) or 0
-     if camera and hearing>0 and type(event.volume)=='number' and event.volume>0 and (event.position-camera.CFrame.Position).Magnitude<hearing then
-      notices:push('knife-audio:'..math.floor(os.clock()*2),'KNIFE IMPACT','A knife impact was heard nearby. Attacker not confirmed.',appearance.roleRGB.mafia or factionColors.mafia)
-     end
-    end
+
    end
    local camera=workspace.CurrentCamera
    if isShot then
@@ -2918,8 +2925,11 @@ local function setupOverlay()
    local meetingVotes=nil
    local showMeetingVotes=opts.votes and (phase=='Discussion' or phase=='Voting')
    if showMeetingVotes then
-    local ok,tally=pcall(function() return svc.talliedVotes:get() end)
-    if ok and type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
+    if voteState.received then meetingVotes=voteState.public
+    else
+     local ok,tally=pcall(function() return svc.talliedVotes:get() end)
+     if ok and type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
+    end
    end
    voteState:tick(showMeetingVotes,meetingVotes,playerList,phase)
    local channelOK=pcall(refreshChannelEvidence)
