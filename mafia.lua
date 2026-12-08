@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.73: compact overhead voting observations, separate approximate totals from actual ballots; no Prism graphics.
 -- V16.72: inset account identity footer, reserve padding, and keep faction borders unobstructed.
 -- V16.71: hide unresolved Mafia faction text while retaining red highlights and existing role evidence.
 -- V16.70: remove Prism pointing estimates and colored toggle outlines; retain native vote display and purple switches.
@@ -123,7 +124,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.72',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.73',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1527,11 +1528,11 @@ local function setupOverlay()
  local clueConnection=nil;local clues={};local activeNight=false
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false}
- -- Native ballot counts only.
- local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false}
+ -- Keep real totals separate from visible pointing observations.
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,looks={},guesses={}}
  function voteState:reset()
   self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
-  table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows)
+  table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows);table.clear(self.looks);table.clear(self.guesses)
   if self.layer then self.layer:Destroy();self.layer=nil end
  end
  function voteState:makePanel()
@@ -1591,6 +1592,71 @@ local function setupOverlay()
   end
   for uid,r in pairs(self.rows) do if not wanted[uid] then r.frame:Destroy();self.rows[uid]=nil end end
  end
+ function voteState:observeLooks(players,phase,now)
+  if phase~='Voting' then table.clear(self.looks);table.clear(self.guesses);return end
+  local camera=workspace.CurrentCamera
+  if not camera then table.clear(self.looks);table.clear(self.guesses);return end
+  local visible={}
+  local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.IgnoreWater=true
+  ray.FilterDescendantsInstances=player.Character and {player.Character} or {}
+  for _,p in ipairs(players) do
+   local c=p.Character;local h=c and c:FindFirstChildOfClass('Humanoid');local head=c and c:FindFirstChild('Head');local root=c and c:FindFirstChild('HumanoidRootPart')
+   if c and c:IsDescendantOf(workspace) and h and h.Health>0 and head and head:IsA('BasePart') and root and root:IsA('BasePart') and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then
+    local screen,on=camera:WorldToViewportPoint(head.Position)
+    if on and screen.Z>0 then
+     local hit=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,ray)
+     if not hit or hit.Instance:IsDescendantOf(c) then
+      local name=p:GetAttribute('RedactedLabel')
+      if type(name)~='string' or name=='' then name=p:GetAttribute('DisguiseName') or c:GetAttribute('DisguiseName') end
+      if type(name)~='string' or name=='' then name=h.DisplayName end
+      visible[p.UserId]={player=p,char=c,head=head,root=root,name=name}
+     end
+    end
+   end
+  end
+  local function pick(uid,origin,direction,pointing)
+   local best,first,second=nil,-1,-1
+   for tid,v in pairs(visible) do
+    if tid~=uid then
+     local d=v.root.Position-origin;local hd=v.head.Position-origin
+     if d.Magnitude>1 and d.Magnitude<=120 and hd.Magnitude>1 then
+      local score=math.max(direction:Dot(d.Unit),direction:Dot(hd.Unit))
+      if score>first then second=first;first=score;best=tid elseif score>second then second=score end
+     end
+    end
+   end
+   if best and first>=(pointing and .965 or .975) and first-second>=(pointing and .018 or .025) then return best end
+  end
+  local nextLooks,nextCounts={},{}
+  for uid,v in pairs(visible) do
+   if v.player~=player then
+    local c=v.char
+    local arm=c:FindFirstChild('RightUpperArm');local hand=c:FindFirstChild('RightHand')
+    local joint=arm and arm:FindFirstChild('RightShoulder')
+    local target,pointing=nil,false
+    if arm and arm:IsA('BasePart') and hand and hand:IsA('BasePart') and joint and joint:IsA('Motor6D') and not c:FindFirstChild('Gun') and not c:FindFirstChild('Flashlight') and not c:FindFirstChild('Minigun') then
+     local origin=(arm.CFrame*CFrame.new(0,arm.Size.Y/2,0)).Position
+     local av=hand.Position-origin
+     local _,angle=joint.Transform:ToAxisAngle()
+     if av.Magnitude>.25 and angle>.15 and math.abs(av.Unit.Y)<.78 then
+      target=pick(uid,origin,av.Unit,true);pointing=target~=nil
+     end
+    end
+    if not target then target=pick(uid,v.head.Position,v.head.CFrame.LookVector,false) end
+    if target then
+     local old=self.looks[uid];local dest=visible[target]
+     local continuous=old and old.target==target and old.char==c and old.targetChar==dest.char and now-old.last<=1.2
+     local since=continuous and old.since or now
+     local armSince=pointing and ((continuous and old.armSince) or now) or nil
+     local stable=now-since>=.35
+     local held=armSince~=nil and now-armSince>=1.5
+     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,armSince=armSince,last=now,stable=stable,held=held}
+     if held then nextCounts[target]=(nextCounts[target] or 0)+1 end
+    end
+   end
+  end
+  self.looks=nextLooks;self.guesses=nextCounts
+ end
  function voteState:tick(enabled,tally,players,phase)
   if not enabled then self:reset();return end
   local source=type(tally)=='table' and 'public' or 'waiting'
@@ -1602,6 +1668,9 @@ local function setupOverlay()
    end
   end
   local now=os.clock()
+  if self.phase~=phase then table.clear(self.looks);table.clear(self.guesses) end
+  -- An observation failure must never break the existing native count path.
+  if not pcall(self.observeLooks,self,players,phase,now) then table.clear(self.looks);table.clear(self.guesses) end
   for _,plr in ipairs(players) do
    local char=plr.Character
    if not plr:GetAttribute('Dead') and (not char or not char:GetAttribute('Dead')) then
@@ -1635,14 +1704,19 @@ local function setupOverlay()
   for uid,ch in pairs(self.changes) do if ch.untilAt<=now or counts[uid]==nil then self.changes[uid]=nil end end
   self.previous=table.clone(counts);self.counts=counts;self.tied=leaders>1
   table.sort(entries,function(x,y) if x.count==y.count then return x.uid<y.uid end;return x.count>y.count end)
-  self:render(entries,phase,total,top,leaders,source,now)
+  if source~='waiting' then self:render(entries,phase,total,top,leaders,source,now)
+  elseif self.layer then self.layer:Destroy();self.layer=nil;self.signature=nil;table.clear(self.rows) end
  end
  function voteState:label(plr)
-  local n=self.counts[plr.UserId];if n==nil then return nil end
-  local ch=self.changes[plr.UserId]
-  local suffix=ch and string.format(' (%+d)',ch.delta) or ''
-  local lead=self.source=='public' and self.leaders[plr.UserId] and (self.tied and ' | TIED' or ' | LEADER') or ''
-  return string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')..suffix..lead
+  local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
+  if look and look.stable then lines[#lines+1]=(look.held and 'Likely voted ' or 'Eyeing ')..look.name end
+  if n~=nil then
+   local ch=self.changes[uid];local suffix=ch and string.format(' (%+d)',ch.delta) or ''
+   lines[#lines+1]=string.format('%d %s',n,n==1 and 'vote' or 'votes')..suffix
+  elseif self.guesses[uid] then
+   local guess=self.guesses[uid];lines[#lines+1]=string.format('~%d %s',guess,guess==1 and 'vote' or 'votes')
+  end
+  return #lines>0 and table.concat(lines,'\n') or nil
  end
  local function clearClues()
   table.clear(clues);activeNight=false
@@ -2709,6 +2783,7 @@ local function setupOverlay()
    m.name.TextStrokeTransparency=opts.boxes and 1 or .35
    m.text.TextStrokeTransparency=opts.boxes and 1 or .35
    m.silenceText.TextStrokeTransparency=opts.boxes and 1 or .35
+   m.voteText.TextStrokeTransparency=opts.boxes and 1 or .35
    m.lastBoxes=opts.boxes
   end
   if m.accountRow and m.lastAccountBoxes~=opts.boxes then
@@ -2722,7 +2797,7 @@ local function setupOverlay()
    if m.bill.Parent then appearance.apply(target,m) end
   end
  end
- local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey)
+ local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey,voteLabel)
   local baseColor=color
   if roleColorKey and appearance.roleRGB[roleColorKey] then color=appearance.roleRGB[roleColorKey] end
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
@@ -2745,7 +2820,8 @@ local function setupOverlay()
    local name=new('TextLabel',{Position=UDim2.fromOffset(9,3),Size=UDim2.new(1,-24,0,19),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
    local role=new('TextLabel',{Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
-   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
+   local voteText=new('TextLabel',{Name='VoteObservation',Position=UDim2.fromOffset(8,25),Size=UDim2.new(1,-16,0,0),BackgroundTransparency=1,Text='',TextSize=11,Font=Enum.Font.GothamBold,TextColor3=rgb('F2D878'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Top,Visible=false},panel)
+   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,name=name,text=role,silenceText=silenceText,voteText=voteText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
@@ -2756,7 +2832,7 @@ local function setupOverlay()
   elseif not showAccount and m.accountRow then
    m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.lastAccountBoxes=nil
   end
-  if m.lastText~=text or m.lastSilence~=silence then
+  if m.lastText~=text or m.lastSilence~=silence or m.lastVoteLabel~=voteLabel then
    local name,detail=text:match('^([^\n]*)\n?(.*)$')
    name=name or text;detail=detail or ''
    local height=0
@@ -2768,8 +2844,10 @@ local function setupOverlay()
    m.silenceText.Visible=silence~=nil
    m.silenceText.Text=silence=='explicit' and 'SILENCED' or (silence and 'POSSIBLY SILENCED' or '')
    m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
-   m.baseHeight=25+height+silenceHeight
-   m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence
+   local voteHeight=voteLabel and math.max(14,math.ceil(game:GetService('TextService'):GetTextSize(voteLabel,11,Enum.Font.GothamBold,Vector2.new(140,10000)).Y)+3) or 0
+   m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
+   m.baseHeight=25+height+silenceHeight+voteHeight
+   m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence;m.lastVoteLabel=voteLabel
   end
   appearance.apply(target,m)
   local native=target:IsA('Player') and adornee:FindFirstChild('managedHighlight') or nil
@@ -2971,7 +3049,7 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then appearance.stab:pause();if voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);clearMarks();return end
+  if not ready then appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);clearMarks();return end
   if not opts.players then appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked) end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
@@ -3114,10 +3192,7 @@ local function setupOverlay()
       local silence=nil
       if plr:GetAttribute('WitchSilenced')==true or char:GetAttribute('WitchSilenced')==true or plr:GetAttribute('Silenced')==true or char:GetAttribute('Silenced')==true then silence='explicit'
       elseif restricted[plr.UserId] then silence='possible' end
-      if showMeetingVotes then
-       local voteLabel=voteState:label(plr)
-       if voteLabel then table.insert(parts,voteLabel) end
-      end
+      local voteLabel=showMeetingVotes and voteState:label(plr) or nil
       local clue=opts.players and clues[plr]
       if clue then table.insert(parts,clue.text) end
       if recovered then table.insert(parts,'Recovered from downed') end
@@ -3133,7 +3208,7 @@ local function setupOverlay()
       local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
-      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey})
+      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey,voteLabel=voteLabel})
      end
      end)
      if not targetOk and os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP player] '..tostring(targetErr)) end
@@ -3169,7 +3244,7 @@ local function setupOverlay()
    local shade=v.shade and n<maxHighlights
    if shade then n+=1 end
    if shade or v.text~='' then
-    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence,v.roleColorKey)
+    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence,v.roleColorKey,v.voteLabel)
     if ok then wanted[v.target]=true elseif os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP mark] '..tostring(err)) end
    end
   end
@@ -3301,7 +3376,7 @@ local function setupOverlay()
    table.clear(notes.connections)
   end)
  end
- local votesCard=card('ESP','Voting','Native vote counts when available.',76)
+ local votesCard=card('ESP','Voting','Eyeing, likely votes and available native totals.',76)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
