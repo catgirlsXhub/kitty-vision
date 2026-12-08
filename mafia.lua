@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.70: remove Prism pointing estimates and colored toggle outlines; retain native vote display and purple switches.
 -- V16.69: preserve shared Bodyguard allowance and prevent last-Witch deductions while Bodyguard slots remain unresolved.
 -- V16.68: distinguish Mafia faction from exact killer role; require stronger weapon actions and guard last-Witch deductions against roster loss.
 -- V16.67: separate Janitor cleanup evidence from ordinary unlock audio, deduplicate correlated observations and improve evidence notices.
@@ -97,9 +98,9 @@ local function button(parent,t,pos,size,fn)
     edge=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=.52,Color=rgb('687080')},o)
     glint=new('UIGradient',{Color=ColorSequence.new(rgb('FFFFFF'),rgb('C4C8D8')),Rotation=105},o)
    end
-   caption.Visible=true;track.Visible=true;edge.Enabled=true;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
+   caption.Visible=true;track.Visible=true;edge.Enabled=false;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
    local accent=rgb(switchStyle.hex)
-   edge.Color=on and accent or rgb('667080');edge.Transparency=on and .24 or .65
+   edge.Color=rgb('667080');edge.Transparency=.72
    o.AutoButtonColor=not on
    track.BackgroundColor3=on and accent:Lerp(rgb('171222'),.50) or rgb('383C49');knob.BackgroundColor3=on and accent:Lerp(rgb('FFFFFF'),.35) or rgb('BEC5D3')
    local target=UDim2.fromOffset(on and 22 or 3,3)
@@ -120,7 +121,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.69',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.70',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1410,7 +1411,7 @@ end
 local function setupOverlay()
  local CS=game:GetService('CollectionService')
  local Run=game:GetService('RunService')
- local opts={players=true,medkits=false,votes=false,estimate=true,boxes=true}
+ local opts={players=true,medkits=false,votes=false,boxes=true}
  local appearance={playerSize=100,medkitSize=100,playerFill=45,medkitFill=45,sliders={},ranges={},drag=nil}
  local factions={mafia='mafia',witch='mafia',harbinger='veil',mirage='veil',poisoner='veil',saboteur='veil',civilian='town',detective='town',doctor='town',detainer='town',judge='town',suppressor='town',vigilante='town',janitor='town',jester='neutral',bodyguard='dynamic',veil='veil'}
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
@@ -1463,7 +1464,7 @@ local function setupOverlay()
    new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color:Lerp(rgb('FFFFFF'),.55)},iconBox)
    new('TextLabel',{Position=UDim2.fromOffset(72,23),Size=UDim2.new(1,-86,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=12,TextColor3=color:Lerp(rgb('FFFFFF'),.48),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
    new('TextLabel',{Position=UDim2.fromOffset(72,43),Size=UDim2.new(1,-86,1,-54),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
-   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  PRISM INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('D1D7E7'),TextXAlignment=Enum.TextXAlignment.Left},box)
+   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  FIELD INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('D1D7E7'),TextXAlignment=Enum.TextXAlignment.Left},box)
    local track=new('Frame',{Position=UDim2.new(0,13,1,-7),Size=UDim2.new(1,-26,0,3),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
    local progress=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundColor3=color,BorderSizePixel=0},track);round(progress,2)
    table.insert(self.visible,slot)
@@ -1524,16 +1525,9 @@ local function setupOverlay()
  local clueConnection=nil;local clues={};local activeNight=false
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false}
- -- Native ballots are authoritative. Visible pointing is an observation, never a confirmed vote.
- local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,pointTracks={},links={},rings={}}
- function voteState:clearPointing()
-  table.clear(self.pointTracks)
-  for _,line in pairs(self.links) do line:Destroy() end;table.clear(self.links)
-  for _,ring in pairs(self.rings) do ring:Destroy() end;table.clear(self.rings)
- end
+ -- Native ballot counts only.
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false}
  function voteState:reset()
-  self:clearPointing()
-  if self.drawConnection then self.drawConnection:Disconnect();self.drawConnection=nil end
   self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
   table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows)
   if self.layer then self.layer:Destroy();self.layer=nil end
@@ -1542,11 +1536,6 @@ local function setupOverlay()
   if self.layer and self.layer.Parent then return end
   self.signature=nil;table.clear(self.rows)
   self.layer=new('ScreenGui',{Name='KittyMafiaPublicVotes',ResetOnSpawn=false,DisplayOrder=99,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
-  self.linkLayer=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Active=false,ZIndex=1},self.layer)
-  if self.drawConnection then self.drawConnection:Disconnect() end
-  self.drawConnection=Run.RenderStepped:Connect(function()
-   if self.source=='estimate' and self.linkLayer and self.linkLayer.Parent then self:drawLinks() end
-  end)
   local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,ZIndex=4},self.layer);round(panel,12)
   new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
   new('UIStroke',{Color=rgb('76E3D1'),Transparency=.40,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
@@ -1565,10 +1554,9 @@ local function setupOverlay()
    sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
   end
   local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
-  self.kicker.Text=source=='estimate' and 'KITTY / PRISM OBSERVATIONS' or 'KITTY / NATIVE BALLOTS';self.kicker.TextColor3=source=='estimate' and rgb('F794D9') or rgb('82E9D9')
-  self.header.Text=source=='estimate' and 'POINTING ESTIMATES' or source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
-  if source=='estimate' then self.status.Text=total>0 and (tostring(total)..' stable aims | votes unknown') or 'No stable pointing | votes unknown'
-  elseif source=='waiting' then self.status.Text='Counts not publicly available'
+  self.kicker.Text='KITTY / NATIVE BALLOTS'
+  self.header.Text=source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
+  if source=='waiting' then self.status.Text='Counts not publicly available'
   elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
   elseif top==0 then self.status.Text='No target votes recorded'
   elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
@@ -1578,8 +1566,8 @@ local function setupOverlay()
   local wanted={}
   for i,e in ipairs(entries) do
    wanted[e.uid]=true
-   local lead=e.count>0 and e.count==top and (source=='public' or source=='estimate')
-   local tint=lead and (leaders>1 and rgb('F2CE79') or (source=='estimate' and rgb('F794D9') or rgb('76E3D1'))) or rgb('AAB8CE')
+   local lead=e.count>0 and e.count==top and source=='public'
+   local tint=lead and (leaders>1 and rgb('F2CE79') or rgb('76E3D1')) or rgb('AAB8CE')
    local r=self.rows[e.uid]
    if not r or not r.frame.Parent then
     local row=new('Frame',{Size=UDim2.new(1,-5,0,30),BorderSizePixel=0},self.list);round(row,6)
@@ -1591,109 +1579,15 @@ local function setupOverlay()
     r.count=new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
     self.rows[e.uid]=r
    end
-   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and (source=='estimate' and rgb('40263F') or rgb('243B3D')) or rgb('171F2B')
+   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B')
    local ratio=top>0 and math.clamp(e.count/top,0,1) or 0
    r.bar.Size=UDim2.new(ratio,0,0,2);r.bar.BackgroundColor3=tint;r.bar.Visible=ratio>0
    r.rank.Text=lead and (leaders>1 and '=' or '1') or tostring(i);r.rank.TextColor3=tint;r.name.Text=e.name
    local change=self.changes[e.uid];local delta=change and change.untilAt>now and change.delta or 0
    r.delta.Text=delta~=0 and string.format('%+d',delta) or '';r.delta.TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99')
-   r.count.Text=(source=='estimate' and '~' or '')..tostring(e.count);r.count.TextColor3=tint
+   r.count.Text=tostring(e.count);r.count.TextColor3=tint
   end
   for uid,r in pairs(self.rows) do if not wanted[uid] then r.frame:Destroy();self.rows[uid]=nil end end
- end
- -- Observe rendered, on-screen arm poses only. No private ballot requests.
- function voteState:samplePointing(players,now)
-  local camera=workspace.CurrentCamera
-  if not camera then self:clearPointing();return {},{} end
-  local entries,visible,counts={}, {}, {}
-  local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.IgnoreWater=true
-  ray.FilterDescendantsInstances=player.Character and {player.Character} or {}
-  for _,p in ipairs(players) do
-   local c=p.Character;local root=c and c:FindFirstChild('HumanoidRootPart');local head=c and c:FindFirstChild('Head');local h=c and c:FindFirstChildOfClass('Humanoid')
-   if p~=player and c and c:IsDescendantOf(workspace) and root and root:IsA('BasePart') and head and head:IsA('BasePart') and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') then
-    local screen,on=camera:WorldToViewportPoint(head.Position)
-    if on and screen.Z>0 then
-     local result=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,ray)
-     if not result or result.Instance:IsDescendantOf(c) then
-      local name=p:GetAttribute('RedactedLabel')
-      if type(name)~='string' or name=='' then name=notices:name(p) end
-      visible[p.UserId]={char=c,root=root,name=name}
-     end
-    end
-   end
-  end
-  local nextTracks={}
-  for uid,actor in pairs(visible) do
-   local c=actor.char
-   local arm=c:FindFirstChild('RightUpperArm');local hand=c:FindFirstChild('RightHand')
-   local joint=arm and arm:FindFirstChild('RightShoulder')
-   if joint and joint:IsA('Motor6D') and joint.Part0 and hand and hand:IsA('BasePart') and not c:FindFirstChild('Gun') and not c:FindFirstChild('Flashlight') and not c:FindFirstChild('Minigun') then
-    local origin=(joint.Part0.CFrame*joint.C0).Position
-    local direction=hand.Position-origin
-    if direction.Magnitude>.25 then
-     direction=direction.Unit
-     if direction.Y>-.7 and math.abs(direction.Y)<.94 then
-      local best,first,second=nil,-1,-1
-      for targetId,target in pairs(visible) do
-       if targetId~=uid then
-        local offset=target.root.Position-origin
-        if offset.Magnitude>1 then
-         local score=direction:Dot(offset.Unit)
-         if score>first then second=first;first=score;best=targetId elseif score>second then second=score end
-        end
-       end
-      end
-      if best and first>=.965 and first-second>=.025 then
-       local old=self.pointTracks[uid]
-       local since=old and old.target==best and old.char==c and old.targetChar==visible[best].char and now-old.last<=1.3 and old.since or now
-       local duration=now-since
-       nextTracks[uid]={target=best,char=c,targetChar=visible[best].char,since=since,last=now,stable=duration>=.8,held=duration>=1.8,name=visible[best].name}
-       if duration>=.8 then counts[best]=(counts[best] or 0)+1 end
-      end
-     end
-    end
-   end
-  end
-  self.pointTracks=nextTracks
-  for uid,entry in pairs(visible) do if counts[uid] then entries[#entries+1]={uid=uid,name=entry.name,count=counts[uid]} end end
-  return counts,entries
- end
- function voteState:drawLinks()
-  local camera=workspace.CurrentCamera
-  if not camera then for _,line in pairs(self.links) do line.Visible=false end;for _,ring in pairs(self.rings) do ring.Visible=false end;return end
-  local used,targets={},{}
-  local now=os.clock()
-  for uid,track in pairs(self.pointTracks) do
-   local a=track.char and track.char:FindFirstChild('Head');local b=track.targetChar and track.targetChar:FindFirstChild('Head')
-   if track.stable and now-track.last<=1.3 and a and b and a:IsA('BasePart') and b:IsA('BasePart') and a:IsDescendantOf(workspace) and b:IsDescendantOf(workspace) then
-    local av,onA=camera:WorldToScreenPoint(a.Position);local bv,onB=camera:WorldToScreenPoint(b.Position)
-    if onA and onB and av.Z>0 and bv.Z>0 then
-     local delta=Vector2.new(bv.X-av.X,bv.Y-av.Y)
-     if delta.Magnitude>4 then
-      local tint=track.held and rgb('F794D9') or rgb('F2CE79')
-      local line=self.links[uid]
-      if not line then
-       line=new('Frame',{AnchorPoint=Vector2.new(.5,.5),BorderSizePixel=0,BackgroundTransparency=.3,ZIndex=2,Active=false},self.linkLayer);round(line,2)
-       new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.75),NumberSequenceKeypoint.new(.55,.15),NumberSequenceKeypoint.new(1,0)})},line)
-       self.links[uid]=line
-      end
-      line.BackgroundColor3=tint;line.Position=UDim2.fromOffset((av.X+bv.X)/2,(av.Y+bv.Y)/2);line.Size=UDim2.fromOffset(delta.Magnitude,track.held and 2 or 1);line.Rotation=math.deg(math.atan2(delta.Y,delta.X));line.Visible=true
-      used[uid]=true
-      if self.leaders[track.target] then targets[track.target]={point=bv,tint=self.tied and rgb('F2CE79') or rgb('F794D9')} end
-     end
-    end
-   end
-  end
-  for uid,line in pairs(self.links) do if not used[uid] then line:Destroy();self.links[uid]=nil end end
-  for uid,info in pairs(targets) do
-   local ring=self.rings[uid]
-   if not ring then
-    ring=new('Frame',{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,BorderSizePixel=0,Active=false,ZIndex=3},self.linkLayer);round(ring,12)
-    new('UIStroke',{Name='RingStroke',Thickness=1.4,Transparency=.25},ring);self.rings[uid]=ring
-   end
-   ring.Position=UDim2.fromOffset(info.point.X,info.point.Y);ring.RingStroke.Color=info.tint;ring.Visible=true
-  end
-  for uid,ring in pairs(self.rings) do if not targets[uid] then ring:Destroy();self.rings[uid]=nil end end
  end
  function voteState:tick(enabled,tally,players,phase)
   if not enabled then self:reset();return end
@@ -1727,10 +1621,6 @@ local function setupOverlay()
    end
   end
   if source~='public' and #entries>0 then source='native' end
-  if source=='waiting' and phase=='Voting' and opts.estimate then
-   source='estimate';counts,entries=self:samplePointing(players,now);total=0;top=0
-   for _,entry in ipairs(entries) do total+=entry.count;top=math.max(top,entry.count) end
-  else self:clearPointing() end
   if self.source~=source or self.phase~=phase then self.previous=nil;table.clear(self.changes) end
   self.source=source;self.phase=phase;table.clear(self.leaders)
   for _,e in ipairs(entries) do
@@ -1746,12 +1636,6 @@ local function setupOverlay()
   self:render(entries,phase,total,top,leaders,source,now)
  end
  function voteState:label(plr)
-  if self.source=='estimate' then
-   local parts={};local n=self.counts[plr.UserId];local track=self.pointTracks[plr.UserId]
-   if n and n>0 then parts[#parts+1]=tostring(n)..' AIMED AT'..(self.leaders[plr.UserId] and (self.tied and ' | TIED AIM' or ' | MOST AIMED AT') or '') end
-   if track and track.stable then parts[#parts+1]='AIM > '..track.name..(track.held and ' [HELD]' or ' [STABLE]') end
-   return #parts>0 and table.concat(parts,'\n') or nil
-  end
   local n=self.counts[plr.UserId];if n==nil then return nil end
   local ch=self.changes[plr.UserId]
   local suffix=ch and string.format(' (%+d)',ch.delta) or ''
@@ -3405,7 +3289,7 @@ local function setupOverlay()
    table.clear(notes.connections)
   end)
  end
- local votesCard=card('ESP','Voting / Prism estimates','Visible pointing is not a confirmed vote.',116)
+ local votesCard=card('ESP','Voting','Native vote counts when available.',76)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
@@ -3414,11 +3298,6 @@ local function setupOverlay()
    sync()
   end)
   buttons.votes={b,'Show Votes'}
-  local e
-  e=button(votesCard,'Pointing Estimates: ON',UDim2.fromOffset(12,73),UDim2.new(1,-24,0,32),function()
-   opts.estimate=not opts.estimate;e.Text='Pointing Estimates: '..(opts.estimate and 'ON' or 'OFF');if not opts.estimate then voteState:clearPointing();if voteState.source=='estimate' then voteState:reset() end end;sync()
-  end)
-  buttons.estimate={e,'Pointing Estimates'}
  end
  -- Independent label sizes; use existing UI input events, not a render loop.
  function appearance.addSlider(id,titleText,minValue,maxValue)
@@ -3511,7 +3390,7 @@ local function setupOverlay()
   end}
  end
  -- Team channel evidence remains enabled; no separate UI switch.
- configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,estimate=opts.estimate,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
+ configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
   if type(data)~='table' then return end
   for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
   for id,render in pairs(appearance.sliders) do
