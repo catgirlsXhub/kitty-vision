@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.60: concise Roles encyclopedia with only native objective summary and original description.
 -- V16.59: UI polish, reusable ballot rows, bounded notices, stronger evidence lifecycle checks.
 -- V16.58: live public ballot scoreboard, tied leaders, count deltas and lifecycle cleanup.
 -- V16.57: distinguish knife impact from attacker inference; reject stale weapon evidence and unrelated targeted shots.
@@ -107,7 +108,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.59',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.60',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3416,16 +3417,9 @@ do
  local ts=game:GetService('TextService')
  local factionTint={Town=rgb('44DD77'),Mafia=rgb('FF5555'),Veil=rgb('FFDD00'),Neutral=rgb('BB77FF'),Dynamic=rgb('AAAAAA')}
  local function guideText(entry)
-  local g=entry.guide;if not g then return '' end
-  local parts={'IN-GAME SUMMARY',g.objective or ''}
-  for _,phase in ipairs({'Night','Discussion','Day','Voting'}) do
-   if g[phase] then
-    local action=g[phase]:gsub('{(%w+)}',function(key) return '['..key..' key]' end)
-    table.insert(parts,string.upper(phase)..' - '..string.upper(entry.name)..'\n'..action)
-   end
-  end
-  if g.warning then table.insert(parts,'WARNING\n'..g.warning) end
-  return table.concat(parts,'\n\n')
+  local g=entry.guide
+  if not g or type(g.objective)~='string' or g.objective=='' then return '' end
+  return 'IN-GAME SUMMARY\n'..g.objective
  end
  local function entryText(entry,classic)
   local desc=classic and entry.classic or entry.description
@@ -3443,7 +3437,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.59 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'In-game summary and original role description.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
