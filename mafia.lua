@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.85: suppress verified Terror screen and audio effects reversibly; retain native camera lifecycle.
 -- V16.84: reversible client hallucination protection using the supplied effect module interfaces.
 -- V16.83: distinguish verified printed card captions from descriptions; show original card artwork.
 -- V16.82: show searchable short perk descriptions below every perk name, preserve full ability descriptions.
@@ -146,7 +147,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.84',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.85',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -867,6 +868,7 @@ end
 do
  local run=game:GetService('RunService')
  local lighting=empAssist.lighting
+ local soundService=game:GetService('SoundService')
  local v={full=false,flash=false,mirage=false,saved={},boosts={},effects={},seen={},flashSeen={},clock=0,fxClock=0}
  local desired={Brightness=3,Ambient=rgb('BEBEBE'),OutdoorAmbient=rgb('D2D2D2'),ExposureCompensation=.35,GlobalShadows=false,FogEnd=100000,FogStart=99999}
  local fullButton,flashButton,mirageButton
@@ -966,6 +968,13 @@ do
   local name=o.Name:lower():gsub('[%s_%-]','')
   return name:find('mirage',1,true)~=nil or name:find('terror',1,true)~=nil or name:find('hallucination',1,true)~=nil
  end
+ local function terrorProperty(o)
+  if o.Parent==soundService then
+   if o.Name=='TerrorMuffle' and o:IsA('EqualizerSoundEffect') then return 'Enabled',false end
+   if (o.Name=='TerrorBreathing' or o.Name=='TerrorHeartbeat') and o:IsA('Sound') then return 'Volume',0 end
+  elseif o.Parent==pg and o.Name=='TerrorDarkPulse' and o:IsA('ScreenGui') then return 'Enabled',false end
+  return nil
+ end
  local function discover()
   table.clear(v.effects)
   local function scan(root)
@@ -973,6 +982,13 @@ do
    for _,o in ipairs(root:GetChildren()) do if o:IsA('Atmosphere') or o:IsA('ColorCorrectionEffect') or isMirageEffect(o) then table.insert(v.effects,o) end end
   end
   scan(lighting);scan(workspace.CurrentCamera)
+  if v.mirage then
+   for _,root in ipairs({soundService,pg}) do
+    for _,o in ipairs(root:GetChildren()) do
+     if terrorProperty(o) then table.insert(v.effects,o) end
+    end
+   end
+  end
  end
  local function brighten()
   table.clear(v.seen)
@@ -981,6 +997,8 @@ do
    if o.Parent==lighting or (workspace.CurrentCamera and o.Parent==workspace.CurrentCamera) then
     if v.full and o:IsA('Atmosphere') then apply(o,'Density',0);apply(o,'Haze',0);apply(o,'Glare',0)
     elseif (v.full and o:IsA('ColorCorrectionEffect')) or (v.mirage and isMirageEffect(o)) then apply(o,'Enabled',false) end
+   elseif v.mirage then
+    local key,value=terrorProperty(o);if key then apply(o,key,value) end
    end
   end
   for o,props in pairs(v.saved) do if not v.seen[o] then restore(o,props);v.saved[o]=nil end end
@@ -1050,7 +1068,7 @@ do
   if value or v.full then discover();brighten() else restoreLighting() end
   mirageButton.Text='Mirage Protection: '..(value and 'ON' or 'OFF');sync()
  end
- local m=card('Visuals','Mirage protection','Local hallucination and identifiable post-effect protection.',124)
+ local m=card('Visuals','Mirage protection','Local hallucinations, Terror screen and audio effects.',124)
  mirageButton=button(m,'Mirage Protection: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,30),function() setMirage(not v.mirage) end)
  mirageStatus=label(m,'Protection off',UDim2.fromOffset(12,94),UDim2.new(1,-24,0,21),'muted',11)
  configHooks.visualLighting={get=function() return {full=v.full,flash=v.flash,mirage=v.mirage} end,apply=function(data)
