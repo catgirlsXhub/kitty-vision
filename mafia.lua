@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.08: ten selectable ESP cosmetic themes with preview, role palettes, banners, fonts and config persistence.
 -- V17.07: living Veil role elimination using fresh ability observations and likely-role exclusions.
 -- V17.06: experimental stab confirmation is notification-only; persistent overlay uses Mafia role label.
 -- V17.05: responsive account identity footer, avatar alignment and padded overlay borders.
@@ -169,7 +170,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.07',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.08',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1841,6 +1842,35 @@ local function setupOverlay()
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
  appearance.stab={samples={},pending={},events={},roles={},serial=0,experimental=false,testRoles={}}
  appearance.roleColors={};appearance.roleRGB={};appearance.roleDefaults={mafia='FF3333',veil='FFDD00',vigilante='B66BFF',doctor='429DFF',janitor='44DD77'}
+ -- Presentation only. Semantic role/faction evidence never reads the palette.
+ appearance.theme='Basic'
+ appearance.themeOrder={"Basic","Christmas","Sakura","Spooky","1900s Noir","Cyberpunk","Frostbite","Royal Gold","Blood Moon","Oceanic"}
+ appearance.themes={
+  ["Basic"]={banner="CLASSIC",font=Enum.Font.GothamBold,bg='242235',deep='0A0B13',ink='F5F7FF',footer='242A37',radius=8,stroke=1.2,alpha=0.24,outline=0.4,angle=100,accent=3,rotation=45,colors={mafia='FF3333',veil='FFDD00',town='44DD77',vigilante='B66BFF',doctor='429DFF',janitor='44DD77',neutral='BB77FF',dynamic='AAAAAA',unknown='E7E7E7',medkit='FFD54F'}},
+  ["Christmas"]={banner="WINTER HOLIDAY",font=Enum.Font.Cartoon,bg='17372B',deep='0A1714',ink='FFF5DF',footer='244637',radius=10,stroke=2,alpha=0.12,outline=0.24,angle=115,accent=4,rotation=0,colors={mafia='FF525D',veil='FFD268',town='54E5A0',vigilante='C6A4FF',doctor='8DEBFF',janitor='95D66A',neutral='FFB5DC',dynamic='C7D4D1',unknown='F6F7EA',medkit='A4F7C0'}},
+  ["Sakura"]={banner="CHERRY BLOSSOM",font=Enum.Font.Garamond,bg='45233B',deep='201223',ink='FFF0F8',footer='4D3047',radius=13,stroke=1.8,alpha=0.12,outline=0.26,angle=115,accent=3,rotation=45,colors={mafia='FF668D',veil='FFDAA0',town='A2E6C5',vigilante='D6ABFF',doctor='93C8FF',janitor='D1EBA0',neutral='F8B6EE',dynamic='D4B6C9',unknown='FFE2EF',medkit='FFBFD7'}},
+  ["Spooky"]={banner="MIDNIGHT HAUNT",font=Enum.Font.Fantasy,bg='392544',deep='110E1D',ink='FFF0D6',footer='34213C',radius=4,stroke=2.2,alpha=0.08,outline=0.18,angle=125,accent=4,rotation=45,colors={mafia='FF7845',veil='E5D254',town='93F179',vigilante='CE85FF',doctor='73D7E8',janitor='A8EC63',neutral='FF8ECD',dynamic='C6B9A3',unknown='F2E8D9',medkit='C9F56D'}},
+  ["1900s Noir"]={banner="THE NIGHT GAZETTE",font=Enum.Font.Bodoni,bg='3A2D24',deep='16110E',ink='F7E6C7',footer='3D3127',radius=3,stroke=1.7,alpha=0.1,outline=0.32,angle=90,accent=2,rotation=0,colors={mafia='E78B72',veil='E6C16C',town='A9C99A',vigilante='CAB2D9',doctor='A2C8D4',janitor='C6C88A',neutral='D2A3B8',dynamic='B8AE9D',unknown='EADDC7',medkit='E5D6A2'}},
+  ["Cyberpunk"]={banner="NEON DISTRICT",font=Enum.Font.SciFi,bg='29205A',deep='090B20',ink='E7F9FF',footer='292953',radius=2,stroke=2.4,alpha=0.03,outline=0.12,angle=30,accent=4,rotation=45,colors={mafia='FF4A99',veil='FFE83D',town='58FFAE',vigilante='BD74FF',doctor='49E6FF',janitor='A7FF50',neutral='FF9DF1',dynamic='A4B2DA',unknown='DAF7FF',medkit='73FFE6'}},
+  ["Frostbite"]={banner="ARCTIC SIGNAL",font=Enum.Font.GothamBlack,bg='203A53',deep='0C1928',ink='F0FAFF',footer='294459',radius=10,stroke=1.8,alpha=0.12,outline=0.22,angle=145,accent=3,rotation=45,colors={mafia='FF8295',veil='FFE6A1',town='9EF3D7',vigilante='C0A9FF',doctor='67CFFF',janitor='C5F4AD',neutral='E3C5FF',dynamic='BBCDDC',unknown='E4F6FF',medkit='B0F1FF'}},
+  ["Royal Gold"]={banner="IMPERIAL SEAL",font=Enum.Font.Antique,bg='44331C',deep='17120D',ink='FFF1D1',footer='4A3824',radius=7,stroke=2.3,alpha=0.08,outline=0.24,angle=90,accent=4,rotation=45,colors={mafia='F47A7A',veil='FFD35B',town='8BD9A0',vigilante='D4A9F4',doctor='8FC9FC',janitor='C7DD83',neutral='F8B5CF',dynamic='D8C8AE',unknown='FCE9BD',medkit='FFE4A0'}},
+  ["Blood Moon"]={banner="CRIMSON ECLIPSE",font=Enum.Font.GothamBlack,bg='491F2D',deep='190B16',ink='FFF0F1',footer='422331',radius=6,stroke=2.1,alpha=0.08,outline=0.16,angle=130,accent=4,rotation=45,colors={mafia='FF4163',veil='FFC66D',town='9EE6AB',vigilante='D28DFF',doctor='72D5EE',janitor='C5E582',neutral='FF8DC6',dynamic='C7B5BF',unknown='FFE0E4',medkit='FFB4C8'}},
+  ["Oceanic"]={banner="DEEP SEA",font=Enum.Font.GothamMedium,bg='164454',deep='091C2B',ink='E4FFFF',footer='1D4656',radius=14,stroke=1.9,alpha=0.1,outline=0.2,angle=155,accent=3,rotation=0,colors={mafia='FF8B83',veil='FFE08B',town='60E8BF',vigilante='BAA2FF',doctor='54D6FF',janitor='B3F28E',neutral='F4ACEC',dynamic='A5C8D0',unknown='DDF8FC',medkit='73F5DD'}},
+ }
+ function appearance.getTheme() return appearance.themes[appearance.theme] or appearance.themes.Basic end
+ function appearance.themeColor(key,base)
+  local side=factions[key] or key
+  local custom=appearance.roleRGB[key] or appearance.roleRGB[side]
+  if custom then return custom end
+  if appearance.theme=='Basic' then return base end
+  local palette=appearance.getTheme().colors
+  local color=rgb(palette[key] or palette[side] or palette.unknown)
+  local shades={witch=.26,harbinger=.05,mirage=.22,poisoner=-.17,saboteur=-.06,detective=.18,detainer=-.12,judge=.28,suppressor=-.05,bodyguard=.12,jester=.15}
+  local tint=not palette[key] and shades[key]
+  if tint then color=color:Lerp(tint>0 and rgb('FFFFFF') or rgb('000000'),math.abs(tint)) end
+  return color
+ end
+ function appearance.themeDefault(key) return appearance.theme=='Basic' and appearance.roleDefaults[key] or appearance.getTheme().colors[key] or appearance.roleDefaults[key] end
  local roleTypes={{'teammateWitch','witch'},{'teammateHarbinger','harbinger'},{'teammateMirage','mirage'},{'teammatePoisoner','poisoner'},{'teammateSaboteur','saboteur'},{'teammateBodyguard','bodyguard'},{'teammate','mafia'}}
  local teamRoles={};local teamFaction=nil;local ownTeamRoles={};local ownTeamRequest={role=nil,last=-math.huge,busy=false,revision=0};local roleSourceBusy={};local nativeRoleState={};local revealedRoles={};local roleHooks={};local roleBound={};local redacted=false;local redactionKnown=false;local lastSwaps=nil;local lastRoundStarted=nil
  local function normalizeRole(value)
@@ -2112,7 +2142,7 @@ local function setupOverlay()
  end
  local function styleNative(m,h,color)
   if m.native~=h then releaseNative(m);m.native=h;m.nativeOriginal={};m.nativeApplied={} end
-  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=.4,OutlineColor=color,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
+  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=appearance.getTheme().outline,OutlineColor=color,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
   for k,v in pairs(desired) do
    if m.nativeApplied[k]==nil or h[k]~=m.nativeApplied[k] then m.nativeOriginal[k]=h[k] end
    if h[k]~=v then h[k]=v end
@@ -3426,14 +3456,14 @@ local function setupOverlay()
    m.lastHeight=height;m.lastScale=percent;m.lastWidth=width
   end
   -- Keep the identity footer entirely inside the card, below all role details.
-  if m.lastFooterBase~=m.baseHeight or m.lastFooterRow~=m.accountRow then
+  if m.lastFooterBase~=m.baseHeight or m.lastFooterRow~=m.accountRow or m.lastFooterTheme~=appearance.theme then
    if m.accountRow then
     m.accountRow.Position=UDim2.fromOffset(10,m.baseHeight+6)
-    m.accent.Size=UDim2.fromOffset(3,math.max(0,m.baseHeight-8))
+    m.accent.Size=UDim2.fromOffset(appearance.getTheme().accent,math.max(0,m.baseHeight-8))
    else
-    m.accent.Size=UDim2.new(0,3,1,-8)
+    m.accent.Size=UDim2.new(0,appearance.getTheme().accent,1,-8)
    end
-   m.lastFooterBase=m.baseHeight;m.lastFooterRow=m.accountRow
+   m.lastFooterBase=m.baseHeight;m.lastFooterRow=m.accountRow;m.lastFooterTheme=appearance.theme
   end
   if m.lastBoxes~=opts.boxes then
    m.panel.BackgroundTransparency=opts.boxes and .06 or 1
@@ -3458,7 +3488,10 @@ local function setupOverlay()
  local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey,voteLabel)
   if not alive or lifecycle.closed or not overlay or not worldOverlay then return end
   local baseColor=color
-  if roleColorKey and appearance.roleRGB[roleColorKey] then color=appearance.roleRGB[roleColorKey] end
+  local theme=appearance.getTheme()
+  local key=roleColorKey or (target:IsA('Player') and 'unknown' or 'medkit')
+  color=appearance.themeColor(key,color)
+  local headerHeight=appearance.theme~='Basic' and opts.boxes and 15 or 0
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
   if m and not m.bill.Parent then clearMark(target);m=nil end
@@ -3470,6 +3503,7 @@ local function setupOverlay()
    local b=new('BillboardGui',{Name='KittyOverlayLabel',Adornee=anchor,Size=UDim2.fromOffset(156,25),StudsOffsetWorldSpace=target:IsA('Player') and Vector3.new(0,2.8,0) or Vector3.new(0,2.5,0),AlwaysOnTop=true,LightInfluence=0,Enabled=true,MaxDistance=math.huge},pg)
    local panel=new('Frame',{Size=UDim2.fromOffset(156,25),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.06,BorderSizePixel=0},b);round(panel,8)
    local gradient=new('UIGradient',{Color=ColorSequence.new(color:Lerp(rgb('242235'),.86),rgb('0A0B13')),Rotation=100},panel)
+   local banner=new('TextLabel',{Name='ThemeBanner',Position=UDim2.fromOffset(10,4),Size=UDim2.new(1,-20,0,12),Text='',TextSize=9,Font=Enum.Font.GothamBold,BackgroundColor3=rgb('242A37'),BackgroundTransparency=.12,BorderSizePixel=0,TextXAlignment=Enum.TextXAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd,Visible=false},panel);round(banner,4)
    local uiScale=new('UIScale',{Scale=1},panel)
    local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1.2,Transparency=.24,Color=color},panel)
    local accent=new('Frame',{Position=UDim2.fromOffset(3,4),Size=UDim2.new(0,3,1,-8),BackgroundColor3=color,BorderSizePixel=0},panel);round(accent,2)
@@ -3480,7 +3514,7 @@ local function setupOverlay()
    local role=new('TextLabel',{Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local voteText=new('TextLabel',{Name='VoteObservation',Position=UDim2.fromOffset(8,25),Size=UDim2.new(1,-16,0,0),BackgroundTransparency=1,Text='',TextSize=11,Font=Enum.Font.GothamBold,TextColor3=rgb('F2D878'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Top,Visible=false},panel)
-   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,name=name,text=role,silenceText=silenceText,voteText=voteText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
+   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,banner=banner,name=name,text=role,silenceText=silenceText,voteText=voteText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
@@ -3491,11 +3525,11 @@ local function setupOverlay()
    local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(10,m.baseHeight+6),Size=UDim2.new(1,-20,0,24),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,6)
    local image=new('ImageLabel',{Size=UDim2.fromOffset(18,18),Position=UDim2.fromOffset(5,3),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100',ScaleType=Enum.ScaleType.Fit},row);round(image,9)
    m.accountText=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-38,1,0),BackgroundTransparency=1,Text=username,TextColor3=rgb('E2E8F4'),TextSize=11,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd},row)
-   m.accountRow=row;m.lastAccountBoxes=nil
+   m.accountRow=row;m.lastAccountBoxes=nil;m.lastTheme=nil
   elseif not showAccount and m.accountRow then
    m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.accountWidth=nil;m.lastAccountBoxes=nil
   end
-  if m.lastText~=text or m.lastSilence~=silence or m.lastVoteLabel~=voteLabel then
+  if m.lastText~=text or m.lastSilence~=silence or m.lastVoteLabel~=voteLabel or m.lastHeader~=headerHeight then
    local name,detail=text:match('^([^\n]*)\n?(.*)$')
    name=name or text;detail=detail or ''
    local height=0
@@ -3504,15 +3538,26 @@ local function setupOverlay()
     height=math.max(12,math.ceil(game:GetService('TextService'):GetTextSize(detail,11,Enum.Font.GothamBold,Vector2.new(144,10000)).Y)+2)
    end
    local silenceHeight=silence and 15 or 0
+   m.name.Position=UDim2.fromOffset(9,3+headerHeight);m.silenceText.Position=UDim2.fromOffset(6,23+headerHeight);m.dot.Position=UDim2.new(1,-13,0,9+headerHeight)
    m.silenceText.Visible=silence~=nil
    m.silenceText.Text=({explicit='SILENCED',possible='POSSIBLY SILENCED (EXP)',transition='SILENCED (EXP)',missing='SILENCED (EXP)',restricted='SILENCED (EXP)',attribute='SILENCED (EXP)',inactive='SILENCED? (EXP)'})[silence] or ''
-   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
+   m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+headerHeight+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
    local voteHeight=voteLabel and math.max(14,math.ceil(game:GetService('TextService'):GetTextSize(voteLabel,11,Enum.Font.GothamBold,Vector2.new(140,10000)).Y)+3) or 0
-   m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
-   m.baseHeight=25+height+silenceHeight+voteHeight
+   m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+headerHeight+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
+   m.baseHeight=25+headerHeight+height+silenceHeight+voteHeight;m.lastHeader=headerHeight
    m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence;m.lastVoteLabel=voteLabel
   end
   appearance.apply(target,m)
+  m.banner.Visible=headerHeight>0
+  if m.lastTheme~=appearance.theme then
+   local corner=m.panel:FindFirstChildOfClass('UICorner');if corner then corner.CornerRadius=UDim.new(0,theme.radius) end
+   m.border.Thickness=theme.stroke;m.border.Transparency=theme.alpha
+   m.name.Font=theme.font;m.name.TextColor3=rgb(theme.ink)
+   m.dot.Rotation=theme.rotation
+   m.banner.Text=theme.banner;m.banner.Font=theme.font
+   m.gradient.Rotation=theme.angle
+   if m.accountRow then m.accountRow.BackgroundColor3=rgb(theme.footer);m.accountText.TextColor3=rgb(theme.ink) end
+  end
   local native=target:IsA('Player') and adornee:FindFirstChild('managedHighlight') or nil
   if native and (not native:IsA('Highlight') or not native.Enabled) then native=nil end
   if showFill and native and knownRole then
@@ -3521,10 +3566,11 @@ local function setupOverlay()
   elseif showFill then
    releaseNative(m)
    if not m.highlight or not m.highlight.Parent then
-    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=.4,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=color},worldOverlay)
+    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=theme.outline,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=color},worldOverlay)
     if ok then m.highlight=h;m.highlightColor=color;m.highlightFill=fillTransparency end
    else
     local h=m.highlight
+    if h.OutlineTransparency~=theme.outline then h.OutlineTransparency=theme.outline end
     if m.highlightFill~=fillTransparency then h.FillTransparency=fillTransparency;m.highlightFill=fillTransparency end
     if m.highlightColor~=color then h.FillColor=color;h.OutlineColor=color;m.highlightColor=color end
    end
@@ -3548,7 +3594,13 @@ local function setupOverlay()
    if m.empFill.BackgroundTransparency~=fillTransparency then m.empFill.BackgroundTransparency=fillTransparency end
    if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color;m.empStroke.Color=color end
   elseif m.empMarker then m.empMarker:Destroy();m.empMarker=nil;m.empFill=nil;m.empStroke=nil end
-  if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;if m.dot then m.dot.BackgroundColor3=color end;if m.rail then m.rail.BackgroundColor3=color end;if m.gradient then m.gradient.Color=ColorSequence.new(color:Lerp(rgb('242235'),.86),rgb('0A0B13')) end;m.lastColor=color end
+  if m.lastColor~=color or m.lastTheme~=appearance.theme then
+   m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color
+   m.dot.BackgroundColor3=color;m.rail.BackgroundColor3=color
+   m.gradient.Color=ColorSequence.new(color:Lerp(rgb(theme.bg),.86),rgb(theme.deep))
+   m.banner.BackgroundColor3=color:Lerp(rgb(theme.bg),.72);m.banner.TextColor3=rgb(theme.ink)
+   m.lastColor=color;m.lastTheme=appearance.theme
+  end
   if knownRole and target:IsA('Player') and (baseColor==factionColors.mafia or baseColor==factionColors.veil) then
    local rendered=m.native or m.highlight
    reportRole((baseColor==factionColors.mafia and 'mafia ' or 'veil ')..target.UserId,rendered and (rendered.Enabled and 'team fill enabled' or 'team fill disabled by game') or 'team fill unavailable')
@@ -3938,7 +3990,8 @@ local function setupOverlay()
       local anchor=char:FindFirstChild('Head') or rootPart
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
-      local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
+      local colorKey=effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or color==factionColors.town and 'town' or nil)
+      if effectiveRole=='bodyguard' and (color==factionColors.mafia or color==factionColors.veil) then colorKey=color==factionColors.mafia and 'mafia' or 'veil' end
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
       table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey,voteLabel=voteLabel})
@@ -4213,23 +4266,71 @@ local function setupOverlay()
  bind(gui:GetPropertyChangedSignal('Enabled'),function() if not gui.Enabled then appearance.endDrag() end end)
  appearance.addSlider('playerFill','Player fill transparency',0,100)
  appearance.addSlider('medkitFill','Medkit fill transparency',0,100)
+ -- ESP theme gallery: separate from main menu styling.
+ do
+  local c=card('ESP','ESP Themes','10 built-in presets - live preview - cosmetic only',370)
+  local preview=new('Frame',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,94),BackgroundColor3=rgb('12131B'),BorderSizePixel=0},c);round(preview,9)
+  local previewBorder=new('UIStroke',{Thickness=1,Color=rgb('AAAAAA'),ApplyStrokeMode=Enum.ApplyStrokeMode.Border},preview)
+  local previewBanner=new('TextLabel',{Position=UDim2.fromOffset(9,5),Size=UDim2.new(1,-18,0,15),BackgroundTransparency=1,Text='',TextSize=11,TextColor3=rgb('FFFFFF'),Font=Enum.Font.GothamBold},preview)
+  local samples={}
+  for index,spec in ipairs({{'mafia','MAFIA'},{'veil','VEIL'},{'doctor','DOCTOR'},{'vigilante','VIGILANTE'},{'janitor','JANITOR'}}) do
+   local key,name=spec[1],spec[2]
+   local tile=new('Frame',{Position=UDim2.new((index-1)/5,9-(index-1)*3.6,0,26),Size=UDim2.new(.2,-6,0,57),BackgroundColor3=rgb('15151F'),BorderSizePixel=0},preview);round(tile,6)
+   local stroke=new('UIStroke',{Thickness=1.5,Color=rgb('FFFFFF'),ApplyStrokeMode=Enum.ApplyStrokeMode.Border},tile)
+   local playerLabel=new('TextLabel',{Position=UDim2.fromOffset(2,4),Size=UDim2.new(1,-4,0,24),Text='Player',TextSize=13,Font=Enum.Font.GothamBold,TextColor3=rgb('FFFFFF'),BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},tile)
+   local roleLabel=new('TextLabel',{Position=UDim2.fromOffset(2,29),Size=UDim2.new(1,-4,0,20),Text=name,TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('FFFFFF'),BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},tile)
+   samples[key]={tile=tile,stroke=stroke,playerLabel=playerLabel,roleLabel=roleLabel}
+  end
+  local chosen=label(c,'',UDim2.fromOffset(12,158),UDim2.new(1,-24,0,20),'ink',12,true)
+  local themeButtons={}
+  local function render()
+   local t=appearance.getTheme()
+   chosen.Text='Active: '..appearance.theme..'  /  custom HEX overrides take priority'
+   preview.BackgroundColor3=rgb(t.deep);previewBorder.Color=rgb(t.colors.veil);previewBorder.Thickness=t.stroke
+   previewBanner.Text=t.banner;previewBanner.TextColor3=rgb(t.ink);previewBanner.Font=t.font
+   for key,item in pairs(samples) do
+    local col=appearance.themeColor(key,rgb(appearance.roleDefaults[key]))
+    item.tile.BackgroundColor3=col:Lerp(rgb(t.bg),.86);item.stroke.Color=col;item.stroke.Thickness=t.stroke;item.stroke.Transparency=t.alpha
+    item.tile:FindFirstChildOfClass('UICorner').CornerRadius=UDim.new(0,t.radius)
+    item.playerLabel.Font=t.font;item.playerLabel.TextColor3=rgb(t.ink);item.roleLabel.TextColor3=col
+   end
+   for name,b in pairs(themeButtons) do b.Text=(name==appearance.theme and '• ' or '')..name end
+  end
+  local function apply(name)
+   if type(name)~='string' or not appearance.themes[name] then return end
+   appearance.theme=name;render()
+   if appearance.refreshRoleEditors then appearance.refreshRoleEditors() end
+   appearance.refresh()
+  end
+  for index,name in ipairs(appearance.themeOrder) do
+   local themeName=name;local column=(index-1)%2;local row=math.floor((index-1)/2)
+   themeButtons[name]=button(c,name,UDim2.new(column*.5,12-column*8,0,185+row*33),UDim2.new(.5,-16,0,28),function() apply(themeName) end)
+  end
+  appearance.refreshThemePreview=render
+  configHooks.espTheme={get=function() return appearance.theme end,apply=apply}
+  render()
+ end
  -- Role colors are presentation-only; keep base faction values for detection and priority.
  do
-  local c=card('ESP','Role highlight colors','Enter any six-digit HEX color. Reset restores defaults.',282)
+  local c=card('ESP','Role highlight colors','Custom HEX overrides themes; Reset restores active preset.',282)
   local editors={}
   local function refresh(key)
    local e=editors[key];if not e then return end
-   local hex=appearance.roleColors[key] or appearance.roleDefaults[key]
+   local hex=appearance.roleColors[key] or appearance.themeDefault(key)
    e.input.Text='#'..hex;e.swatch.BackgroundColor3=rgb(hex)
   end
   local function apply(key,raw)
    local hex=type(raw)=='string' and raw:match('^%s*#?(%x%x%x%x%x%x)%s*$')
    if not hex then refresh(key);return end
    hex=hex:upper()
-   if hex==appearance.roleDefaults[key] then appearance.roleColors[key]=nil;appearance.roleRGB[key]=nil
-   else appearance.roleColors[key]=hex;appearance.roleRGB[key]=rgb(hex) end
-   refresh(key)
+   appearance.roleColors[key]=hex;appearance.roleRGB[key]=rgb(hex)
+   refresh(key);if appearance.refreshThemePreview then appearance.refreshThemePreview() end
   end
+  local function reset(key)
+   appearance.roleColors[key]=nil;appearance.roleRGB[key]=nil;refresh(key)
+   if appearance.refreshThemePreview then appearance.refreshThemePreview() end
+  end
+  appearance.refreshRoleEditors=function() for key in pairs(editors) do refresh(key) end end
   for index,spec in ipairs({{'mafia','Mafia'},{'vigilante','Vigilante'},{'veil','Veil'},{'doctor','Doctor'},{'janitor','Janitor'}}) do
    local key,name=spec[1],spec[2];local y=64+(index-1)*35
    label(c,name,UDim2.fromOffset(12,y),UDim2.fromOffset(100,27),'ink',13,true)
@@ -4237,17 +4338,17 @@ local function setupOverlay()
    local input=new('TextBox',{Position=UDim2.fromOffset(142,y),Size=UDim2.new(1,-285,0,27),Text='',ClearTextOnFocus=false,Font=Enum.Font.Code,TextSize=13,BorderSizePixel=0},c);round(input,6);paint(input,'TextColor3','ink');paint(input,'BackgroundColor3','raised')
    editors[key]={input=input,swatch=swatch}
    button(c,'Apply',UDim2.new(1,-136,0,y),UDim2.fromOffset(58,27),function() apply(key,input.Text) end)
-   button(c,'Reset',UDim2.new(1,-71,0,y),UDim2.fromOffset(59,27),function() apply(key,appearance.roleDefaults[key]) end)
+   button(c,'Reset',UDim2.new(1,-71,0,y),UDim2.fromOffset(59,27),function() reset(key) end)
    bind(input.FocusLost,function(enter) if enter then apply(key,input.Text) end end)
    refresh(key)
   end
   button(c,'Reset all role colors',UDim2.fromOffset(12,242),UDim2.new(1,-24,0,28),function()
-   for key,hex in pairs(appearance.roleDefaults) do apply(key,hex) end
+   for key in pairs(appearance.roleDefaults) do reset(key) end
   end)
   configHooks.roleColors={get=function() return table.clone(appearance.roleColors) end,apply=function(data)
    if type(data)~='table' then return end
    for key,hex in pairs(appearance.roleDefaults) do
-    apply(key,hex)
+    reset(key)
     if type(data[key])=='string' then apply(key,data[key]) end
    end
   end}
@@ -4386,7 +4487,7 @@ do
    end
   end
   -- Preserve dependency order, then restore any newly registered settings automatically.
-  for _,k in ipairs({'movement','esp','identity','disguise','notifications','roleColors','visualLighting','emp'}) do loadSetting(k) end
+  for _,k in ipairs({'movement','esp','identity','disguise','notifications','espTheme','roleColors','visualLighting','emp'}) do loadSetting(k) end
   local extra={}
   for k in pairs(configHooks) do if not done[k] then table.insert(extra,k) end end
   table.sort(extra)
