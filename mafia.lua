@@ -2118,14 +2118,11 @@ local function setupOverlay()
 
  end
  function voteState:label(plr)
-  local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-  if look and look.stable then lines[#lines+1]=(look.held and 'Locked on (est.) ' or 'Eyeing ')..look.name end
-  if n~=nil then
-   local ch=self.changes[uid];local suffix=ch and string.format(' (%+d)',ch.delta) or ''
-   lines[#lines+1]=string.format('%d %s',n,n==1 and 'vote' or 'votes')..suffix
-  elseif self.guesses[uid] then
-   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d held aims',guess)
-  end
+   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
+   if look and look.stable then lines[#lines+1]=(look.held and 'VOTED ' or 'EYEING ')..look.name end
+   if n~=nil then
+    lines[#lines+1]=string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')
+   end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
  local function clearClues()
@@ -4584,7 +4581,7 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — visible aim locks; not confirmed ballots.',96)
+ local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — VOTED labels are pose estimates; totals are native.',96)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
