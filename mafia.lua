@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.49: shared Bodyguard slot accounting across Mafia, Veil and Town; joint faction deduction.
 -- V16.48: distinguish generic Mafia membership from confirmed killer slots; account for Bodyguards.
 -- V16.47: Mafia faction notifications and animated notification HUD.
 -- V16.46: announce newly identified Veil members independently of local faction.
@@ -1364,7 +1365,7 @@ local function setupOverlay()
   table.clear(self.queue)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);self.roster=nil end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil end
  end
  function notices:pump()
   if not alive or not self.enabled then return end
@@ -1647,7 +1648,7 @@ local function setupOverlay()
   -- Never infer awakening from a timer or request another role's network.
   decodeTeamMembers(data,teamRoles)
   local faction=type(data)=='table' and data.team or nil
-  teamFaction=(faction=='veil' or faction=='mafia') and faction or nil
+  teamFaction=(faction=='veil' or faction=='mafia' or faction=='town') and faction or nil
   if teamFaction=='veil' then
    reportRole('veil membership',tostring(countEntries(teamRoles))..' authorized role entries')
   else
@@ -1857,14 +1858,15 @@ local function setupOverlay()
    if faction=='dynamic' and (teamId=='bodyguard' or nativeId=='bodyguard') then
     if ownId=='bodyguard' then faction='mafia'
     elseif teamRoles[plr.UserId]=='bodyguard' and teamFaction then faction=teamFaction
-    elseif ownFaction=='mafia' or ownFaction=='veil' then faction=ownFaction end
+    elseif ownFaction=='mafia' or ownFaction=='veil' or ownFaction=='town' then faction=ownFaction end
    end
    if faction=='dynamic' and id=='bodyguard' then
     faction=empEvidence[plr] and 'mafia' or channelEvidence[plr.UserId] or faction
    end
    local name=string.upper(id)
    if faction=='mafia' and id~='mafia' then name='MAFIA | '..name
-   elseif faction=='veil' and id~='veil' then name=name..' | VEIL' end
+   elseif faction=='veil' and id~='veil' then name=name..' | VEIL'
+   elseif faction=='town' and id=='bodyguard' then name='TOWN | BODYGUARD' end
    return name,id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[faction],id
   end
   if empEvidence[plr] or channelEvidence[plr.UserId]=='mafia' then return nil,factionColors.mafia end
@@ -1875,12 +1877,12 @@ local function setupOverlay()
  end
  -- Membership notifications use the same evidence as the visible faction ESP.
  -- Do not require a specific role, local Veil membership, or a fresh round.
- function notices:veilMember(plr,label,known)
+ function notices:veilMember(plr,label,known,color)
   if not self.enabled or not opts.players or plr==player then return end
   local side=known and factions[known] or nil
   if side and side~='veil' and side~='dynamic' then return end
   local authorized=teamFaction=='veil' and teamRoles[plr.UserId]=='bodyguard'
-  local member=side=='veil' or label=='VEIL' or (side==nil and channelEvidence[plr.UserId]=='veil') or authorized
+  local member=side=='veil' or label=='VEIL' or (side==nil and channelEvidence[plr.UserId]=='veil') or (known=='bodyguard' and color==factionColors.veil) or authorized
   if not member then return end
   self:push('veil-member:'..plr.UserId,'VEIL MEMBER',self:name(plr)..' is on the Veil team.',appearance.roleRGB.veil or factionColors.veil)
  end
@@ -2008,130 +2010,138 @@ local function setupOverlay()
    return hint.id,hint.direct==true,(hint.count>=2 or supported)
   end
  end
- function notices:roleToast(plr,known)
+ function notices:roleToast(plr,known,roleColor)
   local id,confirmed,likely=self:roleLabel(plr,known)
-  if not self.enabled or not id or not ({vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true})[id] then return end
+  if not self.enabled or not id or not ({vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
   local grade=confirmed and 'Confirmed' or likely and 'Likely' or 'Possible'
-  local color=id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[factions[id]]
+  local color=id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[factions[id]]
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
  end
- -- Mafia faction membership is not an exact Mafia killer role.
- -- Only an explicit role assignment, an observed shot, or a direct role reveal
- -- consumes a confirmed killer slot. The generic teammate highlight and chat
- -- membership may include the Witch and an allied Bodyguard.
- function notices:deduceMafia(list,counts,own,n)
+ -- One shared Bodyguard allowance for the entire standard lobby, not per faction.
+ -- A generic faction tag is not an exact role. Never assign a Town Bodyguard
+ -- merely because a player has no evil faction evidence.
+ function notices:deduce(list,counts,own)
+  table.clear(self.deduced)
+  self.deducedSides=self.deducedSides or {};table.clear(self.deducedSides)
   if RS:GetAttribute('GangWarFamilies') then return end
-  local maxMafia,maxWitch,maxGuard
-  if n<=6 then maxMafia,maxWitch,maxGuard=1,0,0
-  elseif n<=10 then maxMafia,maxWitch,maxGuard=1,1,0
-  elseif n<=15 then maxMafia,maxWitch,maxGuard=2,1,1
-  elseif n<=20 then maxMafia,maxWitch,maxGuard=3,1,1
-  else maxMafia,maxWitch,maxGuard=8,2,2 end
-  local assigned={mafia=0,witch=0,bodyguard=0};local unknown={}
+  if not self.roster and svc then
+   local ok,roster=pcall(function() return svc.players:get() end)
+   if ok and type(roster)=='table' then
+    local n=0
+    for _,entry in pairs(roster) do if type(entry)=='table' and type(entry.name)=='string' then n+=1 end end
+    if n>0 then self.roster=n end
+   end
+  end
+  local n=self.roster
+  if not n or n<4 or n>50 then return end
+  local maxGuard=n<=10 and 0 or n<=20 and 1 or 2
+  local mafiaCaps,veilCaps
+  if n<=6 then mafiaCaps={mafia={1,1},witch={0,0}};veilCaps={saboteur={1,1}}
+  elseif n<=9 then mafiaCaps={mafia={1,1},witch={1,1}};veilCaps={saboteur={1,1}}
+  elseif n==10 then mafiaCaps={mafia={1,1},witch={1,1}};veilCaps={harbinger={1,1},poisoner={1,1}}
+  elseif n<=15 then mafiaCaps={mafia={2,2},witch={1,1}};veilCaps={harbinger={1,1},poisoner={1,1},saboteur={0,1},mirage={0,1}}
+  elseif n<=20 then mafiaCaps={mafia={3,3},witch={1,1}};veilCaps={harbinger={1,1},poisoner={1,1},saboteur={1,1},mirage={1,1}}
+  else mafiaCaps={mafia={8,8},witch={2,2}};veilCaps={saboteur={0,4}} end
+  local groups={mafia={assigned={},unknown={},caps=mafiaCaps},veil={assigned={},unknown={},caps=veilCaps}}
+  local confirmedGuards=0
   for _,plr in ipairs(list) do
    local label,color,known=roleFor(plr,counts,own)
    local uid=plr.UserId
    local explicit=ownTeamRoles[uid] or teamRoles[uid]
+   if explicit=='veil' then explicit=nil end
    local native=nativeRoleState[uid]
-   if not explicit and (native=='witch' or native=='bodyguard') then explicit=native end
-   if not explicit and (known=='witch' or known=='bodyguard') then explicit=known end
+   if not explicit and native and native~='mafia' and native~='veil' then explicit=native end
+   if not explicit and known and known~='mafia' and known~='veil' then explicit=known end
    if not explicit and not redacted then
     local name=plr:GetAttribute('DisguiseName')
     if type(name)=='string' and counts[name]==1 then explicit=revealedRoles[name] end
    end
+   if explicit=='veil' then explicit=nil end
    local weapon=weaponEvidence[plr]
    if not explicit and weapon and weapon.kind=='shot' then explicit='mafia' end
    if plr==player then explicit=own;known=own end
-   local side=explicit and factions[explicit] or (known and factions[known])
-   local allied=color==factionColors.mafia or channelEvidence[uid]=='mafia' or empEvidence[plr] or side=='mafia'
-   if explicit=='bodyguard' and (ownTeamRoles[uid]=='bodyguard' or (teamFaction=='mafia' and teamRoles[uid]=='bodyguard')) then allied=true end
-   if side and side~='mafia' and side~='dynamic' then allied=false end
-   if allied then
-    if explicit and assigned[explicit]~=nil then assigned[explicit]+=1
-    elseif not explicit then table.insert(unknown,plr) end
-   end
-  end
-  if assigned.mafia>maxMafia or assigned.witch>maxWitch or assigned.bodyguard>maxGuard then return end
-  local killerNeed=maxMafia-assigned.mafia
-  local witchNeed=maxWitch-assigned.witch
-  local guardRoom=maxGuard-assigned.bodyguard
-  local unresolved=#unknown
-  -- Do not treat failure to kill as proof of a role. Require a complete
-  -- consistent membership count and a single possible role for the remainder.
-  if unresolved==0 or unresolved<killerNeed+witchNeed or unresolved>killerNeed+witchNeed+guardRoom then return end
-  local guardNeed=unresolved-killerNeed-witchNeed
-  local id
-  if killerNeed==0 and witchNeed==unresolved then id='witch'
-  elseif killerNeed==0 and witchNeed==0 and guardNeed==unresolved then id='bodyguard'
-  elseif witchNeed==0 and guardNeed==0 and killerNeed==unresolved then id='mafia' end
-  if not id then return end
-  for _,plr in ipairs(unknown) do
-   if plr~=player then
-    self.deduced[plr]=id
-    if id~='mafia' then
-     self:push('deduce:mafia:'..plr.UserId..':'..id,'ROLE DEDUCTION',self:name(plr)..' — likely '..string.upper(id)..' (remaining Mafia slot; '..n..' player roster)',appearance.roleRGB.mafia or factionColors.mafia)
+   if explicit=='bodyguard' then
+    -- Count confirmed guards exactly once, including Town and unknown affiliation.
+    confirmedGuards+=1
+   else
+    local side=explicit and factions[explicit] or known and factions[known]
+    if not side then
+     if color==factionColors.mafia then side='mafia'
+     elseif color==factionColors.veil then side='veil'
+     else side=channelEvidence[uid] or (empEvidence[plr] and 'mafia') end
     end
-   end
-  end
- end
- function notices:deduce(list,counts,own)
-  table.clear(self.deduced)
-  -- Standard gameConfig.ROLE_CONFIGS: required slots and optional slot upper bounds.
-  -- Medium lobbies randomize Saboteur vs Mirage; never assume the client roll matches the server.
-  if not self.roster and svc then
-   local ok,roster=pcall(function() return svc.players:get() end)
-   if ok and type(roster)=='table' then local n=0;for _,entry in pairs(roster) do if type(entry)=='table' and type(entry.name)=='string' then n+=1 end end;if n>0 then self.roster=n end end
-  end
-  local n=self.roster;if not n or n<4 or n>50 then return end
-  self:deduceMafia(list,counts,own,n)
-  if redacted or RS:GetAttribute('GangWarFamilies') then return end
-  local limits
-  if n<=6 then limits={mafia={mafia={1,1}},veil={saboteur={1,1}}}
-  elseif n<=9 then limits={mafia={mafia={1,1},witch={1,1}},veil={saboteur={1,1}}}
-  elseif n==10 then limits={mafia={mafia={1,1},witch={1,1}},veil={harbinger={1,1},poisoner={1,1}}}
-  elseif n<=15 then limits={mafia={mafia={2,2},witch={1,1}},veil={harbinger={1,1},poisoner={1,1},saboteur={0,1},mirage={0,1}}}
-  elseif n<=20 then limits={mafia={mafia={3,3},witch={1,1}},veil={harbinger={1,1},poisoner={1,1},saboteur={1,1},mirage={1,1}}}
-  else limits={mafia={mafia={8,8},witch={2,2}},veil={saboteur={0,4}}} end
-  local groups={veil={}}
-  for _,plr in ipairs(list) do
-   local _,_,known=roleFor(plr,counts,own)
-   if plr==player then known=own end
-   local side=factions[known] or channelEvidence[plr.UserId] or (empEvidence[plr] and 'mafia')
-   if known=='bodyguard' then side=nil end
-   if groups[side] then
-    local id,confirmed,likely=self:roleLabel(plr,known)
-    -- A gun being equipped is weaker than an observed shot for slot deductions.
-    if known=='mafia' and weaponEvidence[plr] and weaponEvidence[plr].kind~='shot' and not teamRoles[plr.UserId] and not ownTeamRoles[plr.UserId] and not nativeRoleState[plr.UserId] then id=nil end
-    table.insert(groups[side],{plr=plr,id=(confirmed or likely) and id or nil})
-   end
-  end
-  for side,group in pairs(groups) do
-   local caps=limits[side];local assigned={};local unknown=nil;local missing=0;local valid=true
-   for _,entry in ipairs(group) do
-    if entry.id then
-     assigned[entry.id]=(assigned[entry.id] or 0)+1
-     if not caps[entry.id] or assigned[entry.id]>caps[entry.id][2] then valid=false end
-    else unknown=entry.plr;missing+=1 end
-   end
-   if valid and missing==1 and unknown~=player then
-    local possibilities={}
-    for candidate,range in pairs(caps) do
-     local possible=true
-     for id,r in pairs(caps) do
-      local count=(assigned[id] or 0)+(candidate==id and 1 or 0)
-      if count<r[1] or count>r[2] then possible=false;break end
+    local group=groups[side]
+    if group then
+     if not explicit and side=='veil' then
+      local id,confirmed,likely=self:roleLabel(plr,known)
+      if id and group.caps[id] and (confirmed or likely) then explicit=id end
      end
-     -- Optional medium roles are mutually exclusive; neither is guaranteed.
-     if n>=11 and n<=15 and side=='veil' and (assigned.saboteur or 0)+(assigned.mirage or 0)+(candidate=='saboteur' and 1 or 0)+(candidate=='mirage' and 1 or 0)>1 then possible=false end
-     if possible then table.insert(possibilities,candidate) end
-    end
-    if #possibilities==1 then
-     local id=possibilities[1]
-     self.deduced[unknown]=id
-     self:push('deduce:'..side..':'..unknown.UserId..':'..id,'ROLE DEDUCTION',self:name(unknown)..' — likely '..string.upper(id)..' (remaining slot; '..n..' player standard roster)',factionColors[side])
+     if explicit then group.assigned[explicit]=(group.assigned[explicit] or 0)+1
+     else table.insert(group.unknown,plr) end
     end
    end
   end
+  if confirmedGuards>maxGuard then return end
+  local guardRoom=maxGuard-confirmedGuards
+  -- Enumerate role-count combinations, not player permutations. At most four
+  -- native roles and two guard slots; the search stays small even in large lobbies.
+  local function options(side,g)
+   local keys={}
+   for id,count in pairs(g.assigned) do
+    local cap=g.caps[id];if not cap or count>cap[2] then return {} end
+   end
+   for id in pairs(g.caps) do keys[#keys+1]=id end
+   table.sort(keys);keys[#keys+1]='bodyguard'
+   local out,added={},{}
+   local function visit(i,left)
+    if i>#keys then
+     if left~=0 then return end
+     if side=='veil' and n>=11 and n<=15 and (g.assigned.saboteur or 0)+(g.assigned.mirage or 0)+(added.saboteur or 0)+(added.mirage or 0)>1 then return end
+     out[#out+1]=table.clone(added);return
+    end
+    local id=keys[i]
+    local lo,hi
+    if id=='bodyguard' then lo,hi=0,guardRoom
+    else
+     local cap=g.caps[id];local have=g.assigned[id] or 0
+     lo,hi=math.max(0,cap[1]-have),cap[2]-have
+    end
+    for k=lo,math.min(hi,left) do added[id]=k;visit(i+1,left-k) end
+    added[id]=nil
+   end
+   visit(1,#g.unknown)
+   return out
+  end
+  local m=options('mafia',groups.mafia);local v=options('veil',groups.veil)
+  -- An incompletely observed faction must not prevent deductions on the
+  -- other faction. But two complete groups must share the same guard budget.
+  local mValid,vValid={},{}
+  if #m>0 and #v>0 then
+   for _,mo in ipairs(m) do for _,vo in ipairs(v) do
+    if (mo.bodyguard or 0)+(vo.bodyguard or 0)<=guardRoom then mValid[mo]=true;vValid[vo]=true end
+   end end
+  elseif #m>0 then for _,mo in ipairs(m) do mValid[mo]=true end
+  elseif #v>0 then for _,vo in ipairs(v) do vValid[vo]=true end end
+  local function publish(side,g,valid)
+   local size=#g.unknown;if size==0 or not next(valid) then return end
+   local unique
+   for option in pairs(valid) do
+    local only
+    for id,count in pairs(option) do if count==size then only=id;break end end
+    if not only or (unique and unique~=only) then return end
+    unique=only
+   end
+   if not unique then return end
+   for _,plr in ipairs(g.unknown) do
+    if plr~=player then
+     self.deduced[plr]=unique;self.deducedSides[plr]=side
+     if unique~='mafia' then
+      self:push('deduce:'..side..':'..plr.UserId..':'..unique,'ROLE DEDUCTION',self:name(plr)..' — likely '..string.upper(unique)..' ('..string.upper(side)..' remaining slot; '..n..' player roster)',appearance.roleRGB[side] or factionColors[side])
+     end
+    end
+   end
+  end
+  publish('mafia',groups.mafia,mValid);publish('veil',groups.veil,vValid)
  end
  local function sampleRecoveries(list,now,phase,counts,own)
   for _,patient in ipairs(list) do
@@ -2737,18 +2747,19 @@ local function setupOverlay()
        end
       else notices.guns[plr]=nil end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
-      if notices.enabled then notices:veilMember(plr,role,known);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known) end
+      if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color) end
       local weapon=weaponEvidence[plr]
       -- Weapon identity belongs to the player until the round is reset.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
-      if deduction and (deduction=='witch' or deduction=='bodyguard' or deduction=='mafia') and (not known or known=='mafia') and (color==factionColors.mafia or channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]) then
+      local deductionSide=notices.deducedSides and notices.deducedSides[plr]
+      if deduction and deductionSide=='mafia' and (not known or known=='mafia') and (color==factionColors.mafia or channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]) then
        effectiveRole=deduction
        table.insert(parts,deduction=='mafia' and 'MAFIA' or ('MAFIA | LIKELY '..string.upper(deduction)));color=factionColors.mafia
-      elseif deduction and (not known or known=='veil') and not hint then
+      elseif deduction and deductionSide=='veil' and (not known or known=='veil') and not hint then
        effectiveRole=deduction
-       table.insert(parts,(factions[deduction]=='veil' and 'VEIL | ' or 'MAFIA | ')..'LIKELY '..string.upper(deduction));color=factionColors[factions[deduction]]
+       table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
       elseif weapon and not known and not (hint and hint.direct) then
        table.insert(parts,'MAFIA')
        color=factionColors.mafia;effectiveRole='mafia'
