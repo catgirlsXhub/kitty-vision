@@ -11002,11 +11002,11 @@ title.Font=Enum.Font.Garamond
 title.TextStrokeColor3=C.white
 title.TextStrokeTransparency=.1
 title.ZIndex=8
-local subtitle=H.label(header,"♡ Orona Effect ♡",14,C.hot,
+local subtitle=H.label(header,"Violence District Edition",14,C.hot,
 UDim2.fromOffset(101,54),UDim2.fromOffset(216,29))
 subtitle.ZIndex=8
 subtitle.Font=Enum.Font.GothamMedium
-subtitle.TextSize=17
+subtitle.TextSize=14
 -- Dainty jewelled divider under the subtitle, in safe empty space.
 do
 local titleUnderline=H.new('Frame',{
@@ -14165,7 +14165,7 @@ gui:Destroy()
 if env.__OronaCleanup==unload then env.__OronaCleanup=nil end
 table.clear(connections)
 table.clear(playerConnections)
-print("♡ Kitty Hub X Orona V66 unloaded ♡")
+print("♡ Kitty Hub X Violence District unloaded ♡")
 end
 H.con(H.unloadButton.MouseButton1Click,unload)
 env.__OronaCleanup=unload
@@ -14670,7 +14670,7 @@ function H.installDashboard()
         label(nav,'♡',30,UDim2.fromOffset(17,25),UDim2.fromOffset(44,44),'accent',true)
     end
     label(nav,'Kitty Hub X',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
-    label(nav,'CHROMA STUDIO',9,UDim2.fromOffset(64,47),UDim2.fromOffset(102,16),'accent',true)
+    label(nav,'VIOLENCE DISTRICT\nEDITION',9,UDim2.fromOffset(64,45),UDim2.fromOffset(102,26),'accent',true)
     label(nav,'WORKSPACE',10,UDim2.fromOffset(14,82),UDim2.fromOffset(142,20),'muted',true)
     local defs={{'Overview','01','Session dashboard'},{'Visuals','02','Players and objectives'},
         {'Combat','03','Existing combat controls'},{'Movement','04','Camera and movement'},
