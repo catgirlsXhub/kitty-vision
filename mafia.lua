@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.16: last living Mafia highlight, stable survivor announcement and exact-role distinction.
 -- V17.15: Witch departure and Mafia/Bodyguard slot reconciliation.
 -- V17.14: same-night two-survivor Veil action reconciliation, fresh actor priority and poison-cloud evidence.
 -- V17.13: Pallbearer-aware fresh Veil role evidence and two-survivor post-Omen deductions (experimental).
@@ -177,7 +178,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.15',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.16',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1896,7 +1897,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={} end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -1950,7 +1951,7 @@ local function setupOverlay()
   -- Repeated action notices expire from the dedupe cache; role discoveries remain round-scoped.
   for k,untilAt in pairs(self.recent) do if untilAt<=now then self.recent[k]=nil end end
   if self.recent[key] or #self.queue>=50 then return end
-  if key:match('^role:') or key:match('^deduce:') or key:match('^mafia%-member:') or key:match('^veil%-member:') then self.seen[key]=true
+  if key:match('^role:') or key:match('^deduce:') or key:match('^mafia%-member:') or key:match('^veil%-member:') or key:match('^last%-mafia:') then self.seen[key]=true
   else self.recent[key]=now+20 end
   self.serial=(self.serial or 0)+1
   local item={title=title,text=text,color=color,order=self.serial,force=force==true}
@@ -3020,6 +3021,37 @@ local function setupOverlay()
   self.witchLeft=true
   self:push('witch-departure','WITCH LEFT','Official departure received. Rechecking killer and Bodyguard slots.',factionColors.mafia)
  end
+ -- Independent of the starting-roster solver. Faction is not killer proof.
+ function notices:checkLastMafia(list,counts,own,now)
+  self.lastMafia=nil
+  if not opts.players or RS:GetAttribute('GangWarFamilies') then self.lastMafiaCandidate=nil;return end
+  local found,n=nil,0
+  for _,p in ipairs(list) do
+   if livingRoot(p) then
+    local member=false
+    if p==player then
+     member=own=='mafia' or own=='witch' or (own=='bodyguard' and teamFaction=='mafia')
+    else
+     local _,color,known=roleFor(p,counts,own)
+     member=color==factionColors.mafia and (not known or known=='mafia' or known=='witch' or known=='bodyguard')
+    end
+    if member then found=p;n+=1 end
+   end
+  end
+  if n~=1 or not found or found==player then self.lastMafiaCandidate=nil;return end
+  local candidate=self.lastMafiaCandidate
+  if not candidate or candidate.player~=found or candidate.character~=found.Character then
+   candidate={player=found,character=found.Character,since=now};self.lastMafiaCandidate=candidate
+  end
+  if now-candidate.since<1 then return end
+  local exact=self:exactMafiaRole(found,counts,own)
+  local guess=self.deducedSides and self.deducedSides[found]=='mafia' and self.deduced[found] or nil
+  local grade=exact=='mafia' and 'confirmed' or exact=='witch' and 'witch' or exact=='bodyguard' and 'bodyguard' or guess=='bodyguard' and 'likely-bodyguard' or guess=='mafia' and 'likely-mafia' or 'faction'
+  self.lastMafia={player=found,character=found.Character,grade=grade}
+  local title=grade=='confirmed' and 'CONFIRMED MAFIA' or 'LAST KNOWN MAFIA MEMBER'
+  local detail=grade=='confirmed' and ' Confirmed Mafia killer.' or grade=='witch' and ' Confirmed Witch.' or grade=='bodyguard' and ' Confirmed Bodyguard.' or grade=='likely-bodyguard' and ' Likely Bodyguard.' or grade=='likely-mafia' and ' Likely Mafia killer.' or ' Mafia faction identified; exact role unknown.'
+  self:push('last-mafia:'..found.UserId..':'..grade,title,self:name(found)..' is the last currently identified living Mafia member.'..detail,factionColors.mafia)
+ end
  function notices:deduceAfterWitch(list,counts,own,mafiaCaps,maxGuard)
   if not self.witchLeft or mafiaCaps.witch[1]~=1 or mafiaCaps.witch[2]~=1 then return end
   local killers,guards=0,0
@@ -4048,7 +4080,7 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
+  if not ready then notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
   if not opts.players then appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
@@ -4181,6 +4213,7 @@ local function setupOverlay()
     notices:sampleHauntFacing(playerList,phase,disguiseCounts,myRole)
    notices:sampleMirage(playerList,phase,disguiseCounts,myRole)
    notices:deduce(playerList,disguiseCounts,myRole)
+    notices:checkLastMafia(playerList,disguiseCounts,myRole,sampleTime)
    for _,plr in ipairs(playerList) do
     if plr~=player then
      local targetOk,targetErr=pcall(function()
@@ -4257,6 +4290,12 @@ local function setupOverlay()
         end
         color=factionColors.mafia;effectiveRole=known or 'mafia'
        end
+      end
+      local last=notices.lastMafia
+      if last and last.player==plr and last.character==char and color==factionColors.mafia then
+       if last.grade=='confirmed' then table.clear(parts);table.insert(parts,'CONFIRMED MAFIA');effectiveRole='mafia'
+       elseif last.grade=='faction' then table.clear(parts);table.insert(parts,'MAFIA FACTION');effectiveRole=nil end
+       table.insert(parts,'LAST KNOWN MEMBER')
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
