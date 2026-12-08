@@ -4425,7 +4425,7 @@ local function setupOverlay()
        if notices.enabled and notices.guns[plr]~=char then
         notices.guns[plr]=char
         notices.serialGun=(notices.serialGun or 0)+1
-        notices:push('equip:'..plr.UserId..':'..notices.serialGun,'WEAPON DRAWN',notices:name(plr)..' pulled out a gun'..(target and (' towards '..notices:name(target)..' (estimated aim)') or ''),factionColors.mafia)
+        notices:push('equip:'..plr.UserId..':'..notices.serialGun,'WEAPON DRAWN',notices:name(plr)..' pulled out a gun'..(target and (' towards '..notices:name(target)) or ''),factionColors.mafia)
        end
       else notices.guns[plr]=nil;local w=weaponEvidence[plr];if w and w.kind=='equipped' then w.aimTarget=nil;w.aimAt=nil end end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
