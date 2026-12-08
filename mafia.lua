@@ -1111,7 +1111,7 @@ do
  -- Local simulation: never accesses a live control session or sends remote input.
  do
   do
-   local c=card('Visuals','Auto Puppeteer','Local resistance test; no live auto-input.',138)
+   local c=card('Actions','Auto Puppeteer','Local resistance test; no live auto-input.',138)
    local running=false;local generation=0;local b
    local result=label(c,'Ready — no live match actions',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,20),'muted',11)
    local detail=label(c,'Uses the shared grading module',UDim2.fromOffset(12,112),UDim2.new(1,-24,0,17),'muted',10)
