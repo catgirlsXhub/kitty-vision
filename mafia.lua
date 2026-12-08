@@ -4828,10 +4828,10 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — native totals and marked pose estimates.',96)
+ local votesCard=card('ESP','Voting','',76)
  do
   local b
-  b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
+  b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
    opts.votes=not opts.votes;b.Text='Show Votes'..(opts.votes and ': ON' or ': OFF')
    if opts.votes and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON' end
    sync()
