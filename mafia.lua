@@ -2021,7 +2021,7 @@ local function setupOverlay()
      if distance<first then second=first;first=distance;best=tid elseif distance<second then second=distance end
     end
    end
-   if best and first<=.65 and second-first>=.35 then return best end
+   if best and first<=1.35 and second-first>=.35 then return best end
   end
   local nextLooks,nextCounts={},{}
   for uid,v in pairs(roster) do
@@ -2034,8 +2034,9 @@ local function setupOverlay()
      -- Native pointingService.updateArmPointing is the same world position
      -- used by pointingController to animate the remote arm. 'r' means release.
      if entry.position then target=pickEndpoint(uid,entry.position);aimPoint=entry.position end
-    else
-     -- Before the first native update, use a literal forward arm ray only.
+    end
+    if not target and (not entry or entry.position~=nil) then
+     -- If the public endpoint does not resolve, retry the visible arm ray.
      -- Do not substitute head direction or infer a target from nearby angles.
      local arm=c:FindFirstChild('RightUpperArm');local lower=c:FindFirstChild('RightLowerArm');local hand=c:FindFirstChild('RightHand')
      local joint=arm and arm:FindFirstChild('RightShoulder')
@@ -2043,10 +2044,20 @@ local function setupOverlay()
       local origin=(joint.Part0.CFrame*joint.C0).Position
       local av=hand.Position-origin;local fore=hand.Position-lower.Position
       local _,angle=joint.Transform:ToAxisAngle()
-      if av.Magnitude>.25 and fore.Magnitude>.1 and angle>.25 and math.abs(av.Unit.Y)<.85 and av.Unit:Dot(fore.Unit)>.90 then
+      if av.Magnitude>.25 and fore.Magnitude>.1 and angle>.18 and math.abs(av.Unit.Y)<.92 and av.Unit:Dot(fore.Unit)>.75 then
        local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
-       local hit=workspace:Raycast(hand.Position,fore.Unit*120,ray)
-       if hit then for tid,dest in pairs(roster) do if tid~=uid and hit.Instance:IsDescendantOf(dest.char) then target=tid;aimPoint=hit.Position;break end end end
+       local function trace(direction)
+        local hit=workspace:Raycast(hand.Position,direction*120,ray)
+        if hit then
+         for tid,dest in pairs(roster) do
+          if tid~=uid and hit.Instance:IsDescendantOf(dest.char) then return tid,hit.Position end
+         end
+        end
+       end
+       local first,firstPoint=trace(fore.Unit)
+       local second,secondPoint=trace(av.Unit)
+       if first and (not second or first==second) then target=first;aimPoint=firstPoint
+       elseif second and not first then target=second;aimPoint=secondPoint end
       end
      end
     end
@@ -2054,14 +2065,14 @@ local function setupOverlay()
      local old=self.looks[uid];local dest=roster[target]
      local continuous=old and old.target==target and old.char==c and old.targetChar==dest.char and now-old.last<=1.2
      local since=continuous and old.since or now
-     local stable=now-since>=.35
+     local stable=now-since>=.12
      -- A steady visible point is an estimated lock, not a submitted ballot.
       local relativeAim=aimPoint and dest.root.CFrame:PointToObjectSpace(aimPoint) or nil
       local steady=continuous and relativeAim and old.aimAnchor and (relativeAim-old.aimAnchor).Magnitude<=.35
       local aimSince=steady and old.aimSince or now
       local aimAnchor=steady and old.aimAnchor or relativeAim
       local held=relativeAim~=nil and now-aimSince>=1.5
-     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,last=now,stable=stable,held=held,aimAnchor=aimAnchor,aimSince=aimSince}
+     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.player==player and 'YOU' or dest.name,since=since,last=now,stable=stable,held=held,aimAnchor=aimAnchor,aimSince=aimSince}
      if held then nextCounts[target]=(nextCounts[target] or 0)+1 end
     end
    end
