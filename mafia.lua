@@ -4251,6 +4251,17 @@ local function setupOverlay()
     local explicitCandidates,transitionCandidates={},{}
     local visibleCandidates={}
     -- Check exact native overhead text only when normally visible.
+     if not notes.billboardScanAt or now-notes.billboardScanAt>=.75 then
+      notes.billboardScanAt=now;notes.externalBillboards={}
+      local pg=player:FindFirstChildOfClass('PlayerGui')
+      if pg then
+       for _,gui in ipairs(pg:GetDescendants()) do
+        if gui:IsA('BillboardGui') and gui.Enabled and gui.Adornee and gui.Name~='KittyOverlayLabel' then
+         table.insert(notes.externalBillboards,gui)
+        end
+       end
+      end
+     end
     local function visibleSilenceMarker(c)
      local head=c:FindFirstChild('Head')
      if not head or not head:IsA('BasePart') then return false end
@@ -4261,10 +4272,16 @@ local function setupOverlay()
      rayParams.FilterDescendantsInstances=player.Character and {player.Character} or {}
      local hit=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,rayParams)
      if hit and not hit.Instance:IsDescendantOf(c) then return false end
-     for _,gui in ipairs(c:GetDescendants()) do
+      local guis=c:GetDescendants()
+      -- Some native overhead markers are parented to PlayerGui rather than the character.
+      for _,gui in ipairs(notes.externalBillboards or {}) do
+       local adornee=gui.Adornee
+       if adornee and (adornee==c or adornee:IsDescendantOf(c)) then table.insert(guis,gui) end
+      end
+      for _,gui in ipairs(guis) do
       if gui:IsA('BillboardGui') and gui.Enabled and gui.Name~='KittyOverlayLabel' then
        local adornee=gui.Adornee or gui.Parent
-       if adornee and adornee:IsDescendantOf(c) and (gui.MaxDistance==0 or (head.Position-camera.CFrame.Position).Magnitude<=gui.MaxDistance) then
+       if adornee and (adornee==c or adornee:IsDescendantOf(c)) and (gui.MaxDistance==0 or (head.Position-camera.CFrame.Position).Magnitude<=gui.MaxDistance) then
         for _,item in ipairs(gui:GetDescendants()) do
          if item:IsA('TextLabel') and item.Visible and item.TextTransparency<1 then
           local labelText=item.Text:gsub('<[^>]->',''):lower():match('^%s*(.-)%s*$')
@@ -4638,7 +4655,7 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — public indicators + local chat diagnostics.',138)
+  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — native overhead UI + chat message checks.',138)
   local b
   local function apply(value)
    notes.experimental=value==true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
@@ -4650,10 +4667,21 @@ local function setupOverlay()
   b=button(c,'Witch Silence: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not notes.experimental) end)
   notes.diagnostic=label(c,'Experiment off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
   notes.localDiagnostic=label(c,'Local chat test off',UDim2.fromOffset(12,109),UDim2.new(1,-24,0,19),'muted',11)
+  function notes:observeSelfHex(message)
+   if type(message)~='string' then return false end
+   local plain=message:gsub('<[^>]->',''):gsub('’',"'"):lower():gsub('%s+',' ')
+   if not plain:find("the witch's hex has sealed your lips",1,true) then return false end
+   if not self.selfSilenced then
+    self.selfSilenced=true;self.serial+=1
+    notices:push('self-silence:'..self.serial,'WITCH SILENCE','You have been silenced until the next discussion.',rgb('C084FC'))
+   end
+   return true
+  end
   -- Only public messages received normally by this client can contradict a guess.
   local ok,conn=pcall(function()
    return game:GetService('TextChatService').MessageReceived:Connect(function(msg)
     if alive and not notes.closed and not msg.TextSource then notices:witchDeparture(msg.Text) end
+     if alive and not notes.closed and notes.experimental and not msg.TextSource then notes:observeSelfHex(msg.Text) end
     if not alive or notes.closed or not notes.experimental or not msg.TextChannel or msg.TextChannel.Name~='RBXGeneral' then return end
     if not msg.TextSource then
      local raw=type(msg.Text)=='string' and msg.Text:gsub('<[^>]->',''):gsub('’',"'"):lower():gsub('%s+',' '):match('^%s*(.-)%s*$') or ''
@@ -4738,14 +4766,12 @@ local function setupOverlay()
         local p=source:IsA('Player') and source or source:IsA('Model') and Players:GetPlayerFromCharacter(source) or nil
         if p and p.Character then notes.lastPublic[p.UserId]={character=p.Character,time=os.clock()};notes.speakers[p.UserId]=true;notes.meetingMessages+=1;notes.flags[p.UserId]=nil end
        end
-       if body or type(message)~='string' then return end
-       notices:witchDeparture(message)
-       local plain=message:gsub('<[^>]->',''):gsub('’',"'"):lower()
-       if not plain:find("the witch's hex has sealed your lips",1,true) then return end
-       if not notes.selfSilenced then
-        notes.selfSilenced=true;notes.serial+=1
-        notices:push('self-silence:'..notes.serial,'WITCH SILENCE','You have been silenced until the next discussion.',rgb('C084FC'))
+       if notes.experimental then
+        notes:observeSelfHex(message)
+        notes:observeSelfHex(body)
        end
+       if type(message)=='string' then notices:witchDeparture(message) end
+       if type(body)=='string' then notices:witchDeparture(body) end
       end)
      end)
      if ok and conn then if notes.closed or not alive then disconnect(conn);return end;table.insert(notes.connections,conn);chatBound=true end
