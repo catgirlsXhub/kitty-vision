@@ -3714,26 +3714,47 @@ local function setupOverlay()
   return closest,second>15,first,closestFacing
  end
  local function sabotageActor(node,position,list,counts,own)
-  local now=os.clock();local candidate,n=nil,0
-  local function faces(origin,look,c)
+  local now=os.clock();local candidates={};local possible=0
+  local function lineClear(origin,c)
    local delta=position-origin
-   if delta.Magnitude<.01 then return false end
-   if look:Dot(delta.Unit)<.90 then return false end
+   if delta.Magnitude<.01 then return true end
    local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
    local hit=workspace:Raycast(origin,delta,ray)
    return not hit or hit.Instance==node or hit.Instance:IsDescendantOf(node)
   end
+  local function qualify(origin,look,c,distance)
+   if distance>15 or not lineClear(origin,c) then return false,false end
+   local delta=position-origin
+   local facing=delta.Magnitude>.01 and look:Dot(delta.Unit)>=.72
+   return facing or distance<=6,facing
+  end
   for _,p in ipairs(list) do
    local root,c=livingRoot(p)
-   if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') and roleCandidate(p,'saboteur',counts,own) then
-    local head=c:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
-    local recent=doorPositions[p]
-    local current=(root.Position-position).Magnitude<=15 and faces(head.Position,head.CFrame.LookVector,c)
-    local prior=recent and recent.character==c and recent.head and recent.look and now-recent.time<=.6 and (recent.position-position).Magnitude<=15 and faces(recent.head,recent.look,c)
-    if current or prior then candidate=p;n+=1 end
+   if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') then
+    local known,side=notices:identity(p,counts,own)
+    -- Unknown-faction players can be competing actors, but never get a Saboteur label.
+    if (not known or known=='veil' or known=='saboteur') and (not side or side=='veil') then
+     local head=c:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
+     local recent=doorPositions[p]
+     local distance=(root.Position-position).Magnitude
+     local current,facing=qualify(head.Position,head.CFrame.LookVector,c,distance)
+     local prior=false
+     if recent and recent.character==c and recent.head and recent.look and now-recent.time<=.85 then
+      local pd=(recent.position-position).Magnitude
+      local pf
+      prior,pf=qualify(recent.head,recent.look,c,pd)
+      facing=facing or pf;distance=math.min(distance,pd)
+     end
+     if distance<=15 then possible+=1 end
+     if (current or prior) and p~=player and notices:isVeilMember(p,counts,own) and roleCandidate(p,'saboteur',counts,own) then
+      candidates[#candidates+1]={player=p,distance=distance,facing=facing}
+     end
+    end
    end
   end
-  if n==1 and candidate~=player then return candidate end
+  if #candidates~=1 then return nil end
+  local best=candidates[1]
+  return best.player,possible==1,best.distance,best.facing
  end
  appearance.janitorActions=setmetatable({},{__mode='k'})
  function appearance.recordJanitor(actor,position,counts,own,kind,sourceKind,unique,distance,facing)
@@ -3811,24 +3832,39 @@ local function setupOverlay()
     local id=current and 'saboteur' or 'janitor'
      if id=='saboteur' and notices:trustVeilTeam(own) then return end
     if current and before==false then notices:noteVeilActivity('saboteur',nil,counts,own) end
-    local actor,unique,distance,facing;if current then actor=sabotageActor(node,position,list,counts,own) else actor,unique,distance,facing=doorActor(position,list,id,counts,own) end
+    local actor,unique,distance,facing;if current then actor,unique,distance,facing=sabotageActor(node,position,list,counts,own) else actor,unique,distance,facing=doorActor(position,list,id,counts,own) end
     if not actor then return end
     if id=='saboteur' and not notices:isVeilMember(actor,counts,own) then return end
     if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,(node.Parent and node.Parent.Name=='Closets' and 'a closet unlocking' or node.Parent and node.Parent.Name=='Lockers' and 'a locker unlocking' or 'a door unlocking'),'state',unique,distance,facing);return end
-    local previousAction=actorLocks[actor]
-    -- Config cooldown is 3s; allow a small replication tolerance.
-    if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
-    local count=previousAction and previousAction.character==actor.Character and previousAction.count or 0
-    actorLocks[actor]={id=id,character=actor.Character,time=now,count=count+1}
-    notices:recordVeilActor(actor,id,counts,own)
-    evidence(actor,id,counts,own)
-    local hint=inferred[actor]
-    if hint and hint.id=='saboteur' and hint.character==actor.Character and not hint.direct and notices:isVeilMember(actor,counts,own) then
-     hint.lockCount=(hint.lockCount or 0)+1
-     local label,_,known=roleFor(actor,counts,own)
-     local grade=hint.lockCount>=3 and 'HIGHLY LIKELY SABOTEUR' or (hint.lockCount>=2 or label=='VEIL' or known=='veil') and 'LIKELY SABOTEUR' or 'POSSIBLE SABOTEUR'
-     notices:push('sabotage:'..actor.UserId..':'..tostring(now),grade,notices:name(actor)..' facing a newly locked object ('..hint.lockCount..' distinct lock clues; estimated actor).',factionColors.veil)
-    end
+     -- Confirm only on a real false-to-true lock transition and a unique eligible actor.
+     -- Streaming initialization and ambiguous observations cannot promote a role.
+     local confirmed=before==false and unique==true
+     local previousAction=actorLocks[actor]
+     if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 and not (confirmed and not previousAction.confirmed) then return end
+     local count=previousAction and previousAction.character==actor.Character and previousAction.count or 0
+     actorLocks[actor]={id=id,character=actor.Character,time=now,count=count+1,confirmed=confirmed}
+     local _,_,known=roleFor(actor,counts,own)
+     local existing=inferred[actor]
+     if existing and existing.character==actor.Character and existing.direct and existing.id~=id then return end
+     if confirmed then
+      if known and known~='veil' and known~='saboteur' then return end
+      notices:recordVeilActor(actor,id,counts,own)
+      inferred[actor]={id='saboteur',character=actor.Character,count=math.max(1,count+1),lockCount=count+1,direct=true,saboteurObserved=true}
+      local folder=node.Parent and node.Parent.Name
+      local object=folder=='Closets' and 'a closet' or folder=='Lockers' and 'a locker' or 'a door'
+      notices:push('role:'..actor.UserId..':saboteur:Confirmed','CONFIRMED SABOTEUR',notices:name(actor)..' locked '..object..'.',appearance.roleRGB.saboteur or factionColors.veil)
+      return
+     end
+     -- Never use a contested or initialization-only lock to anchor the two-Veil solver.
+     if before~=false or known=='saboteur' then return end
+     if existing and existing.direct then return end
+     evidence(actor,id,counts,own)
+     local hint=inferred[actor]
+     if hint and hint.id=='saboteur' and hint.character==actor.Character and not hint.direct then
+      hint.lockCount=(hint.lockCount or 0)+1
+      local grade=hint.lockCount>=3 and 'HIGHLY LIKELY SABOTEUR' or 'LIKELY SABOTEUR'
+      notices:push('sabotage:'..actor.UserId..':'..tostring(now),grade,notices:name(actor)..' near a newly locked object.',factionColors.veil)
+     end
    end)
   end
   for _,folder in ipairs(map:GetChildren()) do
