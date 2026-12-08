@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.61: customizable amethyst switches and explicit role-required feedback before return actions.
 -- V16.60: concise Roles encyclopedia with only native objective summary and original description.
 -- V16.59: UI polish, reusable ballot rows, bounded notices, stronger evidence lifecycle checks.
 -- V16.58: live public ballot scoreboard, tied leaders, count deltas and lifecycle cleanup.
@@ -65,6 +66,7 @@ local function round(o,n) new('UICorner',{CornerRadius=UDim.new(0,n)},o) end
 local function outline(o) local s=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=borderWidth},o);paint(s,'Color','line');table.insert(strokes,s) end
 local function frame(parent,pos,size,role,r) local o=new('Frame',{Position=pos,Size=size,BorderSizePixel=0},parent);paint(o,'BackgroundColor3',role);if r then round(o,r) end;return o end
 local function label(parent,t,pos,size,role,sz,bold) local o=new('TextLabel',{Position=pos,Size=size,Text=t,TextSize=sz,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},parent);paint(o,'TextColor3',role);return o end
+local switchStyle={hex='A879FF',refreshers=setmetatable({},{__mode='k'})}
 local function button(parent,t,pos,size,fn)
  local o=new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,BorderSizePixel=0,AutoButtonColor=true},parent)
  paint(o,'BackgroundColor3','raised');paint(o,'TextColor3','ink');round(o,8);bind(o.Activated,fn)
@@ -88,9 +90,10 @@ local function button(parent,t,pos,size,fn)
     glint=new('UIGradient',{Color=ColorSequence.new(rgb('FFFFFF'),rgb('C4C8D8')),Rotation=105},o)
    end
    caption.Visible=true;track.Visible=true;edge.Enabled=true;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
-   edge.Color=on and rgb('65F5C0') or rgb('667080');edge.Transparency=on and .24 or .65
+   local accent=rgb(switchStyle.hex)
+   edge.Color=on and accent or rgb('667080');edge.Transparency=on and .24 or .65
    o.AutoButtonColor=not on
-   track.BackgroundColor3=on and rgb('196B59') or rgb('383C49');knob.BackgroundColor3=on and rgb('A5FFE1') or rgb('BEC5D3')
+   track.BackgroundColor3=on and accent:Lerp(rgb('171222'),.50) or rgb('383C49');knob.BackgroundColor3=on and accent:Lerp(rgb('FFFFFF'),.35) or rgb('BEC5D3')
    local target=UDim2.fromOffset(on and 22 or 3,3)
    if animation then animation:Cancel();animation=nil end
    if lastState~=nil and lastState~=on then
@@ -98,6 +101,7 @@ local function button(parent,t,pos,size,fn)
    else knob.Position=target end
    lastState=on
   end
+  switchStyle.refreshers[o]=refreshSwitch
   bind(o:GetPropertyChangedSignal('Text'),refreshSwitch);refreshSwitch()
  end
  return o
@@ -108,7 +112,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.60',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.61',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -392,9 +396,10 @@ do
   if not rc then return nil,'Role controller unavailable.' end
   local services=require(rs.shared.utilities.serviceUtil)
   local gs=services.service('gameService')
-  if gs.gameStarted:get()~=true or gs.gamePhase:get()~='Night' then return nil,'Available during an active night only.' end
   local own=require(rc).getCurrentRole()
-  if type(own)~='string' or string.lower(own)~=expected then return nil,'Requires the '..expected..' role.' end
+  local title=expected=='doctor' and 'Doctor' or 'Mafia'
+  if type(own)~='string' or string.lower(own)~=expected then return nil,'You must be '..title..' to use this action.' end
+  if gs.gameStarted:get()~=true or gs.gamePhase:get()~='Night' then return nil,'Available during an active night only.' end
   local roles=rc:FindFirstChild('roles');local module=roles and roles:FindFirstChild(expected)
   if not module or not module:IsA('ModuleScript') then return nil,'Native role module unavailable.' end
   return require(module)
@@ -428,17 +433,25 @@ do
  end
  local function runRoleAction(role,target)
   if stopped or not alive or currentAction then notify('An action is already running.');return end
+  -- Fail closed before movement if the local role cannot be verified.
+  local checked,ctrl,reason=pcall(nativeContext,role)
+  if stopped or not alive then return end
+  if not checked or not ctrl then
+   local message=checked and (reason or 'Role unavailable.') or 'Unable to verify your current role.'
+   notify(message);if actionToast then actionToast(role,message,true) end;return
+  end
+  if currentAction then return end
   local c,h,r=character();if not c or r.Anchored or state.fly then notify('Stand normally and disable Fly first.');return end
   local tc,tr=getTarget(target,role=='doctor');if not tc then
    local message=role=='doctor' and 'No eligible downed players.' or 'Choose a living target.'
    notify(message)
-   if role=='doctor' and actionToast then local ok,ctrl=pcall(nativeContext,'doctor');if ok and ctrl then actionToast(message) end end
+   if actionToast then actionToast(role,message,true) end
    return
   end
   local trip={char=c,root=r,origin=c:GetPivot()};currentAction=trip
   task.spawn(function()
    local ok,result=pcall(function()
-    local ctrl,reason=nativeContext(role);if not ctrl then return reason end
+    local ctrl,reason=nativeContext(role);if not ctrl then if actionToast then actionToast(role,reason,true) end;return reason end
     local fn=role=='doctor' and ctrl.handledoctorHeal or ctrl.handleMafiaStab
     if type(fn)~='function' or type(ctrl.setTargetCharacter)~='function' then return 'Native action unavailable.' end
     if stopped or not alive or currentAction~=trip or player.Character~=c then return 'Cancelled.' end
@@ -447,6 +460,8 @@ do
     trip.moved=true;c:PivotTo(CFrame.new(rootPart.Position+offset)*(trip.origin-trip.origin.Position));r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
     task.wait(role=='mafia' and .18 or .12)
     if stopped or not alive or currentAction~=trip or not character() or getTarget(target,role=='doctor')~=tc then return 'Cancelled.' end
+    local stillAllowed,why=nativeContext(role);if not stillAllowed then if actionToast then actionToast(role,why,true) end;return why end
+    if stopped or not alive or currentAction~=trip or player.Character~=c then return 'Cancelled.' end
     if role=='doctor' then ctrl.setTargetCharacter(tc) else
      if tc:GetAttribute('Ragdolled')==true then return 'Target is ragdolled.' end
      local config=require(rs.shared.configurations.roles).mafia
@@ -1450,14 +1465,14 @@ local function setupOverlay()
   if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil end
  end
  function notices:pump()
-  if not alive or not self.enabled then return end
+  if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
   local tween=game:GetService('TweenService')
   if not self.layer or not self.layer.Parent then
    self.layer=new('ScreenGui',{Name='KittyMafiaNotifications',ResetOnSpawn=false,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
    self.holder=new('Frame',{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-18),Size=UDim2.fromOffset(342,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},self.layer)
    new('UIListLayout',{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder,VerticalAlignment=Enum.VerticalAlignment.Bottom},self.holder)
   end
-  while #self.visible<5 and #self.queue>0 do
+  while #self.visible<5 and #self.queue>0 and (self.enabled or self.queue[1].force) do
    local item=table.remove(self.queue,1)
    local color=item.color or rgb('E6E6E6')
    local titleText=item.title or 'NOTICE'
@@ -1493,8 +1508,8 @@ local function setupOverlay()
    end)
   end
  end
- function notices:push(key,title,text,color)
-  if not self.enabled or not alive or self.seen[key] then return end
+ function notices:push(key,title,text,color,force)
+  if (not self.enabled and not force) or not alive or self.seen[key] then return end
   local now=os.clock()
   -- Repeated action notices expire from the dedupe cache; role discoveries remain round-scoped.
   for k,untilAt in pairs(self.recent) do if untilAt<=now then self.recent[k]=nil end end
@@ -1502,11 +1517,14 @@ local function setupOverlay()
   if key:match('^role:') or key:match('^deduce:') or key:match('^mafia%-member:') or key:match('^veil%-member:') then self.seen[key]=true
   else self.recent[key]=now+20 end
   self.serial=(self.serial or 0)+1
-  table.insert(self.queue,{title=title,text=text,color=color,order=self.serial});self:pump()
+  local item={title=title,text=text,color=color,order=self.serial,force=force==true}
+  if force then table.insert(self.queue,1,item) else table.insert(self.queue,item) end;self:pump()
  end
- actionToast=function(message)
-  local now=os.clock();if now-(notices.lastActionToast or -math.huge)<.75 then return end
-  notices.lastActionToast=now;notices:push('doctor-empty:'..tostring(now),'DOCTOR HEAL RETURN',message,doctorColor)
+ actionToast=function(role,message,force)
+  local now=os.clock();notices.actionTimes=notices.actionTimes or {}
+  if now-(notices.actionTimes[role] or -math.huge)<1.2 then return end
+  notices.actionTimes[role]=now
+  notices:push('action-warning:'..role..':'..tostring(now),role=='doctor' and 'DOCTOR HEAL RETURN' or 'MAFIA STAB RETURN',message,rgb(switchStyle.hex),force)
  end
  local function clearRoleData()
   table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles)
@@ -3319,6 +3337,27 @@ local function apply() local h=input.Text:match('^%s*#?(%x%x%x%x%x%x)%s*$');if n
 button(studio,'Apply',UDim2.new(1,-96,0,161),UDim2.fromOffset(84,30),apply);bind(input.FocusLost,function(enter) if enter then apply() end end)
 button(studio,'Reset selected',UDim2.fromOffset(12,218),UDim2.new(.5,-17,0,25),function() overrides[selectedRole]=nil;refreshPalette() end)
 button(studio,'Reset colors',UDim2.new(.5,5,0,218),UDim2.new(.5,-17,0,25),function() overrides={};refreshPalette() end)
+do
+ local c=card('Customize','Toggle accent color','Set the glow, border and active switch color.',152)
+ local swatch=new('Frame',{Position=UDim2.fromOffset(12,62),Size=UDim2.fromOffset(32,30),BorderSizePixel=0},c);round(swatch,6);outline(swatch)
+ local input=new('TextBox',{Position=UDim2.fromOffset(52,62),Size=UDim2.new(1,-206,0,30),Text='#'..switchStyle.hex,ClearTextOnFocus=false,Font=Enum.Font.Code,TextSize=14,BorderSizePixel=0},c);round(input,6);paint(input,'TextColor3','ink');paint(input,'BackgroundColor3','raised')
+ local function apply(raw)
+  local hex=type(raw)=='string' and raw:match('^%s*#?(%x%x%x%x%x%x)%s*$')
+  if not hex then input.Text='#'..switchStyle.hex;return false end
+  switchStyle.hex=hex:upper();input.Text='#'..switchStyle.hex;swatch.BackgroundColor3=rgb(switchStyle.hex)
+  for obj,refresh in pairs(switchStyle.refreshers) do if obj.Parent then refresh() else switchStyle.refreshers[obj]=nil end end
+  return true
+ end
+ button(c,'Apply',UDim2.new(1,-145,0,62),UDim2.fromOffset(62,30),function() apply(input.Text) end)
+ button(c,'Reset',UDim2.new(1,-76,0,62),UDim2.fromOffset(64,30),function() apply('A879FF') end)
+ for i,hex in ipairs({'A879FF','7254F3','FF78C8','59D7FF','65F5C0','FF596F','EFC86A','E8EDF5'}) do
+  local b=new('TextButton',{Position=UDim2.new((i-1)/8,12-(i-1)*24/8,0,106),Size=UDim2.new(1/8,-8,0,28),Text='',BackgroundColor3=rgb(hex),BorderSizePixel=0},c);round(b,6)
+  bind(b.Activated,function() apply(hex) end)
+ end
+ bind(input.FocusLost,function(enter) if enter then apply(input.Text) end end)
+ configHooks.switchColor={get=function() return switchStyle.hex end,apply=apply}
+ apply(switchStyle.hex)
+end
 local edge=card('Customize','Borders','Adjust menu outline thickness.',100)
 local edgeLabel=label(edge,'1 px',UDim2.fromOffset(55,60),UDim2.fromOffset(80,27),'ink',12,true);edgeLabel.TextXAlignment=Enum.TextXAlignment.Center
 local function edgeUpdate() for i=#strokes,1,-1 do local s=strokes[i];if s.Parent then s.Thickness=borderWidth;s.Enabled=borderWidth>0 else table.remove(strokes,i) end end;edgeLabel.Text=string.format('%g px',borderWidth) end
