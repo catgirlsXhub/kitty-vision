@@ -687,7 +687,7 @@ do
     set('fly',false);return
    end
    local direction=Vector3.zero;local camera=workspace.CurrentCamera
-   if camera and not gui.Enabled and not guiService.MenuIsOpen and not UIS:GetFocusedTextBox() then
+   if camera and lifecycle.cameraMode~='free' and lifecycle.cameraMode~='spectate' and not gui.Enabled and not guiService.MenuIsOpen and not UIS:GetFocusedTextBox() then
     local cf=camera.CFrame
     if UIS:IsKeyDown(Enum.KeyCode.W) then direction=direction+cf.LookVector end
     if UIS:IsKeyDown(Enum.KeyCode.S) then direction=direction-cf.LookVector end
@@ -1277,7 +1277,7 @@ do
   return controller
  end
  local function release()
-  serial+=1;local previous=mode;mode='off';busy=false
+  serial+=1;local previous=mode;mode='off';lifecycle.cameraMode=nil;busy=false
   run:UnbindFromRenderStep(stepName);cas:UnbindAction(actionName)
   if controller then
    if previous=='orbit' and type(controller.setOrbitalCamera)=='function' then task.spawn(function() pcall(controller.setOrbitalCamera,false) end) end
@@ -1309,6 +1309,7 @@ do
  local function updateTargets()
   local ok,data=pcall(function() return targetsState and targetsState:get() end)
   local nextList,seen={},{}
+  if ok and data==nil then release();return end
   if ok and type(data)=='table' then
    local source=type(data.targets)=='table' and data.targets or data
    for k,v in pairs(source) do
@@ -1379,7 +1380,7 @@ do
     if not read or type(data)~='table' then busy=false;targetsState=nil;status.Text='No authorized spectating session';return end
    end
    saved={camera=cam,kind=cam.CameraType,subject=cam.CameraSubject,cameraMode=player.CameraMode}
-   mode=nextMode;busy=false
+   mode=nextMode;lifecycle.cameraMode=nextMode;busy=false
    if mode=='orbit' then
     local ok=pcall(ctrl.setOrbitalCamera,true)
     if alive and serial==token and not ok then release() end
@@ -1391,6 +1392,7 @@ do
     if mode=='free' then
      cas:BindActionAtPriority(actionName,function() return Enum.ContextActionResult.Sink end,false,Enum.ContextActionPriority.High.Value+10,Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Space,Enum.KeyCode.LeftControl)
     else updateTargets() end
+    if mode=='off' or not alive or serial~=token then return end
     run:BindToRenderStep(stepName,Enum.RenderPriority.Last.Value+3,cameraStep)
    end
    if alive then refresh() end
