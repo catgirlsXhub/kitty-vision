@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.59: UI polish, reusable ballot rows, bounded notices, stronger evidence lifecycle checks.
 -- V16.58: live public ballot scoreboard, tied leaders, count deltas and lifecycle cleanup.
 -- V16.57: distinguish knife impact from attacker inference; reject stale weapon evidence and unrelated targeted shots.
 -- V16.56: premium switches, notification cards, ESP styling and Doctor recovery evidence.
@@ -74,7 +75,7 @@ local function button(parent,t,pos,size,fn)
    if not mode then mode=value:match('^(ON)%s*/') or value:match('^(OFF)%s*/');name=mode and (mode=='ON' and 'Enabled' or 'Disabled') end
    local valid=mode=='ON' or mode=='OFF'
    if not valid then
-    if caption then caption.Visible=false;track.Visible=false;edge.Enabled=false;glint.Enabled=false;o.TextTransparency=0 end
+    if caption then caption.Visible=false;track.Visible=false;edge.Enabled=false;glint.Enabled=false;o.TextTransparency=0;o.AutoButtonColor=true end
     return
    end
    local on=mode=='ON'
@@ -85,8 +86,9 @@ local function button(parent,t,pos,size,fn)
     edge=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=.52,Color=rgb('687080')},o)
     glint=new('UIGradient',{Color=ColorSequence.new(rgb('FFFFFF'),rgb('C4C8D8')),Rotation=105},o)
    end
-   caption.Visible=true;track.Visible=true;edge.Enabled=true;glint.Enabled=true;o.TextTransparency=1;caption.Text=name
+   caption.Visible=true;track.Visible=true;edge.Enabled=true;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
    edge.Color=on and rgb('65F5C0') or rgb('667080');edge.Transparency=on and .24 or .65
+   o.AutoButtonColor=not on
    track.BackgroundColor3=on and rgb('196B59') or rgb('383C49');knob.BackgroundColor3=on and rgb('A5FFE1') or rgb('BEC5D3')
    local target=UDim2.fromOffset(on and 22 or 3,3)
    if animation then animation:Cancel();animation=nil end
@@ -105,7 +107,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.58',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.59',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1435,13 +1437,13 @@ local function setupOverlay()
   return nil
  end
  local inferred={};local weaponEvidence={};local empEvidence={};local channelEvidence={};local experimentalChannels=true;local doorHooks={};local doorFolder=nil;local doorFolderHooks={};local doorPositions={}
- local notices={enabled=false,duration=5,seen={},queue={},visible={},guns={},terror={},deduced={},roster=nil,layer=nil,holder=nil}
+ local notices={enabled=false,duration=5,seen={},recent={},queue={},visible={},guns={},terror={},deduced={},roster=nil,layer=nil,holder=nil}
  function notices:name(plr)
   local char=plr.Character;local name=plr:GetAttribute('DisguiseName') or (char and char:GetAttribute('DisguiseName'))
   return type(name)=='string' and name~='' and name or plr.DisplayName
  end
  function notices:clear(reset)
-  table.clear(self.queue)
+  table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
   if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil end
@@ -1492,8 +1494,13 @@ local function setupOverlay()
  end
  function notices:push(key,title,text,color)
   if not self.enabled or not alive or self.seen[key] then return end
-  if #self.queue>=50 then return end
-  self.seen[key]=true;self.serial=(self.serial or 0)+1
+  local now=os.clock()
+  -- Repeated action notices expire from the dedupe cache; role discoveries remain round-scoped.
+  for k,untilAt in pairs(self.recent) do if untilAt<=now then self.recent[k]=nil end end
+  if self.recent[key] or #self.queue>=50 then return end
+  if key:match('^role:') or key:match('^deduce:') or key:match('^mafia%-member:') or key:match('^veil%-member:') then self.seen[key]=true
+  else self.recent[key]=now+20 end
+  self.serial=(self.serial or 0)+1
   table.insert(self.queue,{title=title,text=text,color=color,order=self.serial});self:pump()
  end
  actionToast=function(message)
@@ -1533,6 +1540,7 @@ local function setupOverlay()
  end
  function voteState:makePanel()
   if self.layer and self.layer.Parent then return end
+  self.signature=nil;table.clear(self.rows)
   self.layer=new('ScreenGui',{Name='KittyMafiaPublicVotes',ResetOnSpawn=false,DisplayOrder=99,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
   local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0},self.layer);round(panel,12)
   new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
@@ -1557,23 +1565,34 @@ local function setupOverlay()
   elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
   elseif top==0 then self.status.Text='No target votes recorded'
   elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
-  else self.status.Text=tostring(total)..' target votes | leader: '..top end
+  else self.status.Text=tostring(total)..' target votes | '..(entries[1] and entries[1].name or 'Leader')..' leads' end
   self.panel.Size=UDim2.fromOffset(276,82+math.clamp(#entries,1,7)*34)
-  for _,child in ipairs(self.list:GetChildren()) do if child:IsA('Frame') then child:Destroy() end end
-  self.list.CanvasPosition=Vector2.new(0,0)
+  -- Keep rows and scroll position stable while votes change.
+  local wanted={}
   for i,e in ipairs(entries) do
+   wanted[e.uid]=true
    local lead=e.count>0 and e.count==top and source=='public'
    local tint=lead and (leaders>1 and rgb('F2CE79') or rgb('76E3D1')) or rgb('AAB8CE')
-   local row=new('Frame',{Size=UDim2.new(1,-5,0,30),LayoutOrder=i,BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B'),BorderSizePixel=0},self.list);round(row,6)
-   if top>0 and e.count>0 then
-    local bar=new('Frame',{Size=UDim2.new(math.clamp(e.count/top,0,1),0,0,2),Position=UDim2.new(0,0,1,-2),BackgroundColor3=tint,BorderSizePixel=0},row);round(bar,2)
+   local r=self.rows[e.uid]
+   if not r or not r.frame.Parent then
+    local row=new('Frame',{Size=UDim2.new(1,-5,0,30),BorderSizePixel=0},self.list);round(row,6)
+    r={frame=row}
+    r.bar=new('Frame',{Size=UDim2.fromOffset(0,2),Position=UDim2.new(0,0,1,-2),BorderSizePixel=0},row);round(r.bar,2)
+    r.rank=new('TextLabel',{Position=UDim2.fromOffset(8,0),Size=UDim2.fromOffset(23,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left},row)
+    r.name=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-110,0,28),BackgroundTransparency=1,TextColor3=rgb('F3F5FB'),Font=Enum.Font.GothamMedium,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
+    r.delta=new('TextLabel',{Position=UDim2.new(1,-76,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=10},row)
+    r.count=new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
+    self.rows[e.uid]=r
    end
-   new('TextLabel',{Position=UDim2.fromOffset(8,0),Size=UDim2.fromOffset(23,28),BackgroundTransparency=1,Text=tostring(i),TextColor3=tint,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left},row)
-   new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-110,0,28),BackgroundTransparency=1,Text=e.name,TextColor3=rgb('F3F5FB'),Font=Enum.Font.GothamMedium,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
+   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B')
+   local ratio=top>0 and math.clamp(e.count/top,0,1) or 0
+   r.bar.Size=UDim2.new(ratio,0,0,2);r.bar.BackgroundColor3=tint;r.bar.Visible=ratio>0
+   r.rank.Text=lead and (leaders>1 and '=' or '1') or tostring(i);r.rank.TextColor3=tint;r.name.Text=e.name
    local change=self.changes[e.uid];local delta=change and change.untilAt>now and change.delta or 0
-   new('TextLabel',{Position=UDim2.new(1,-76,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Text=delta~=0 and string.format('%+d',delta) or '',TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99'),Font=Enum.Font.GothamBold,TextSize=10},row)
-   new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Text=tostring(e.count),TextColor3=tint,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
+   r.delta.Text=delta~=0 and string.format('%+d',delta) or '';r.delta.TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99')
+   r.count.Text=tostring(e.count);r.count.TextColor3=tint
   end
+  for uid,r in pairs(self.rows) do if not wanted[uid] then r.frame:Destroy();self.rows[uid]=nil end end
  end
  function voteState:tick(enabled,tally,players,phase)
   if not enabled then self:reset();return end
@@ -1598,8 +1617,9 @@ local function setupOverlay()
      if n and n>=0 and n<math.huge and n%1==0 then counts[uid]=n else n=nil end
     end
     if n~=nil then
-     local name=plr:GetAttribute('DisguiseName') or (char and char:GetAttribute('DisguiseName'))
-     if type(name)~='string' or name=='' then name=char and char:FindFirstChildOfClass('Humanoid') and char:FindFirstChildOfClass('Humanoid').DisplayName or plr.DisplayName end
+     local name=plr:GetAttribute('RedactedLabel')
+     if type(name)~='string' or name=='' then name=plr:GetAttribute('DisguiseName') or (char and char:GetAttribute('DisguiseName')) end
+     if type(name)~='string' or name=='' then local h=char and char:FindFirstChildOfClass('Humanoid');name=h and h.DisplayName or plr.DisplayName end
      if plr==player then name=name..' (YOU)' end
      entries[#entries+1]={uid=uid,name=name,count=n};total+=n;top=math.max(top,n)
     end
@@ -1887,7 +1907,15 @@ local function setupOverlay()
   bindRoleSource('swaps',function()
    return existingService('modifiersService').clientState:observe(function(v)
     if type(v)~='table' or v.swaps==nil then return end
-    if lastSwaps~=nil and v.swaps~=lastSwaps then table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles);table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence) end
+    if lastSwaps~=nil and v.swaps~=lastSwaps then
+     table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles)
+     table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence)
+     table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked)
+     appearance.poisonEpoch=(appearance.poisonEpoch or 0)+1
+     if appearance.doctorAudio then table.clear(appearance.doctorAudio) end
+     if appearance.janitorActions then table.clear(appearance.janitorActions) end
+     notices:clear(true);voteState:reset()
+    end
     lastSwaps=v.swaps
    end)
   end)
@@ -2117,7 +2145,7 @@ local function setupOverlay()
   local id,confirmed,likely=self:roleLabel(plr,known)
   if not self.enabled or not id or not ({vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
   local grade=confirmed and 'Confirmed' or likely and 'Likely' or 'Possible'
-  local color=id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[factions[id]]
+  local color=appearance.roleRGB[id] or (id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or appearance.roleRGB[factions[id]] or factionColors[factions[id]])
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
  end
  -- One shared Bodyguard allowance for the entire standard lobby, not per faction.
@@ -2251,7 +2279,7 @@ local function setupOverlay()
   local actor=state.healer;local hint=actor and inferred[actor]
   local audio=appearance.doctorAudio[patient]
   if not audio or audio.character~=state.character or audio.epoch~=(appearance.poisonEpoch or 0) or not state.healedAt or math.abs(audio.time-state.healedAt)>1.2 then return end
-  if not hint or hint.id~='doctor' or hint.character~=actor.Character then return end
+  if not hint or hint.id~='doctor' or hint.character~=actor.Character or state.healerCharacter~=actor.Character then return end
   hint.corroborated=true;appearance.doctorAudio[patient]=nil
  end
  local function sampleRecoveries(list,now,phase,counts,own)
@@ -2278,7 +2306,7 @@ local function setupOverlay()
         if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then
          local hum=char:FindFirstChildOfClass('Humanoid')
          if hum and hum.Health>0 and roleCandidate(actor,'doctor',counts,own) then
-          evidence(actor,'doctor',counts,own);state.healer=actor;state.healedAt=now
+          evidence(actor,'doctor',counts,own);state.healer=actor;state.healerCharacter=actorChar;state.healedAt=now
           appearance.corroborateDoctor(patient,state,now)
          end
         end
@@ -2287,7 +2315,7 @@ local function setupOverlay()
      end
     else state.nearby=nil;state.nearbyAt=nil end
     if state.downed and not downed then state.untilTime=now+6;state.nearby=nil;state.nearbyAt=nil;state.visits=0 end
-    if downed then state.untilTime=0;state.healer=nil;state.healedAt=nil end
+    if downed then state.untilTime=0;state.healer=nil;state.healerCharacter=nil;state.healedAt=nil end
     state.downed=downed;state.sample=now
    else recoveryStates[patient]=nil end
   end
@@ -2813,7 +2841,7 @@ local function setupOverlay()
      if not ok then warn('[Kitty Mafia ESP core] '..tostring(err)) end
     end)
    end
-   if opts.players and svc then connectRoleSources();connectShots();task.spawn(function() if alive and epoch==currentEpoch and opts.players then pcall(refreshCachedRoles) end end) end
+   if opts.players and svc then connectRoleSources();connectShots() end
    if opts.players and not resolvingOptional then
     resolvingOptional=true
     task.spawn(function()
@@ -2842,7 +2870,7 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then appearance.stab:pause();voteState:reset();table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);clearMarks();return end
+  if not ready then appearance.stab:pause();if voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);clearMarks();return end
   if not opts.players then appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked) end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
@@ -2954,7 +2982,7 @@ local function setupOverlay()
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then table.insert(parts,role)
       elseif not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
-       table.insert(parts,'MAFIA');color=factionColors.mafia;effectiveRole='mafia'
+       table.insert(parts,'LIKELY MAFIA');color=factionColors.mafia;effectiveRole='mafia'
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
@@ -2982,7 +3010,7 @@ local function setupOverlay()
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
       if notices.enabled and color==factionColors.mafia and effectiveRole=='mafia' and not known and appearance.stab.roles[plr] then
-       notices:push('mafia-member:'..plr.UserId,'MAFIA MEMBER',notices:name(plr)..' — Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
+       notices:push('mafia-member:'..plr.UserId,'POSSIBLE MAFIA',notices:name(plr)..' — likely Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
       end
       local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
@@ -3415,7 +3443,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.58 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.59 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
