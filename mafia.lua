@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.84: reversible client hallucination protection using the supplied effect module interfaces.
 -- V16.83: distinguish verified printed card captions from descriptions; show original card artwork.
 -- V16.82: show searchable short perk descriptions below every perk name, preserve full ability descriptions.
 -- V16.81: restore role-specific day and night guidance alongside individual role summaries.
@@ -145,7 +146,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.83',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.84',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -869,6 +870,81 @@ do
  local v={full=false,flash=false,mirage=false,saved={},boosts={},effects={},seen={},flashSeen={},clock=0,fxClock=0}
  local desired={Brightness=3,Ambient=rgb('BEBEBE'),OutdoorAmbient=rgb('D2D2D2'),ExposureCompensation=.35,GlobalShadows=false,FogEnd=100000,FogStart=99999}
  local fullButton,flashButton,mirageButton
+ local mirageStatus
+ local hallucinations={generation=0,patches={},modules={},busy=false,count=0}
+ local effectNames={'nameShuffle','shadowPeople','babelHeard','fakeStab','fakeShot','deadStandIn','frozenFrame'}
+ local persistent={nameShuffle=true,shadowPeople=true,babelHeard=true}
+ local function restoreHallucinations(resume)
+  hallucinations.generation+=1;hallucinations.busy=false
+  for _,p in ipairs(hallucinations.patches) do
+   pcall(function() if p.module[p.key]==p.wrapper then p.module[p.key]=p.original end end)
+  end
+  if resume then
+   for name,record in pairs(hallucinations.modules) do
+    if persistent[name] and record.context and type(record.module.update)=='function' then
+     local ctx=record.context
+     pcall(record.module.update,ctx)
+    end
+   end
+  end
+  table.clear(hallucinations.patches);table.clear(hallucinations.modules);hallucinations.count=0
+ end
+ local function protectHallucinations()
+  if hallucinations.busy then return end
+  hallucinations.busy=true;hallucinations.generation+=1
+  local token=hallucinations.generation
+  task.spawn(function()
+   local function valid() return alive and v.mirage and token==hallucinations.generation end
+   local client=RS:FindFirstChild('client')
+   local parent=client and client:FindFirstChild('terrorHallucinations',true)
+   if not parent or not parent:IsA('ModuleScript') then
+    -- Match the exact observed child layout if the containing module has another name.
+    if client then for _,o in ipairs(client:GetDescendants()) do
+     if o:IsA('ModuleScript') and o:FindFirstChild('nameShuffle') and o:FindFirstChild('fakeStab') and o:FindFirstChild('frozenFrame') then parent=o;break end
+    end end
+   end
+   if not valid() then return end
+   if not parent or not parent:IsA('ModuleScript') then
+    hallucinations.busy=false;mirageStatus.Text='Post-effects only: hallucination module not found';return
+   end
+   for _,name in ipairs(effectNames) do
+    if not valid() then return end
+    local child=parent:FindFirstChild(name)
+    if child and child:IsA('ModuleScript') then
+     local ok,mod=pcall(require,child)
+     if not valid() then return end
+     if ok and type(mod)=='table' and not table.isfrozen(mod) then
+      local record={module=mod};local count=0
+      local function wrap(key,handler)
+       local original=mod[key];if type(original)~='function' then return end
+       local wrapper=function(...)
+        if alive and v.mirage and token==hallucinations.generation then return handler(...) end
+        return original(...)
+       end
+       local written=pcall(function() mod[key]=wrapper end)
+       if written and mod[key]==wrapper then
+        table.insert(hallucinations.patches,{module=mod,key=key,original=original,wrapper=wrapper});count+=1
+       end
+      end
+      wrap('canRun',function() return false end)
+      wrap('run',function() return nil end)
+      wrap('update',function(ctx) if type(ctx)=='table' then record.context=table.clone(ctx) end end)
+      wrap('nameFor',function() return nil end)
+      wrap('transform',function() return nil end)
+      if count>0 then
+       hallucinations.modules[name]=record;hallucinations.count+=1
+       if type(mod.abort)=='function' then pcall(mod.abort) end
+       if type(mod.stop)=='function' then pcall(mod.stop) end
+      end
+     end
+    end
+   end
+   if valid() then
+    hallucinations.busy=false
+    mirageStatus.Text=string.format('Hallucination modules protected: %d / 7',hallucinations.count)
+   end
+  end)
+ end
  local function write(o,k,value) if o[k]~=value then o[k]=value end end
  local function apply(o,k,value)
   local ok,current=pcall(function() return o[k] end);if not ok then return end
@@ -969,16 +1045,20 @@ do
  local function setMirage(value)
   if not alive or v.mirage==value then return end
   v.mirage=value
+  if value then mirageStatus.Text='Checking hallucination modules...';protectHallucinations()
+  else restoreHallucinations(true);mirageStatus.Text='Protection off' end
   if value or v.full then discover();brighten() else restoreLighting() end
-  mirageButton.Text='Mirage Visual Protection: '..(value and 'ON' or 'OFF');sync()
+  mirageButton.Text='Mirage Protection: '..(value and 'ON' or 'OFF');sync()
  end
- local m=card('Visuals','Mirage protection','Reduces identifiable Terror post-effects; not full immunity.',94)
- mirageButton=button(m,'Mirage Visual Protection: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,30),function() setMirage(not v.mirage) end)
+ local m=card('Visuals','Mirage protection','Local hallucination and identifiable post-effect protection.',124)
+ mirageButton=button(m,'Mirage Protection: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,30),function() setMirage(not v.mirage) end)
+ mirageStatus=label(m,'Protection off',UDim2.fromOffset(12,94),UDim2.new(1,-24,0,21),'muted',11)
  configHooks.visualLighting={get=function() return {full=v.full,flash=v.flash,mirage=v.mirage} end,apply=function(data)
   if type(data)=='table' then if type(data.full)=='boolean' then setFull(data.full) end;if type(data.flash)=='boolean' then setFlash(data.flash) end;if type(data.mirage)=='boolean' then setMirage(data.mirage) end end
  end}
  onUnload(function()
   if v.connection then v.connection:Disconnect();v.connection=nil end
+  v.mirage=false;pcall(restoreHallucinations,false)
   pcall(restoreLighting);pcall(clearFlash);empAssist.fullbright=false
  end)
 end
