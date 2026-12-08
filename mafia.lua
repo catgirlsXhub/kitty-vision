@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.00: native replicated pointing positions, exact target matching, no head-direction vote guesses.
 -- V16.99: Veil-prioritized haunt attribution, forgiving directional history and repeated-effect deduplication.
 -- V16.98: silence speculative stab notifications; retain ESP and opt-in experimental event alerts.
 -- V16.97: concise experimental stab ESP label; retain testing warnings in settings and notifications.
@@ -161,7 +162,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.99',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.00',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1942,71 +1943,75 @@ local function setupOverlay()
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false,experimental=false,history={},samples={},meetingAt=nil,scanPhase=nil,diagnostic=nil,lastPublic={},flags={},speakers={},meetingMessages=0}
  -- Keep real totals separate from visible pointing observations.
- local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,looks={},guesses={}}
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,looks={},guesses={},pointPositions={}}
  function voteState:reset()
   self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
-  table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows);table.clear(self.looks);table.clear(self.guesses)
+  table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows);table.clear(self.looks);table.clear(self.guesses);table.clear(self.pointPositions)
   if self.layer then self.layer:Destroy();self.layer=nil end
  end
  function voteState:observeLooks(players,phase,now)
-  if phase~='Voting' then table.clear(self.looks);table.clear(self.guesses);return end
-  local camera=workspace.CurrentCamera
-  if not camera then table.clear(self.looks);table.clear(self.guesses);return end
-  local visible={}
-  local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.IgnoreWater=true
-  ray.FilterDescendantsInstances=player.Character and {player.Character} or {}
+  if phase~='Voting' then table.clear(self.looks);table.clear(self.guesses);table.clear(self.pointPositions);return end
+  local roster={}
   for _,p in ipairs(players) do
    local c=p.Character;local h=c and c:FindFirstChildOfClass('Humanoid');local head=c and c:FindFirstChild('Head');local root=c and c:FindFirstChild('HumanoidRootPart')
    if c and c:IsDescendantOf(workspace) and h and h.Health>0 and head and head:IsA('BasePart') and root and root:IsA('BasePart') and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then
-    local screen,on=camera:WorldToViewportPoint(head.Position)
-    if on and screen.Z>0 then
-     local hit=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,ray)
-     if not hit or hit.Instance:IsDescendantOf(c) then
-      local name=p:GetAttribute('RedactedLabel')
-      if type(name)~='string' or name=='' then name=p:GetAttribute('DisguiseName') or c:GetAttribute('DisguiseName') end
-      if type(name)~='string' or name=='' then name=h.DisplayName end
-      visible[p.UserId]={player=p,char=c,head=head,root=root,name=name}
-     end
-    end
+    local name=p:GetAttribute('RedactedLabel')
+    if type(name)~='string' or name=='' then name=p:GetAttribute('DisguiseName') or c:GetAttribute('DisguiseName') end
+    if type(name)~='string' or name=='' then name=h.DisplayName end
+    roster[p.UserId]={player=p,char=c,head=head,root=root,name=name}
    end
   end
-  local function pick(uid,origin,direction,pointing)
-   local best,first,second=nil,-1,-1
-   for tid,v in pairs(visible) do
-    if tid~=uid then
-     local d=v.root.Position-origin;local hd=v.head.Position-origin
-     if d.Magnitude>1 and d.Magnitude<=120 and hd.Magnitude>1 then
-      local score=math.max(direction:Dot(d.Unit),direction:Dot(hd.Unit))
-      if score>first then second=first;first=score;best=tid elseif score>second then second=score end
+  local function partDistance(part,point)
+   local localPoint=part.CFrame:PointToObjectSpace(point);local half=part.Size*.5
+   return Vector3.new(math.max(0,math.abs(localPoint.X)-half.X),math.max(0,math.abs(localPoint.Y)-half.Y),math.max(0,math.abs(localPoint.Z)-half.Z)).Magnitude
+  end
+  local function pickEndpoint(uid,point)
+   local best,first,second=nil,math.huge,math.huge
+   for tid,v in pairs(roster) do
+    if tid~=uid and (v.root.Position-point).Magnitude<8 then
+     local distance=math.huge
+     for _,part in ipairs(v.char:GetChildren()) do
+      if part:IsA('BasePart') and part.Name~='HumanoidRootPart' and part.Transparency<.98 then distance=math.min(distance,partDistance(part,point)) end
      end
+     if distance<first then second=first;first=distance;best=tid elseif distance<second then second=distance end
     end
    end
-   if best and first>=(pointing and .965 or .975) and first-second>=(pointing and .018 or .025) then return best end
+   if best and first<=.65 and second-first>=.35 then return best end
   end
   local nextLooks,nextCounts={},{}
-  for uid,v in pairs(visible) do
+  for uid,v in pairs(roster) do
    if v.player~=player then
     local c=v.char
-    local arm=c:FindFirstChild('RightUpperArm');local hand=c:FindFirstChild('RightHand')
-    local joint=arm and arm:FindFirstChild('RightShoulder')
-    local target,pointing=nil,false
-    if arm and arm:IsA('BasePart') and hand and hand:IsA('BasePart') and joint and joint:IsA('Motor6D') and not c:FindFirstChild('Gun') and not c:FindFirstChild('Flashlight') and not c:FindFirstChild('Minigun') then
-     local origin=(arm.CFrame*CFrame.new(0,arm.Size.Y/2,0)).Position
-     local av=hand.Position-origin
-     local _,angle=joint.Transform:ToAxisAngle()
-     if av.Magnitude>.25 and angle>.15 and math.abs(av.Unit.Y)<.78 then
-      target=pick(uid,origin,av.Unit,true);pointing=target~=nil
+    local entry=self.pointPositions[uid]
+    if entry and entry.character~=c then self.pointPositions[uid]=nil;entry=nil end
+    local target
+    if entry then
+     -- Native pointingService.updateArmPointing is the same world position
+     -- used by pointingController to animate the remote arm. 'r' means release.
+     if entry.position then target=pickEndpoint(uid,entry.position) end
+    else
+     -- Before the first native update, use a literal forward arm ray only.
+     -- Do not substitute head direction or infer a target from nearby angles.
+     local arm=c:FindFirstChild('RightUpperArm');local lower=c:FindFirstChild('RightLowerArm');local hand=c:FindFirstChild('RightHand')
+     local joint=arm and arm:FindFirstChild('RightShoulder')
+     if arm and arm:IsA('BasePart') and lower and lower:IsA('BasePart') and hand and hand:IsA('BasePart') and joint and joint:IsA('Motor6D') and joint.Part0 and not c:FindFirstChild('Gun') and not c:FindFirstChild('Flashlight') and not c:FindFirstChild('Minigun') then
+      local origin=(joint.Part0.CFrame*joint.C0).Position
+      local av=hand.Position-origin;local fore=hand.Position-lower.Position
+      local _,angle=joint.Transform:ToAxisAngle()
+      if av.Magnitude>.25 and fore.Magnitude>.1 and angle>.25 and math.abs(av.Unit.Y)<.85 and av.Unit:Dot(fore.Unit)>.90 then
+       local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
+       local hit=workspace:Raycast(hand.Position,fore.Unit*120,ray)
+       if hit then for tid,dest in pairs(roster) do if tid~=uid and hit.Instance:IsDescendantOf(dest.char) then target=tid;break end end end
+      end
      end
     end
-    if not target then target=pick(uid,v.head.Position,v.head.CFrame.LookVector,false) end
     if target then
-     local old=self.looks[uid];local dest=visible[target]
+     local old=self.looks[uid];local dest=roster[target]
      local continuous=old and old.target==target and old.char==c and old.targetChar==dest.char and now-old.last<=1.2
      local since=continuous and old.since or now
-     local armSince=pointing and ((continuous and old.armSince) or now) or nil
      local stable=now-since>=.35
-     local held=armSince~=nil and now-armSince>=1.5
-     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,armSince=armSince,last=now,stable=stable,held=held}
+     local held=now-since>=1.5
+     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,last=now,stable=stable,held=held}
      if held then nextCounts[target]=(nextCounts[target] or 0)+1 end
     end
    end
@@ -2064,12 +2069,12 @@ local function setupOverlay()
  end
  function voteState:label(plr)
   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-  if look and look.stable then lines[#lines+1]=(look.held and 'Likely voted ' or 'Eyeing ')..look.name end
+  if look and look.stable then lines[#lines+1]='Pointing at '..look.name end
   if n~=nil then
    local ch=self.changes[uid];local suffix=ch and string.format(' (%+d)',ch.delta) or ''
    lines[#lines+1]=string.format('%d %s',n,n==1 and 'vote' or 'votes')..suffix
   elseif self.guesses[uid] then
-   local guess=self.guesses[uid];lines[#lines+1]=string.format('~%d %s',guess,guess==1 and 'vote' or 'votes')
+   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d pointing',guess)
   end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
@@ -2261,6 +2266,21 @@ local function setupOverlay()
   if not svc then return end
   -- Same read-only public property observed by the native gameController.
   if opts.votes then
+   bindRoleSource('nativePointing',function()
+    local sourceEpoch=epoch
+    return existingService('pointingService').updateArmPointing:connect(function(data)
+     if not alive or epoch~=sourceEpoch or not opts.players or not opts.votes or type(data)~='table' then return end
+     local ok,phase=pcall(function() return svc.gamePhase:get() end)
+     if not ok or phase~='Voting' then return end
+     for key,value in pairs(data) do
+      local uid=tonumber(key);local p=uid and Players:GetPlayerByUserId(uid)
+      if p and p~=player and p.Character then
+       if value=='r' then voteState.pointPositions[uid]={character=p.Character,position=nil};voteState.looks[uid]=nil
+       elseif typeof(value)=='Vector3' and value.X==value.X and value.Y==value.Y and value.Z==value.Z and value.Magnitude<math.huge then voteState.pointPositions[uid]={character=p.Character,position=value} end
+      end
+     end
+    end)
+   end)
    bindRoleSource('publicBallots',function()
     local sourceEpoch=epoch
     return svc.talliedVotes:observe(function(data)
@@ -4056,7 +4076,7 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting','Eyeing, likely votes and available native totals.',76)
+ local votesCard=card('ESP','Voting','Actual pointing direction and available native vote totals.',76)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
