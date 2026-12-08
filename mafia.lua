@@ -1547,7 +1547,7 @@ local function setupOverlay()
   local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,ZIndex=4},self.layer);round(panel,12)
   new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
   new('UIStroke',{Color=rgb('76E3D1'),Transparency=.40,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
-  new('TextLabel',{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,14),BackgroundTransparency=1,Text='KITTY / PUBLIC BALLOTS',Font=Enum.Font.GothamBold,TextSize=10,TextColor3=rgb('82E9D9'),TextXAlignment=Enum.TextXAlignment.Left},panel)
+  self.kicker=new('TextLabel',{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,14),BackgroundTransparency=1,Text='KITTY / PUBLIC BALLOTS',Font=Enum.Font.GothamBold,TextSize=10,TextColor3=rgb('82E9D9'),TextXAlignment=Enum.TextXAlignment.Left},panel)
   self.header=new('TextLabel',{Position=UDim2.fromOffset(12,25),Size=UDim2.new(1,-24,0,20),BackgroundTransparency=1,Text='LIVE VOTING',Font=Enum.Font.GothamBold,TextSize=16,TextColor3=rgb('F4F7FF'),TextXAlignment=Enum.TextXAlignment.Left},panel)
   self.status=new('TextLabel',{Position=UDim2.fromOffset(12,48),Size=UDim2.new(1,-24,0,17),BackgroundTransparency=1,Text='',Font=Enum.Font.GothamMedium,TextSize=11,TextColor3=rgb('A9B9CB'),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},panel)
   self.list=new('ScrollingFrame',{Position=UDim2.fromOffset(10,72),Size=UDim2.new(1,-20,1,-82),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=rgb('76E3D1')},panel)
@@ -1562,6 +1562,7 @@ local function setupOverlay()
    sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
   end
   local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
+  self.kicker.Text=source=='estimate' and 'KITTY / PRISM OBSERVATIONS' or 'KITTY / NATIVE BALLOTS';self.kicker.TextColor3=source=='estimate' and rgb('F794D9') or rgb('82E9D9')
   self.header.Text=source=='estimate' and 'POINTING ESTIMATES' or source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
   if source=='estimate' then self.status.Text=total>0 and (tostring(total)..' stable aims | votes unknown') or 'No stable pointing | votes unknown'
   elseif source=='waiting' then self.status.Text='Counts not publicly available'
