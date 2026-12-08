@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.05: responsive account identity footer, avatar alignment and padded overlay borders.
 -- V17.04: single-candidate Witch Silence experiment; no inactivity or missing-source guesses.
 -- V17.03: exclude No Scoper, Soviet EMP and Eagle 500KG from the perk encyclopedia.
 -- V17.02: show native perk configuration captions and original card art.
@@ -166,7 +167,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.04',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.05',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3351,17 +3352,19 @@ local function setupOverlay()
  function appearance.apply(target,m)
   local percent=target:IsA('Player') and appearance.playerSize or appearance.medkitSize
   local scaleFactor=percent/100
-  local height=m.baseHeight+(m.accountRow and 29 or 0)
-  if m.lastHeight~=height or m.lastScale~=percent then
-   m.panel.Size=UDim2.fromOffset(156,height)
+  local width=m.accountRow and (m.accountWidth or 156) or 156
+  local height=m.baseHeight+(m.accountRow and 36 or 0)
+  if m.lastHeight~=height or m.lastScale~=percent or m.lastWidth~=width then
+   m.panel.Size=UDim2.fromOffset(width,height)
    m.uiScale.Scale=scaleFactor
-   m.bill.Size=UDim2.fromOffset(math.max(1,math.ceil(156*scaleFactor)),math.max(1,math.ceil(height*scaleFactor)))
-   m.lastHeight=height;m.lastScale=percent
+   -- Reserve a few physical pixels around the centered panel for its outer UIStroke.
+   m.bill.Size=UDim2.fromOffset(math.max(1,math.ceil(width*scaleFactor)+6),math.max(1,math.ceil(height*scaleFactor)+6))
+   m.lastHeight=height;m.lastScale=percent;m.lastWidth=width
   end
   -- Keep the identity footer entirely inside the card, below all role details.
   if m.lastFooterBase~=m.baseHeight or m.lastFooterRow~=m.accountRow then
    if m.accountRow then
-    m.accountRow.Position=UDim2.fromOffset(12,m.baseHeight+4)
+    m.accountRow.Position=UDim2.fromOffset(10,m.baseHeight+6)
     m.accent.Size=UDim2.fromOffset(3,math.max(0,m.baseHeight-8))
    else
     m.accent.Size=UDim2.new(0,3,1,-8)
@@ -3401,7 +3404,7 @@ local function setupOverlay()
   end
   if not m then
    local b=new('BillboardGui',{Name='KittyOverlayLabel',Adornee=anchor,Size=UDim2.fromOffset(156,25),StudsOffsetWorldSpace=target:IsA('Player') and Vector3.new(0,2.8,0) or Vector3.new(0,2.5,0),AlwaysOnTop=true,LightInfluence=0,Enabled=true,MaxDistance=math.huge},pg)
-   local panel=new('Frame',{Size=UDim2.fromOffset(156,25),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.06,BorderSizePixel=0},b);round(panel,8)
+   local panel=new('Frame',{Size=UDim2.fromOffset(156,25),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.06,BorderSizePixel=0},b);round(panel,8)
    local gradient=new('UIGradient',{Color=ColorSequence.new(color:Lerp(rgb('242235'),.86),rgb('0A0B13')),Rotation=100},panel)
    local uiScale=new('UIScale',{Scale=1},panel)
    local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1.2,Transparency=.24,Color=color},panel)
@@ -3417,12 +3420,16 @@ local function setupOverlay()
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
-   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(12,m.baseHeight+4),Size=UDim2.new(1,-24,0,18),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,5)
-   local image=new('ImageLabel',{Size=UDim2.fromOffset(14,14),Position=UDim2.fromOffset(4,2),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100'},row);round(image,9)
-   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(22,0),Size=UDim2.new(1,-28,1,0),BackgroundTransparency=1,Text='@'..target.Name,TextColor3=rgb('CED6E7'),TextSize=10,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
+   local username='@'..target.Name
+   local measured=game:GetService('TextService'):GetTextSize(username,11,Enum.Font.GothamMedium,Vector2.new(1000,100)).X
+   -- 20px outer inset + 30px avatar/text lead + 8px right inset + 4px text slack.
+   m.accountWidth=math.clamp(math.ceil(measured)+62,156,248)
+   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(10,m.baseHeight+6),Size=UDim2.new(1,-20,0,24),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,6)
+   local image=new('ImageLabel',{Size=UDim2.fromOffset(18,18),Position=UDim2.fromOffset(5,3),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100',ScaleType=Enum.ScaleType.Fit},row);round(image,9)
+   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-38,1,0),BackgroundTransparency=1,Text=username,TextColor3=rgb('E2E8F4'),TextSize=11,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd},row)
    m.accountRow=row;m.lastAccountBoxes=nil
   elseif not showAccount and m.accountRow then
-   m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.lastAccountBoxes=nil
+   m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.accountWidth=nil;m.lastAccountBoxes=nil
   end
   if m.lastText~=text or m.lastSilence~=silence or m.lastVoteLabel~=voteLabel then
    local name,detail=text:match('^([^\n]*)\n?(.*)$')
