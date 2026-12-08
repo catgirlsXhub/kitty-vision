@@ -1502,6 +1502,7 @@ local function setupOverlay()
   table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles)
   appearance.poisonEpoch=(appearance.poisonEpoch or 0)+1
   if appearance.janitorActions then table.clear(appearance.janitorActions) end
+  if appearance.doctorAudio then table.clear(appearance.doctorAudio) end
   table.clear(teamRoles);teamFaction=nil;table.clear(ownTeamRoles);ownTeamRequest.revision+=1;ownTeamRequest.last=-math.huge;ownTeamRequest.busy=false;ownTeamRequest.role=nil;table.clear(nativeRoleState);table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence);table.clear(doorPositions);notices:clear(true)
  end
  local function stopDoors()
@@ -2030,7 +2031,7 @@ local function setupOverlay()
   local old=inferred[plr]
   if old and old.character==c and old.direct then return end
   if old and old.character==c and old.id~=id then inferred[plr]=nil;return end
-  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1}
+  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1,corroborated=old and old.character==c and old.id==id and old.corroborated==true or false}
   reportRole('action clue '..plr.UserId,id..' evidence '..tostring(inferred[plr].count))
  end
  function notices:team(list,own)
@@ -2097,7 +2098,7 @@ local function setupOverlay()
   local hint=inferred[plr]
   if known and known~='veil' then return known,true end
   if hint and hint.character==plr.Character then
-   local supported=(hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+   local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
    return hint.id,hint.direct==true,(hint.count>=2 or supported)
   end
  end
@@ -2234,6 +2235,14 @@ local function setupOverlay()
   end
   publish('mafia',groups.mafia,mValid);publish('veil',groups.veil,vValid)
  end
+ appearance.doctorAudio=setmetatable({},{__mode='k'})
+ function appearance.corroborateDoctor(patient,state,now)
+  local actor=state.healer;local hint=actor and inferred[actor]
+  local audio=appearance.doctorAudio[patient]
+  if not audio or audio.character~=state.character or audio.epoch~=(appearance.poisonEpoch or 0) or not state.healedAt or math.abs(audio.time-state.healedAt)>1.2 then return end
+  if not hint or hint.id~='doctor' or hint.character~=actor.Character then return end
+  hint.corroborated=true;appearance.doctorAudio[patient]=nil
+ end
  local function sampleRecoveries(list,now,phase,counts,own)
   for _,patient in ipairs(list) do
    local char=patient.Character
@@ -2255,13 +2264,19 @@ local function setupOverlay()
        local actor=recoveryActor(state,candidate,count,now)
        if actor then
         local _,actorChar=livingRoot(actor)
-        if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then evidence(actor,'doctor',counts,own) end
+        if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then
+         local hum=char:FindFirstChildOfClass('Humanoid')
+         if hum and hum.Health>0 and roleCandidate(actor,'doctor',counts,own) then
+          evidence(actor,'doctor',counts,own);state.healer=actor;state.healedAt=now
+          appearance.corroborateDoctor(patient,state,now)
+         end
+        end
        end
       end
      end
     else state.nearby=nil;state.nearbyAt=nil end
     if state.downed and not downed then state.untilTime=now+6;state.nearby=nil;state.nearbyAt=nil;state.visits=0 end
-    if downed then state.untilTime=0 end
+    if downed then state.untilTime=0;state.healer=nil;state.healedAt=nil end
     state.downed=downed;state.sample=now
    else recoveryStates[patient]=nil end
   end
@@ -2690,6 +2705,26 @@ local function setupOverlay()
    local sound,source=event.sound,event.source
    if typeof(sound)~='Instance' or not sound:IsA('Sound') or typeof(source)~='Instance' or typeof(event.position)~='Vector3' then return end
    local name=string.lower(sound.Name)
+   -- A recovery sound confirms the recovery, not the healer. Match only an actual
+   -- patient character source and a separately observed downed-to-living transition.
+   if name=='doctorsavedwoundedperson' or tostring(sound.SoundId):match('(%d+)$')=='1843054047' then
+    if type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
+    local ready,_,phase=readRound();if not ready or phase~='Night' then return end
+    local node=source
+    while node and node~=workspace do
+     if node:IsA('Model') then
+      local patient=Players:GetPlayerFromCharacter(node)
+      if patient and patient.Character==node then
+       appearance.doctorAudio[patient]={character=node,time=os.clock(),epoch=appearance.poisonEpoch or 0}
+       local state=recoveryStates[patient]
+       if state and state.character==node then appearance.corroborateDoctor(patient,state,os.clock()) end
+       break
+      end
+     end
+     node=node.Parent
+    end
+    return
+   end
    -- Exact identifiers and sound IDs from audioConfig. Do not count normal opening.
    local cleanupKind=({janitorcleanup='a cleanup sound',doorunlocked='a door unlocking',closetunlocked='a closet unlocking',lockerunlocked='a locker unlocking'})[name]
    if not cleanupKind then
@@ -2900,7 +2935,7 @@ local function setupOverlay()
        table.insert(parts,'MAFIA')
        color=factionColors.mafia;effectiveRole='mafia'
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
-       local supported=(hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+       local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
        local prefix=hint.direct and '' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
