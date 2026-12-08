@@ -2992,6 +2992,9 @@ local function setupOverlay()
   local hint=inferred[plr]
   local strong=hint and ((id=='mirage' and (hint.hauntCount or 0)>=3) or (id=='saboteur' and (hint.lockCount or 0)>=3) or (id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2)))
   local grade=confirmed and 'Confirmed' or strong and 'Highly likely' or likely and 'Likely' or 'Possible'
+   -- Weapon action notices already communicate this evidence; preserve role display.
+   local w=weaponEvidence[plr]
+   if id=='mafia' and confirmed and w and w.character==plr.Character and (w.kind=='shot' or w.kind=='aimed' or w.kind=='equipped') then return end
   local color=appearance.roleRGB[id] or (id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or appearance.roleRGB[factions[id]] or factionColors[factions[id]])
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
  end
@@ -3091,8 +3094,11 @@ local function setupOverlay()
   local guess=self.deducedSides and self.deducedSides[found]=='mafia' and self.deduced[found] or nil
   local grade=exact=='mafia' and 'confirmed' or exact=='witch' and 'witch' or exact=='bodyguard' and 'bodyguard' or guess=='bodyguard' and 'likely-bodyguard' or guess=='mafia' and 'likely-mafia' or 'faction'
   self.lastMafia={player=found,character=found.Character,grade=grade}
-  local title=grade=='confirmed' and 'CONFIRMED MAFIA' or 'LAST KNOWN MAFIA MEMBER'
+  local w=weaponEvidence[found]
+  local gunKnown=w and w.character==found.Character and (w.kind=='shot' or w.kind=='aimed' or w.kind=='equipped')
+  local title=grade=='confirmed' and not gunKnown and 'CONFIRMED MAFIA' or 'LAST KNOWN MAFIA MEMBER'
   local detail=grade=='confirmed' and ' Confirmed Mafia killer.' or grade=='witch' and ' Confirmed Witch.' or grade=='bodyguard' and ' Confirmed Bodyguard.' or grade=='likely-bodyguard' and ' Likely Bodyguard.' or grade=='likely-mafia' and ' Likely Mafia killer.' or ' Mafia faction identified; exact role unknown.'
+  if grade=='confirmed' and gunKnown then detail='' end
   self:push('last-mafia:'..found.UserId..':'..grade,title,self:name(found)..' is the last currently identified living Mafia member.'..detail,factionColors.mafia)
  end
  function notices:deduceAfterWitch(list,counts,own,mafiaCaps,maxGuard)
