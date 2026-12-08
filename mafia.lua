@@ -1110,9 +1110,9 @@ do
  mirageStatus=label(m,'Protection off',UDim2.fromOffset(12,94),UDim2.new(1,-24,0,21),'muted',11)
  -- Auto Puppeteer: observe only the rendered timing rings and request normal Space input.
  do
-  local c=card('Actions','Auto Puppeteer','Presses Space when the visible resistance rings align.',112)
+  local c=card('Actions',nil,nil,56);cards[#cards][3]='Auto Puppeteer'
   local enabled=false;local connection=nil;local b
-  local status=label(c,'Off',UDim2.fromOffset(12,90),UDim2.new(1,-24,0,19),'muted',11)
+  local status=label(c,'',UDim2.fromOffset(0,0),UDim2.fromOffset(0,0),'muted',11);status.Visible=false
   local seen=setmetatable({},{__mode='k'})
   local activeGui=nil;local lastPress=-math.huge;local pressed=0;local held=false;local releaseKey=nil
   local vim
@@ -1194,7 +1194,7 @@ do
    setStatus(enabled and 'Waiting for Puppeteer...' or 'Off')
    if enabled then connection=run.RenderStepped:Connect(sample) end
   end
-  b=button(c,'Auto Puppeteer: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not enabled) end)
+  b=button(c,'Auto Puppeteer: OFF',UDim2.fromOffset(10,10),UDim2.new(1,-20,0,36),function() apply(not enabled) end)
   configHooks.autoPuppeteer={get=function() return enabled end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
   onUnload(function() enabled=false;if connection then connection:Disconnect();connection=nil end;release();table.clear(seen) end)
  end
