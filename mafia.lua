@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.95: experimental silence labels, broader attribute checks and conversation activity fallback.
 -- V16.94: yield meeting cursor ownership to native right-mouse camera drag; retain idle cursor freedom.
 -- V16.93: local spectator roster with automatic updates and client camera target selection.
 -- V16.92: put the experimental Witch Silence toggle directly beneath Player ESP.
@@ -156,7 +157,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.94',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.95',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1935,7 +1936,7 @@ local function setupOverlay()
  local ownRoleCache=nil;local roleServiceCache=nil;local resolvingCore=false;local resolvingOptional=false;local lastErrorAt=-math.huge;local lastError=nil
  local clueConnection=nil;local clues={};local activeNight=false
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
- local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false,experimental=false,history={},samples={},meetingAt=nil,scanPhase=nil,diagnostic=nil,lastPublic={}}
+ local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false,experimental=false,history={},samples={},meetingAt=nil,scanPhase=nil,diagnostic=nil,lastPublic={},flags={},speakers={},meetingMessages=0}
  -- Keep real totals separate from visible pointing observations.
  local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil,public=nil,received=false,looks={},guesses={}}
  function voteState:reset()
@@ -2342,7 +2343,7 @@ local function setupOverlay()
     if lastSwaps~=nil and v.swaps~=lastSwaps then
      table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles)
      table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence)
-     table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.history);table.clear(silenceNotes.samples);table.clear(silenceNotes.lastPublic);silenceNotes.scanPhase=nil
+     table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.history);table.clear(silenceNotes.samples);table.clear(silenceNotes.lastPublic);table.clear(silenceNotes.flags);table.clear(silenceNotes.speakers);silenceNotes.meetingMessages=0;silenceNotes.scanPhase=nil
      appearance.poisonEpoch=(appearance.poisonEpoch or 0)+1
      if appearance.doctorAudio then table.clear(appearance.doctorAudio) end
      if appearance.janitorActions then table.clear(appearance.janitorActions) end
@@ -3338,7 +3339,7 @@ local function setupOverlay()
    end
    local silenceHeight=silence and 15 or 0
    m.silenceText.Visible=silence~=nil
-   m.silenceText.Text=({explicit='SILENCED',possible='POSSIBLY SILENCED',transition='EXP: CHAT BLOCKED',missing='EXP: CHAT SOURCE LOST',restricted='EXP: RESTRICTED CHAT'})[silence] or ''
+   m.silenceText.Text=({explicit='SILENCED',possible='POSSIBLY SILENCED',transition='SILENCED (EXP)',missing='SILENCED (EXP)',restricted='SILENCED (EXP)',attribute='SILENCED (EXP)',inactive='SILENCED? (EXP)'})[silence] or ''
    m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
    local voteHeight=voteLabel and math.max(14,math.ceil(game:GetService('TextService'):GetTextSize(voteLabel,11,Enum.Font.GothamBold,Vector2.new(140,10000)).Y)+3) or 0
    m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
@@ -3597,10 +3598,12 @@ local function setupOverlay()
    local now=os.clock()
    if notes.experimental then
     if phase~=notes.scanPhase then
-     notes.scanPhase=phase;notes.meetingAt=phase=='Discussion' and now or nil
-     table.clear(notes.samples)
+     local previous=notes.scanPhase;notes.scanPhase=phase
+     if phase=='Discussion' then notes.meetingAt=now;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0
+     elseif phase~='Voting' or previous~='Discussion' then notes.meetingAt=nil;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0 end
     end
     local open,blocked,missing,guesses=0,0,0,0
+    local speakerCount=0;for _ in pairs(notes.speakers) do speakerCount+=1 end
     if phase=='Discussion' then
      for _,p in ipairs(playerList) do
       local c=p.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
@@ -3617,17 +3620,33 @@ local function setupOverlay()
        if not sample or sample.character~=c or sample.state~=state then sample={character=c,state=state,since=now};notes.samples[uid]=sample end
        local recentMessage=notes.lastPublic[uid]
        local spoke=recentMessage and recentMessage.character==c and recentMessage.time>=sample.since
-       local settled=notes.meetingAt and now-notes.meetingAt>=2
-       if settled and openCount>0 and not spoke then
-        if state=='blocked' and now-sample.since>=.8 then experimental[uid]=history.wasOpen and 'transition' or 'restricted'
-        elseif state=='missing' and history.wasOpen and openCount>=2 and now-sample.since>=2.5 then experimental[uid]='missing' end
+       local settled=notes.meetingAt and now-notes.meetingAt>=1.5
+       local meetingSpoke=recentMessage and recentMessage.character==c and notes.meetingAt and recentMessage.time>=notes.meetingAt
+       local _,side=notices:identity(p,disguiseCounts,myRole)
+       local attribute=false
+       for _,obj in ipairs({p,c}) do
+        for key,value in pairs(obj:GetAttributes()) do
+         local normalized=key:lower():gsub('[^%w]','')
+         if (normalized=='silence' or normalized=='issilenced' or normalized=='witchsilence' or normalized=='hexed' or normalized=='witchhexed' or normalized=='chatmuted' or normalized=='chatblocked') and (value==true or (type(value)=='number' and value==1)) then attribute=true;break end
+        end
+        if attribute then break end
        end
-       if experimental[uid] then guesses+=1 end
-      else notes.samples[uid]=nil end
+       if p~=player and side~='mafia' then
+        if attribute and not meetingSpoke then experimental[uid]='attribute'
+        elseif settled and not spoke then
+         if state=='blocked' and now-sample.since>=.4 and (openCount>0 or history.wasOpen or speakerCount>=2) then experimental[uid]=history.wasOpen and 'transition' or 'restricted'
+         elseif state=='missing' and openCount>=2 and now-sample.since>=1.5 then experimental[uid]='missing'
+         elseif notes.meetingAt and now-notes.meetingAt>=12 and speakerCount>=3 and notes.meetingMessages>=5 and not meetingSpoke then experimental[uid]='inactive' end
+        end
+       end
+       if experimental[uid] then notes.flags[uid]={character=c,kind=experimental[uid]};guesses+=1 else notes.flags[uid]=nil end
+      else notes.samples[uid]=nil;notes.flags[uid]=nil end
      end
+    elseif phase=='Voting' then
+     for _,p in ipairs(playerList) do local flag=notes.flags[p.UserId];local c=p.Character;if flag and c==flag.character and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then experimental[p.UserId]=flag.kind;guesses+=1 end end
     end
     if notes.diagnostic then
-     local message=phase=='Discussion' and string.format('Open %d | blocked %d | missing %d | flags %d',open,blocked,missing,guesses) or 'Waiting for discussion...'
+     local message=phase=='Discussion' and string.format('Chat %d | blocked %d | missing %d | speakers %d | flags %d',open,blocked,missing,speakerCount,guesses) or phase=='Voting' and ('Voting | flags '..guesses) or 'Waiting for discussion...'
      if notes.diagnostic.Text~=message then notes.diagnostic.Text=message end
     end
    elseif notes.diagnostic and notes.diagnostic.Text~='Experiment off' then notes.diagnostic.Text='Experiment off' end
@@ -3838,10 +3857,10 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','Unverified chat-source clues. False positives possible.',112)
+  local c=card('ESP','Witch Silence (Experimental)','Aggressive guesses from chat clues and inactivity.',112)
   local b
   local function apply(value)
-   notes.experimental=value==true;table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);notes.scanPhase=nil;notes.meetingAt=nil
+   notes.experimental=value==true;table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
    b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
    notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
    if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
@@ -3853,7 +3872,7 @@ local function setupOverlay()
    return game:GetService('TextChatService').MessageReceived:Connect(function(msg)
     if not alive or notes.closed or not notes.experimental or not msg.TextSource or not msg.TextChannel or msg.TextChannel.Name~='RBXGeneral' then return end
     local uid=msg.TextSource.UserId;local p=Players:GetPlayerByUserId(uid)
-    if p and p.Character then notes.lastPublic[uid]={character=p.Character,time=os.clock()} end
+    if p and p.Character then notes.lastPublic[uid]={character=p.Character,time=os.clock()};if notes.scanPhase=='Discussion' then notes.speakers[uid]=true;notes.meetingMessages+=1 end;notes.flags[uid]=nil end
    end)
   end)
   if ok and conn then table.insert(notes.connections,conn) end
@@ -3891,7 +3910,7 @@ local function setupOverlay()
  do
   local notes=silenceNotes
   local function clear()
-   notes.selfSilenced=false;notes.serial+=1;table.clear(notes.marked);table.clear(notes.samples);notes.scanPhase=nil;notes.meetingAt=nil
+   notes.selfSilenced=false;notes.serial+=1;table.clear(notes.marked);table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
   end
   -- Observe the same local system-message feed used by chatController.
   -- Personal notification only; no hidden relay or actor inference.
@@ -3900,8 +3919,13 @@ local function setupOverlay()
    while alive and not notes.closed and not (chatBound and roundBound) do
     if not chatBound then
      local ok,conn=pcall(function()
-      return existingService('chatService').onSystemMessage:connect(function(message,body)
-       if notes.closed or not alive or body or type(message)~='string' then return end
+      return existingService('chatService').onSystemMessage:connect(function(message,body,source)
+       if notes.closed or not alive then return end
+       if notes.experimental and notes.scanPhase=='Discussion' and type(body)=='string' and body~='' and typeof(source)=='Instance' then
+        local p=source:IsA('Player') and source or source:IsA('Model') and Players:GetPlayerFromCharacter(source) or nil
+        if p and p.Character then notes.lastPublic[p.UserId]={character=p.Character,time=os.clock()};notes.speakers[p.UserId]=true;notes.meetingMessages+=1;notes.flags[p.UserId]=nil end
+       end
+       if body or type(message)~='string' then return end
        local plain=message:gsub('<[^>]->',''):gsub('’',"'"):lower()
        if not plain:find("the witch's hex has sealed your lips",1,true) then return end
        if not notes.selfSilenced then
@@ -3939,7 +3963,7 @@ local function setupOverlay()
    end
   end)
   onUnload(function()
-   notes.closed=true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic)
+   notes.closed=true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers)
    for _,conn in ipairs(notes.connections) do disconnect(conn) end
    table.clear(notes.connections)
   end)
