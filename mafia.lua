@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.09: hide overhead theme titles and reclaim banner spacing; retain all cosmetic presets.
 -- V17.08: ten selectable ESP cosmetic themes with preview, role palettes, banners, fonts and config persistence.
 -- V17.07: living Veil role elimination using fresh ability observations and likely-role exclusions.
 -- V17.06: experimental stab confirmation is notification-only; persistent overlay uses Mafia role label.
@@ -170,7 +171,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.08',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.09',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3491,7 +3492,7 @@ local function setupOverlay()
   local theme=appearance.getTheme()
   local key=roleColorKey or (target:IsA('Player') and 'unknown' or 'medkit')
   color=appearance.themeColor(key,color)
-  local headerHeight=appearance.theme~='Basic' and opts.boxes and 15 or 0
+  local headerHeight=0
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
   if m and not m.bill.Parent then clearMark(target);m=nil end
@@ -3548,7 +3549,7 @@ local function setupOverlay()
    m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence;m.lastVoteLabel=voteLabel
   end
   appearance.apply(target,m)
-  m.banner.Visible=headerHeight>0
+  m.banner.Visible=false
   if m.lastTheme~=appearance.theme then
    local corner=m.panel:FindFirstChildOfClass('UICorner');if corner then corner.CornerRadius=UDim.new(0,theme.radius) end
    m.border.Thickness=theme.stroke;m.border.Transparency=theme.alpha
