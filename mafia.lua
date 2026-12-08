@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.04: single-candidate Witch Silence experiment; no inactivity or missing-source guesses.
 -- V17.03: exclude No Scoper, Soviet EMP and Eagle 500KG from the perk encyclopedia.
 -- V17.02: show native perk configuration captions and original card art.
 -- V17.01: mark voting ESP as experimental and in testing.
@@ -165,7 +166,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.03',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.04',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3433,7 +3434,7 @@ local function setupOverlay()
    end
    local silenceHeight=silence and 15 or 0
    m.silenceText.Visible=silence~=nil
-   m.silenceText.Text=({explicit='SILENCED',possible='POSSIBLY SILENCED',transition='SILENCED (EXP)',missing='SILENCED (EXP)',restricted='SILENCED (EXP)',attribute='SILENCED (EXP)',inactive='SILENCED? (EXP)'})[silence] or ''
+   m.silenceText.Text=({explicit='SILENCED',possible='POSSIBLY SILENCED (EXP)',transition='SILENCED (EXP)',missing='SILENCED (EXP)',restricted='SILENCED (EXP)',attribute='SILENCED (EXP)',inactive='SILENCED? (EXP)'})[silence] or ''
    m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
    local voteHeight=voteLabel and math.max(14,math.ceil(game:GetService('TextService'):GetTextSize(voteLabel,11,Enum.Font.GothamBold,Vector2.new(140,10000)).Y)+3) or 0
    m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
@@ -3646,103 +3647,98 @@ local function setupOverlay()
   local wanted={};local candidates={};local highlightCount=0
   if opts.players then
    local playerList=Players:GetPlayers();local disguiseCounts={};local myRole=currentOwnRole()
-   -- Observe existing general-channel TextSources only; missing sources are unknown.
-   -- Chat restrictions are not proof of a curse; require stable differential evidence.
-   local restricted={}
-   local tracked=silenceNotes.marked
-   local observed={}
-   local openCount=0
-   if phase=='Discussion' then
-    local channels=game:GetService('TextChatService'):FindFirstChild('TextChannels')
-    local general=channels and channels:FindFirstChild('RBXGeneral')
-    if general and general:IsA('TextChannel') then
-     for _,source in ipairs(general:GetChildren()) do
-      if source:IsA('TextSource') then
-       local p=Players:GetPlayerByUserId(source.UserId);local c=p and p.Character
-       local h=c and c:FindFirstChildOfClass('Humanoid')
-       if p and c and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') then
-        local ok,canSend=pcall(function() return source.CanSend end)
-        if ok and type(canSend)=='boolean' then
-         local old=observed[p.UserId]
-         observed[p.UserId]={character=c,canSend=canSend or (old and old.canSend==true) or false}
-        end
-       end
-      end
-     end
-     for _,entry in pairs(observed) do if entry.canSend then openCount+=1 end end
-    end
-   end
-   for uid,entry in pairs(tracked) do
-    local current=observed[uid]
-    if openCount==0 or not current or current.canSend or current.character~=entry.character then tracked[uid]=nil end
-   end
-   if openCount>0 then
-    for uid,entry in pairs(observed) do
-     if not entry.canSend then
-      local prior=tracked[uid]
-      if not prior then prior={character=entry.character,count=0};tracked[uid]=prior end
-      prior.count=math.min(2,prior.count+1)
-      if prior.count>=2 then restricted[uid]=true end
-     end
-    end
-   end
-   -- Experimental evidence is separate from native silence attributes and ordinary role inference.
+   -- Witch Silence experiment: a quiet player is not a silenced player.
+   -- At most one label; only explicit status or a stable permission transition can qualify.
    local experimental={}
    local notes=silenceNotes
    local now=os.clock()
    if notes.experimental then
     if phase~=notes.scanPhase then
      local previous=notes.scanPhase;notes.scanPhase=phase
-     if phase=='Discussion' then notes.meetingAt=now;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0
-     elseif phase~='Voting' or previous~='Discussion' then notes.meetingAt=nil;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0 end
+     if phase=='Discussion' then
+      notes.meetingAt=now;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0
+     elseif phase~='Voting' or previous~='Discussion' then
+      notes.meetingAt=nil;table.clear(notes.samples);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0
+     end
     end
-    local open,blocked,missing,guesses=0,0,0,0
-    local speakerCount=0;for _ in pairs(notes.speakers) do speakerCount+=1 end
+    local function eligible(p,c)
+     local h=c and c:FindFirstChildOfClass('Humanoid')
+     return h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained')
+    end
+    local open,blocked,missing=0,0,0
+    local explicitCandidates,transitionCandidates={},{}
+    local selected,kind=nil,nil
+    local status='Waiting for discussion...'
     if phase=='Discussion' then
+     local observed={}
+     local channels=game:GetService('TextChatService'):FindFirstChild('TextChannels')
+     local general=channels and channels:FindFirstChild('RBXGeneral')
+     if general and general:IsA('TextChannel') then
+      for _,source in ipairs(general:GetChildren()) do
+       if source:IsA('TextSource') then
+        local p=Players:GetPlayerByUserId(source.UserId)
+        if p and eligible(p,p.Character) then
+         local ok,canSend=pcall(function() return source.CanSend end)
+         if ok and type(canSend)=='boolean' then
+          observed[p.UserId]=canSend or observed[p.UserId]==true
+         end
+        end
+       end
+      end
+     end
      for _,p in ipairs(playerList) do
-      local c=p.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
-      local eligible=c and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained')
-      local uid=p.UserId
-      if eligible then
+      local uid,c=p.UserId,p.Character
+      if eligible(p,c) then
        local current=observed[uid]
+       local state=current==true and 'open' or current==false and 'blocked' or 'missing'
        local history=notes.history[uid]
        if not history or history.character~=c then history={character=c,wasOpen=false};notes.history[uid]=history end
-       local state=current and (current.canSend and 'open' or 'blocked') or 'missing'
        if state=='open' then open+=1;history.wasOpen=true
        elseif state=='blocked' then blocked+=1 else missing+=1 end
        local sample=notes.samples[uid]
-       if not sample or sample.character~=c or sample.state~=state then sample={character=c,state=state,since=now};notes.samples[uid]=sample end
-       local recentMessage=notes.lastPublic[uid]
-       local spoke=recentMessage and recentMessage.character==c and recentMessage.time>=sample.since
-       local settled=notes.meetingAt and now-notes.meetingAt>=1.5
-       local meetingSpoke=recentMessage and recentMessage.character==c and notes.meetingAt and recentMessage.time>=notes.meetingAt
-       local _,side=notices:identity(p,disguiseCounts,myRole)
-       local attribute=false
-       for _,obj in ipairs({p,c}) do
-        for key,value in pairs(obj:GetAttributes()) do
-         local normalized=key:lower():gsub('[^%w]','')
-         if (normalized=='silence' or normalized=='issilenced' or normalized=='witchsilence' or normalized=='hexed' or normalized=='witchhexed' or normalized=='chatmuted' or normalized=='chatblocked') and (value==true or (type(value)=='number' and value==1)) then attribute=true;break end
-        end
-        if attribute then break end
+       if not sample or sample.character~=c or sample.state~=state then
+        sample={character=c,state=state,since=now};notes.samples[uid]=sample
        end
-       if p~=player and side~='mafia' then
-        if attribute and not meetingSpoke then experimental[uid]='attribute'
-        elseif settled and not spoke then
-         if state=='blocked' and now-sample.since>=.4 and (openCount>0 or history.wasOpen or speakerCount>=2) then experimental[uid]=history.wasOpen and 'transition' or 'restricted'
-         elseif state=='missing' and openCount>=2 and now-sample.since>=1.5 then experimental[uid]='missing'
-         elseif notes.meetingAt and now-notes.meetingAt>=12 and speakerCount>=3 and notes.meetingMessages>=5 and not meetingSpoke then experimental[uid]='inactive' end
+       local msg=notes.lastPublic[uid]
+       local spoke=msg and msg.character==c and notes.meetingAt and msg.time>=notes.meetingAt
+       if not spoke then
+        local explicit=p:GetAttribute('WitchSilenced')==true or c:GetAttribute('WitchSilenced')==true or p:GetAttribute('Silenced')==true or c:GetAttribute('Silenced')==true
+        if explicit then
+         explicitCandidates[#explicitCandidates+1]=p
+        elseif state=='blocked' and history.wasOpen and notes.meetingAt and now-notes.meetingAt>=2 and now-sample.since>=2 then
+         transitionCandidates[#transitionCandidates+1]=p
         end
        end
-       if experimental[uid] then notes.flags[uid]={character=c,kind=experimental[uid]};guesses+=1 else notes.flags[uid]=nil end
-      else notes.samples[uid]=nil;notes.flags[uid]=nil end
+      else notes.samples[uid]=nil;notes.history[uid]=nil end
+     end
+     table.clear(notes.flags)
+     if notes.selfSilenced then status='Your own silence confirmed; no other label'
+     elseif #explicitCandidates==1 then selected=explicitCandidates[1];kind='explicit';status='One explicit silence flag'
+     elseif #explicitCandidates>1 then status='Conflicting flags; no label'
+     elseif open>=2 and #transitionCandidates==1 then selected=transitionCandidates[1];kind='possible';status='One possible permission transition'
+     elseif #transitionCandidates>1 then status='Multiple candidates; no label'
+     else status=string.format('Open %d | blocked %d | unknown %d | no evidence',open,blocked,missing) end
+     if selected and selected~=player then
+      experimental[selected.UserId]=kind
+      notes.flags[selected.UserId]={character=selected.Character,kind=kind}
      end
     elseif phase=='Voting' then
-     for _,p in ipairs(playerList) do local flag=notes.flags[p.UserId];local c=p.Character;if flag and c==flag.character and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then experimental[p.UserId]=flag.kind;guesses+=1 end end
+     if not notes.selfSilenced then
+      local count=0
+      for _,p in ipairs(playerList) do
+       local flag=notes.flags[p.UserId]
+       local c=p.Character
+       local msg=notes.lastPublic[p.UserId]
+       local spoke=msg and msg.character==c and notes.meetingAt and msg.time>=notes.meetingAt
+       if flag and c==flag.character and eligible(p,c) and not spoke then
+        count+=1;selected=p;kind=flag.kind
+       end
+      end
+      if count==1 and selected~=player then experimental[selected.UserId]=kind;status='Voting | one retained candidate'
+      else status='Voting | no unique evidence' end
+     else status='Voting | your own silence confirmed' end
     end
-    if notes.diagnostic then
-     local message=phase=='Discussion' and string.format('Chat %d | blocked %d | missing %d | speakers %d | flags %d',open,blocked,missing,speakerCount,guesses) or phase=='Voting' and ('Voting | flags '..guesses) or 'Waiting for discussion...'
-     if notes.diagnostic.Text~=message then notes.diagnostic.Text=message end
-    end
+    if notes.diagnostic and notes.diagnostic.Text~=status then notes.diagnostic.Text=status end
    elseif notes.diagnostic and notes.diagnostic.Text~='Experiment off' then notes.diagnostic.Text='Experiment off' end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
    -- Use only the public tally or visible native vote counters.
@@ -3850,11 +3846,8 @@ local function setupOverlay()
       end
       local distance=(rootPart.Position-camera.CFrame.Position).Magnitude
       if opts.players and (plr:GetAttribute('Detained')==true or char:GetAttribute('Detained')==true) then table.insert(parts,'DETAINED') end
-      -- Explicit replicated flags are definitive when present; CanSend alone is not.
-      local silence=nil
-      if plr:GetAttribute('WitchSilenced')==true or char:GetAttribute('WitchSilenced')==true or plr:GetAttribute('Silenced')==true or char:GetAttribute('Silenced')==true then silence='explicit'
-      elseif experimental[plr.UserId] then silence=experimental[plr.UserId]
-      elseif restricted[plr.UserId] then silence='possible' end
+      -- All silence labels go through the single-candidate experiment.
+      local silence=experimental[plr.UserId]
       local voteLabel=showMeetingVotes and voteState:label(plr) or nil
       local clue=opts.players and clues[plr]
       if clue then table.insert(parts,clue.text) end
@@ -3954,10 +3947,10 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','Aggressive guesses from chat clues and inactivity.',112)
+  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — one candidate; inactivity is never evidence.',112)
   local b
   local function apply(value)
-   notes.experimental=value==true;table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
+   notes.experimental=value==true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
    b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
    notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
    if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
