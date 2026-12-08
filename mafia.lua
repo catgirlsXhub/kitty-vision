@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.56: premium switches, notification cards, ESP styling and Doctor recovery evidence.
 -- V16.55: Janitor unlock/cleanup audio clues with shared cooldown and duplicate filtering.
 -- V16.54: prioritize in-game role guidance, explicit version marker and scaled detail layout.
 -- V16.53: restore every registered configuration setting, retry EMP initialization and verify saved profiles.
@@ -60,14 +61,49 @@ local function round(o,n) new('UICorner',{CornerRadius=UDim.new(0,n)},o) end
 local function outline(o) local s=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=borderWidth},o);paint(s,'Color','line');table.insert(strokes,s) end
 local function frame(parent,pos,size,role,r) local o=new('Frame',{Position=pos,Size=size,BorderSizePixel=0},parent);paint(o,'BackgroundColor3',role);if r then round(o,r) end;return o end
 local function label(parent,t,pos,size,role,sz,bold) local o=new('TextLabel',{Position=pos,Size=size,Text=t,TextSize=sz,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},parent);paint(o,'TextColor3',role);return o end
-local function button(parent,t,pos,size,fn) local o=new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,BorderSizePixel=0,AutoButtonColor=true},parent);paint(o,'BackgroundColor3','raised');paint(o,'TextColor3','ink');round(o,8);bind(o.Activated,fn);return o end
+local function button(parent,t,pos,size,fn)
+ local o=new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,BorderSizePixel=0,AutoButtonColor=true},parent)
+ paint(o,'BackgroundColor3','raised');paint(o,'TextColor3','ink');round(o,8);bind(o.Activated,fn)
+ if t=='' or t:match(': ON$') or t:match(': OFF$') or t:match('^ON%s*/') or t:match('^OFF%s*/') then
+  local caption,track,knob,edge,glint,animation,lastState
+  local function refreshSwitch()
+   local value=o.Text
+   local name,mode=value:match('^(.-): (O[NF]+)$')
+   if not mode then mode=value:match('^(ON)%s*/') or value:match('^(OFF)%s*/');name=mode and (mode=='ON' and 'Enabled' or 'Disabled') end
+   local valid=mode=='ON' or mode=='OFF'
+   if not valid then
+    if caption then caption.Visible=false;track.Visible=false;edge.Enabled=false;glint.Enabled=false;o.TextTransparency=0 end
+    return
+   end
+   local on=mode=='ON'
+   if not caption then
+    caption=label(o,'',UDim2.fromOffset(11,0),UDim2.new(1,-66,1,0),'ink',12,true);caption.ZIndex=o.ZIndex+1
+    track=new('Frame',{Position=UDim2.new(1,-49,.5,-10),Size=UDim2.fromOffset(39,20),BackgroundColor3=rgb('323440'),BorderSizePixel=0,ZIndex=o.ZIndex+1},o);round(track,10)
+    knob=new('Frame',{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(14,14),BackgroundColor3=rgb('E2E6F0'),BorderSizePixel=0,ZIndex=o.ZIndex+2},track);round(knob,8)
+    edge=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=.52,Color=rgb('687080')},o)
+    glint=new('UIGradient',{Color=ColorSequence.new(rgb('FFFFFF'),rgb('C4C8D8')),Rotation=105},o)
+   end
+   caption.Visible=true;track.Visible=true;edge.Enabled=true;glint.Enabled=true;o.TextTransparency=1;caption.Text=name
+   edge.Color=on and rgb('65F5C0') or rgb('667080');edge.Transparency=on and .24 or .65
+   track.BackgroundColor3=on and rgb('196B59') or rgb('383C49');knob.BackgroundColor3=on and rgb('A5FFE1') or rgb('BEC5D3')
+   local target=UDim2.fromOffset(on and 22 or 3,3)
+   if animation then animation:Cancel();animation=nil end
+   if lastState~=nil and lastState~=on then
+    animation=game:GetService('TweenService'):Create(knob,TweenInfo.new(.18,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Position=target});animation:Play()
+   else knob.Position=target end
+   lastState=on
+  end
+  bind(o:GetPropertyChangedSignal('Text'),refreshSwitch);refreshSwitch()
+ end
+ return o
+end
 local gui=new('ScreenGui',{Name='KittyMafiaDashboard',Enabled=false,ResetOnSpawn=false,DisplayOrder=100,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
 local root=frame(gui,UDim2.fromScale(.5,.5),UDim2.fromOffset(820,590),'shell',18);root.AnchorPoint=Vector2.new(.5,.5);outline(root);root.ClipsDescendants=true
 local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.55',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.56',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1413,7 +1449,7 @@ local function setupOverlay()
   local tween=game:GetService('TweenService')
   if not self.layer or not self.layer.Parent then
    self.layer=new('ScreenGui',{Name='KittyMafiaNotifications',ResetOnSpawn=false,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
-   self.holder=new('Frame',{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-18),Size=UDim2.fromOffset(320,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},self.layer)
+   self.holder=new('Frame',{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-18),Size=UDim2.fromOffset(342,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},self.layer)
    new('UIListLayout',{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder,VerticalAlignment=Enum.VerticalAlignment.Bottom},self.holder)
   end
   while #self.visible<5 and #self.queue>0 do
@@ -1421,20 +1457,22 @@ local function setupOverlay()
    local color=item.color or rgb('E6E6E6')
    local titleText=item.title or 'NOTICE'
    local factionNotice=titleText=='MAFIA MEMBER' or titleText=='VEIL MEMBER'
-   local glyph=factionNotice and (titleText=='MAFIA MEMBER' and 'M' or 'V') or titleText:find('STAB',1,true) and '!' or titleText:find('GUN',1,true) and '!' or titleText:find('WITCH',1,true) and 'W' or titleText:find('DOCTOR',1,true) and '+' or '◆'
-   local size=game:GetService('TextService'):GetTextSize(item.text,13,Enum.Font.GothamMedium,Vector2.new(246,1000))
-   local height=math.max(70,math.ceil(size.Y)+43)
+   local glyph=factionNotice and (titleText=='MAFIA MEMBER' and 'M' or 'V') or titleText:find('STAB',1,true) and '!' or titleText:find('GUN',1,true) and '!' or titleText:find('WITCH',1,true) and 'W' or titleText:find('DOCTOR',1,true) and '+' or titleText:find('JANITOR',1,true) and 'J' or '◆'
+   local size=game:GetService('TextService'):GetTextSize(item.text,13,Enum.Font.GothamMedium,Vector2.new(250,1000))
+   local height=math.max(86,math.ceil(size.Y)+54)
    local slot=new('Frame',{Size=UDim2.new(1,0,0,height),BackgroundTransparency=1,LayoutOrder=item.order,ClipsDescendants=true},self.holder)
-   local box=new('CanvasGroup',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('101116'),BorderSizePixel=0,GroupTransparency=1},slot);round(box,10)
-   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb('FFFFFF')),ColorSequenceKeypoint.new(1,rgb('B9BAC4'))}),Rotation=90},box)
-   new('UIStroke',{Thickness=1,Color=color,Transparency=.65,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
-   local rail=new('Frame',{Position=UDim2.fromOffset(0,0),Size=UDim2.new(0,3,1,0),BackgroundColor3=color,BorderSizePixel=0},box)
-   local iconBox=new('Frame',{Position=UDim2.fromOffset(13,13),Size=UDim2.fromOffset(39,39),BackgroundColor3=color:Lerp(rgb('101116'),.82),BorderSizePixel=0},box);round(iconBox,8)
+   local box=new('CanvasGroup',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,GroupTransparency=1},slot);round(box,13)
+   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color:Lerp(rgb('12131D'),.84)),ColorSequenceKeypoint.new(.45,rgb('11131D')),ColorSequenceKeypoint.new(1,rgb('080A10'))}),Rotation=35},box)
+   new('UIStroke',{Thickness=1.3,Color=color,Transparency=.38,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
+   local rail=new('Frame',{Position=UDim2.fromOffset(7,12),Size=UDim2.new(0,3,1,-24),BackgroundColor3=color,BorderSizePixel=0},box);round(rail,3)
+   new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.65),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(1,.65)}),Rotation=90},rail)
+   local iconBox=new('Frame',{Position=UDim2.fromOffset(18,17),Size=UDim2.fromOffset(42,42),BackgroundColor3=color:Lerp(rgb('101116'),.82),BorderSizePixel=0},box);round(iconBox,12)
    new('UIStroke',{Thickness=1,Color=color,Transparency=.55},iconBox)
    new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color},iconBox)
-   new('TextLabel',{Position=UDim2.fromOffset(63,9),Size=UDim2.new(1,-76,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=color,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
-   new('TextLabel',{Position=UDim2.fromOffset(63,30),Size=UDim2.new(1,-76,1,-39),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
-   local track=new('Frame',{Position=UDim2.new(0,13,1,-5),Size=UDim2.new(1,-26,0,2),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
+   new('TextLabel',{Position=UDim2.fromOffset(72,23),Size=UDim2.new(1,-86,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=color,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
+   new('TextLabel',{Position=UDim2.fromOffset(72,43),Size=UDim2.new(1,-86,1,-54),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
+   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  FIELD INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('9AA3B8'),TextXAlignment=Enum.TextXAlignment.Left},box)
+   local track=new('Frame',{Position=UDim2.new(0,13,1,-7),Size=UDim2.new(1,-26,0,3),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
    local progress=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundColor3=color,BorderSizePixel=0},track);round(progress,2)
    table.insert(self.visible,slot)
    local duration=math.max(2,self.duration)
@@ -1600,7 +1638,7 @@ local function setupOverlay()
  end
  local function styleNative(m,h,color)
   if m.native~=h then releaseNative(m);m.native=h;m.nativeOriginal={};m.nativeApplied={} end
-  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=1,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
+  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=.4,OutlineColor=color,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
   for k,v in pairs(desired) do
    if m.nativeApplied[k]==nil or h[k]~=m.nativeApplied[k] then m.nativeOriginal[k]=h[k] end
    if h[k]~=v then h[k]=v end
@@ -2528,8 +2566,8 @@ local function setupOverlay()
    m.lastHeight=height;m.lastScale=percent
   end
   if m.lastBoxes~=opts.boxes then
-   m.panel.BackgroundTransparency=opts.boxes and .20 or 1
-   m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes
+   m.panel.BackgroundTransparency=opts.boxes and .12 or 1
+   m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes;if m.dot then m.dot.Visible=opts.boxes end
    m.name.TextStrokeTransparency=opts.boxes and 1 or .35
    m.text.TextStrokeTransparency=opts.boxes and 1 or .35
    m.silenceText.TextStrokeTransparency=opts.boxes and 1 or .35
@@ -2558,14 +2596,16 @@ local function setupOverlay()
   end
   if not m then
    local b=new('BillboardGui',{Name='KittyOverlayLabel',Adornee=anchor,Size=UDim2.fromOffset(136,22),StudsOffsetWorldSpace=target:IsA('Player') and Vector3.new(0,2.8,0) or Vector3.new(0,2.5,0),AlwaysOnTop=true,LightInfluence=0,Enabled=true,MaxDistance=math.huge},pg)
-   local panel=new('Frame',{Size=UDim2.fromOffset(136,22),BackgroundColor3=rgb('10131B'),BackgroundTransparency=.20,BorderSizePixel=0},b);round(panel,5)
+   local panel=new('Frame',{Size=UDim2.fromOffset(136,22),BackgroundColor3=rgb('FFFFFF'),BackgroundTransparency=.12,BorderSizePixel=0},b);round(panel,7)
+   new('UIGradient',{Color=ColorSequence.new(rgb('252B3A'),rgb('0A0C14')),Rotation=90},panel)
    local uiScale=new('UIScale',{Scale=1},panel)
-   local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=.45,Color=color},panel)
-   local accent=new('Frame',{Position=UDim2.fromOffset(0,4),Size=UDim2.new(0,2,1,-8),BackgroundColor3=color,BorderSizePixel=0},panel);round(accent,2)
-   local name=new('TextLabel',{Position=UDim2.fromOffset(6,2),Size=UDim2.new(1,-12,0,18),BackgroundTransparency=1,TextSize=12,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
+   local border=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1.1,Transparency=.32,Color=color},panel)
+   local accent=new('Frame',{Position=UDim2.fromOffset(3,4),Size=UDim2.new(0,3,1,-8),BackgroundColor3=color,BorderSizePixel=0},panel);round(accent,2)
+   local dot=new('Frame',{Position=UDim2.new(1,-12,0,8),Size=UDim2.fromOffset(5,5),BackgroundColor3=color,BorderSizePixel=0},panel);round(dot,3)
+   local name=new('TextLabel',{Position=UDim2.fromOffset(9,2),Size=UDim2.new(1,-24,0,18),BackgroundTransparency=1,TextSize=12,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
    local role=new('TextLabel',{Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=10,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,20),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
-   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=22};marks[target]=m
+   m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,name=name,text=role,silenceText=silenceText,adornee=adornee,anchor=anchor,baseHeight=22};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
@@ -2600,7 +2640,7 @@ local function setupOverlay()
   elseif showFill then
    releaseNative(m)
    if not m.highlight or not m.highlight.Parent then
-    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=1,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=color},worldOverlay)
+    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=.4,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=color},worldOverlay)
     if ok then m.highlight=h;m.highlightColor=color;m.highlightFill=fillTransparency end
    else
     local h=m.highlight
@@ -2627,7 +2667,7 @@ local function setupOverlay()
    if m.empFill.BackgroundTransparency~=fillTransparency then m.empFill.BackgroundTransparency=fillTransparency end
    if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color;m.empStroke.Color=color end
   elseif m.empMarker then m.empMarker:Destroy();m.empMarker=nil;m.empFill=nil;m.empStroke=nil end
-  if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;m.lastColor=color end
+  if m.lastColor~=color then m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color;if m.dot then m.dot.BackgroundColor3=color end;m.lastColor=color end
   if knownRole and target:IsA('Player') and (baseColor==factionColors.mafia or baseColor==factionColors.veil) then
    local rendered=m.native or m.highlight
    reportRole((baseColor==factionColors.mafia and 'mafia ' or 'veil ')..target.UserId,rendered and (rendered.Enabled and 'team fill enabled' or 'team fill disabled by game') or 'team fill unavailable')
@@ -3339,7 +3379,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.55 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.56 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
