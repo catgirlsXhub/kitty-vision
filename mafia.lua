@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.74: remove native ballot popup entirely; retain overhead vote labels only.
 -- V16.73: compact overhead voting observations, separate approximate totals from actual ballots; no Prism graphics.
 -- V16.72: inset account identity footer, reserve padding, and keep faction borders unobstructed.
 -- V16.71: hide unresolved Mafia faction text while retaining red highlights and existing role evidence.
@@ -42,6 +43,7 @@ local pg = player:WaitForChild('PlayerGui')
 local old = pg:FindFirstChild('KittyMafiaDashboard')
 if old then old:Destroy() end
 local oldNotices=pg:FindFirstChild('KittyMafiaNotifications');if oldNotices then oldNotices:Destroy() end
+local oldBallots=pg:FindFirstChild('KittyMafiaPublicVotes');if oldBallots then oldBallots:Destroy() end
 -- V15.9+ placed labels directly under PlayerGui. Remove only our exact legacy names.
 for _,child in ipairs(pg:GetChildren()) do
  if ((child.Name=='KittyOverlayLabel' or child.Name=='KittyEMPMarker' or child.Name=='KittySilenceLabel') and child:IsA('BillboardGui')) or (child.Name=='KittyMafiaOverlay' and child:IsA('Folder')) then child:Destroy() end
@@ -124,7 +126,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.73',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.74',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1535,63 +1537,6 @@ local function setupOverlay()
   table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows);table.clear(self.looks);table.clear(self.guesses)
   if self.layer then self.layer:Destroy();self.layer=nil end
  end
- function voteState:makePanel()
-  if self.layer and self.layer.Parent then return end
-  self.signature=nil;table.clear(self.rows)
-  self.layer=new('ScreenGui',{Name='KittyMafiaPublicVotes',ResetOnSpawn=false,DisplayOrder=99,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
-  local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,ZIndex=4},self.layer);round(panel,12)
-  new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
-  new('UIStroke',{Color=rgb('76E3D1'),Transparency=.40,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
-  self.kicker=new('TextLabel',{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,14),BackgroundTransparency=1,Text='KITTY / PUBLIC BALLOTS',Font=Enum.Font.GothamBold,TextSize=10,TextColor3=rgb('82E9D9'),TextXAlignment=Enum.TextXAlignment.Left},panel)
-  self.header=new('TextLabel',{Position=UDim2.fromOffset(12,25),Size=UDim2.new(1,-24,0,20),BackgroundTransparency=1,Text='LIVE VOTING',Font=Enum.Font.GothamBold,TextSize=16,TextColor3=rgb('F4F7FF'),TextXAlignment=Enum.TextXAlignment.Left},panel)
-  self.status=new('TextLabel',{Position=UDim2.fromOffset(12,48),Size=UDim2.new(1,-24,0,17),BackgroundTransparency=1,Text='',Font=Enum.Font.GothamMedium,TextSize=11,TextColor3=rgb('A9B9CB'),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},panel)
-  self.list=new('ScrollingFrame',{Position=UDim2.fromOffset(10,72),Size=UDim2.new(1,-20,1,-82),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=rgb('76E3D1')},panel)
-  new('UIListLayout',{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)},self.list)
-  self.panel=panel
- end
- function voteState:render(entries,phase,total,top,leaders,source,now)
-  self:makePanel()
-  local sig={phase,source,tostring(total),tostring(top),tostring(leaders)}
-  for _,e in ipairs(entries) do
-   local ch=self.changes[e.uid];local delta=ch and ch.untilAt>now and ch.delta or 0
-   sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
-  end
-  local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
-  self.kicker.Text='KITTY / NATIVE BALLOTS'
-  self.header.Text=source=='waiting' and 'BALLOTS / UNAVAILABLE' or (phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES')
-  if source=='waiting' then self.status.Text='Counts not publicly available'
-  elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
-  elseif top==0 then self.status.Text='No target votes recorded'
-  elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
-  else self.status.Text=tostring(total)..' target votes | '..(entries[1] and entries[1].name or 'Leader')..' leads' end
-  self.panel.Size=UDim2.fromOffset(276,82+math.clamp(#entries,1,7)*34)
-  -- Keep rows and scroll position stable while votes change.
-  local wanted={}
-  for i,e in ipairs(entries) do
-   wanted[e.uid]=true
-   local lead=e.count>0 and e.count==top and source=='public'
-   local tint=lead and (leaders>1 and rgb('F2CE79') or rgb('76E3D1')) or rgb('AAB8CE')
-   local r=self.rows[e.uid]
-   if not r or not r.frame.Parent then
-    local row=new('Frame',{Size=UDim2.new(1,-5,0,30),BorderSizePixel=0},self.list);round(row,6)
-    r={frame=row}
-    r.bar=new('Frame',{Size=UDim2.fromOffset(0,2),Position=UDim2.new(0,0,1,-2),BorderSizePixel=0},row);round(r.bar,2)
-    r.rank=new('TextLabel',{Position=UDim2.fromOffset(8,0),Size=UDim2.fromOffset(23,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left},row)
-    r.name=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-110,0,28),BackgroundTransparency=1,TextColor3=rgb('F3F5FB'),Font=Enum.Font.GothamMedium,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
-    r.delta=new('TextLabel',{Position=UDim2.new(1,-76,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=10},row)
-    r.count=new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
-    self.rows[e.uid]=r
-   end
-   r.frame.LayoutOrder=i;r.frame.BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B')
-   local ratio=top>0 and math.clamp(e.count/top,0,1) or 0
-   r.bar.Size=UDim2.new(ratio,0,0,2);r.bar.BackgroundColor3=tint;r.bar.Visible=ratio>0
-   r.rank.Text=lead and (leaders>1 and '=' or '1') or tostring(i);r.rank.TextColor3=tint;r.name.Text=e.name
-   local change=self.changes[e.uid];local delta=change and change.untilAt>now and change.delta or 0
-   r.delta.Text=delta~=0 and string.format('%+d',delta) or '';r.delta.TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99')
-   r.count.Text=tostring(e.count);r.count.TextColor3=tint
-  end
-  for uid,r in pairs(self.rows) do if not wanted[uid] then r.frame:Destroy();self.rows[uid]=nil end end
- end
  function voteState:observeLooks(players,phase,now)
   if phase~='Voting' then table.clear(self.looks);table.clear(self.guesses);return end
   local camera=workspace.CurrentCamera
@@ -1704,8 +1649,7 @@ local function setupOverlay()
   for uid,ch in pairs(self.changes) do if ch.untilAt<=now or counts[uid]==nil then self.changes[uid]=nil end end
   self.previous=table.clone(counts);self.counts=counts;self.tied=leaders>1
   table.sort(entries,function(x,y) if x.count==y.count then return x.uid<y.uid end;return x.count>y.count end)
-  if source~='waiting' then self:render(entries,phase,total,top,leaders,source,now)
-  elseif self.layer then self.layer:Destroy();self.layer=nil;self.signature=nil;table.clear(self.rows) end
+
  end
  function voteState:label(plr)
   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
