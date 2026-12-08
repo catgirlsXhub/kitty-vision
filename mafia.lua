@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.14: same-night two-survivor Veil action reconciliation, fresh actor priority and poison-cloud evidence.
 -- V17.13: Pallbearer-aware fresh Veil role evidence and two-survivor post-Omen deductions (experimental).
 -- V17.12: gate Veil role inference on independently established faction ESP membership.
 -- V17.11: rename visible voting observations to Eyeing; detection unchanged.
@@ -175,7 +176,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.13',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.14',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1894,7 +1895,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2677,7 +2678,7 @@ local function setupOverlay()
    if p.Parent~=Players or p:GetAttribute('Dead') or (c and c:GetAttribute('Dead')) or (h and h.Health<=0) then loss=true;self.veilLiving[p]=nil end
   end
   if loss then
-   self.veilLoss=true;self.omenPair=nil;self.veilActions={}
+   self.veilLoss=true;self.omenPair=nil;self.veilActions={};self.nightVeil=nil
    for p in pairs(current) do self:forgetVeilGuess(p) end
   end
   for p,c in pairs(current) do self.veilLiving[p]=c end
@@ -2687,6 +2688,7 @@ local function setupOverlay()
    if n~=2 or current[pair.a]~=pair.ac or current[pair.b]~=pair.bc or (pair.night and phase~='Night') then self.omenPair=nil
    elseif phase=='Night' then pair.night=true end
   end
+  if phase~='Night' then self.nightVeil=nil end
   self.veilPhaseName=phase
   -- Optional explicit death-cause attributes, if the game exposes them.
   if phase=='Discussion' then
@@ -2708,6 +2710,82 @@ local function setupOverlay()
   self.omenPair={a=a,b=b,ac=a.Character,bc=b.Character,night=false}
   self.veilLoss=true;self.veilActions={}
   self:forgetVeilGuess(a);self:forgetVeilGuess(b)
+ end
+ -- A fresh night action is stronger than a speculative label from a prior night.
+ -- The two-survivor ledger is independent of initial lobby role allocations.
+ function notices:veilNightState(list,counts,own)
+  if not opts.players or RS:GetAttribute('GangWarFamilies') then return nil end
+  local ready,_,phase=readRound()
+  if not ready or phase~='Night' then return nil end
+  self:veilPhase(list,phase,counts,own)
+  local living={}
+  for _,p in ipairs(list) do
+   if livingRoot(p) and self:isVeilMember(p,counts,own) then living[#living+1]=p end
+  end
+  if #living~=2 then self.nightVeil=nil;return nil end
+  local a,b=living[1],living[2]
+  local state=self.nightVeil
+  if state and ((state.a==a and state.b==b) or (state.a==b and state.b==a))
+   and state.characters[a]==a.Character and state.characters[b]==b.Character then return state end
+  state={a=a,b=b,characters={[a]=a.Character,[b]=b.Character},events={},actors={},assigned={},conflict=false}
+  self.nightVeil=state
+  return state
+ end
+ function notices:reconcileVeilNight(state,counts,own)
+  if not state then return end
+  local roles={}
+  for id in pairs(state.events) do roles[#roles+1]=id end
+  local a,b=state.a,state.b
+  local ka=self:identity(a,counts,own);local kb=self:identity(b,counts,own)
+  if ka=='veil' then ka=nil end;if kb=='veil' then kb=nil end
+  local ra=state.actors[a] or ka;local rb=state.actors[b] or kb
+  local function clearPair(p)
+   local hint=inferred[p]
+   if hint and hint.pairNight==state then self:forgetVeilGuess(p) end
+   state.assigned[p]=nil
+  end
+  if state.conflict or #roles>2 or (ra and rb and ra==rb) then
+   clearPair(a);clearPair(b);return
+  end
+  if #roles~=2 then return end
+  -- An event without an attributed actor is not sufficient by itself.
+  -- One fresh, unique actor (or a confirmed role) anchors the other role.
+  local function otherRole(id)
+   if roles[1]==id then return roles[2] elseif roles[2]==id then return roles[1] end
+  end
+  local function assign(p,id,known)
+   if not id or p==player or known or state.actors[p] or not livingRoot(p) or not self:isVeilMember(p,counts,own) then return end
+   local hint=inferred[p]
+   if hint and hint.direct then return end
+   if hint and hint.id==id and hint.character==p.Character and (hint.count or 0)>=2 then return end
+   local previous=hint and hint.id
+   self:forgetVeilGuess(p)
+   self.veilActions={}
+   inferred[p]={id=id,character=p.Character,count=2,pairNight=state}
+   state.assigned[p]=id
+   self:push('veil-reconcile:'..p.UserId..':'..id..':'..tostring(os.clock()),'LIKELY '..string.upper(id),self:name(p)..(previous and previous~=id and (' — updated from '..string.upper(previous)) or '')..' (two living Veil, two fresh night abilities).',appearance.roleRGB.veil or factionColors.veil)
+  end
+  if ra and rb then
+   if otherRole(ra)~=rb then clearPair(a);clearPair(b) end
+   return
+  end
+  if ra then assign(b,otherRole(ra),kb)
+  elseif rb then assign(a,otherRole(rb),ka) end
+ end
+ function notices:noteVeilActivity(id,actor,counts,own)
+  if id~='mirage' and id~='saboteur' and id~='poisoner' then return false end
+  local list=Players:GetPlayers()
+  if not counts then counts,own=roleContext(list) end
+  local state=self:veilNightState(list,counts,own)
+  if not state then return false end
+  state.events[id]=true
+  if actor and (actor==state.a or actor==state.b) and roleCandidate(actor,id,counts,own) then
+   local old=state.actors[actor]
+   if old and old~=id then state.conflict=true end
+   state.actors[actor]=id
+  end
+  self:reconcileVeilNight(state,counts,own)
+  return true
  end
  function notices:recordVeilActor(actor,id,counts,own)
   if not actor or actor==player or not livingRoot(actor) or not roleCandidate(actor,id,counts,own) then return end
@@ -2744,7 +2822,16 @@ local function setupOverlay()
    end
   end
   local hint=inferred[actor]
-  if hint and hint.id~=id and not hint.direct and factions[hint.id]=='veil' then self:forgetVeilGuess(actor) end
+  if hint and hint.id~=id and not hint.direct and factions[hint.id]=='veil' then self:forgetVeilGuess(actor);hint=nil end
+  local known=self:identity(actor,counts,own)
+  if not known or known=='veil' then
+   if not hint or hint.character~=actor.Character or hint.id~=id then
+    hint={id=id,character=actor.Character,count=2};inferred[actor]=hint
+   elseif not hint.direct then
+    hint.count=math.max(hint.count or 0,2);hint.pairNight=nil;hint.omenPair=nil
+   end
+  end
+  self:noteVeilActivity(id,actor,counts,own)
  end
  function notices:sampleHauntFacing(list,phase,counts,own)
   if phase~='Night' then table.clear(self.hauntFacing);self.lastHauntActor=nil;self.lastHauntText=nil;self.lastHaunt=-math.huge;return end
@@ -2873,8 +2960,9 @@ local function setupOverlay()
  -- or generic death/terror/poison damage event is treated as a role action.
  function notices:observeVeilAction(id)
   if RS:GetAttribute('GangWarFamilies') or not opts.players then return end
+  if self:noteVeilActivity(id) then return end
   if self.omenPair then return end
-  if id~='poisoner' and id~='mirage' then return end
+  if id~='poisoner' and id~='mirage' and id~='saboteur' then return end
   local list=Players:GetPlayers();local counts,own=roleContext(list)
   local candidate,count,alreadyKnown=nil,0,false
   for _,p in ipairs(list) do
@@ -3042,7 +3130,7 @@ local function setupOverlay()
   if not self.veilLoss and not self.omenPair then publish('veil',groups.veil,vValid) end
   -- A living-role deduction is separate from the complete roster slot solver.
   -- A dead, unresolved member cannot perform a fresh observed role action.
-  if n<=20 then
+  if n<=20 and not self.nightVeil then
    local proposed,conflict={},{}
    for id,record in pairs(self.veilActions or {}) do
     local p=record.player
@@ -3292,6 +3380,7 @@ local function setupOverlay()
     elseif name=='poisonCured' then
      notices:push('poison-cured:'..math.floor(os.clock()/2),'POISON CURED','The poison leaves your veins.',factionColors.town);return
     elseif name=='poisonCloud' and typeof(shooter)=='Vector3' then
+     if phase=='Night' then notices:observeVeilAction('poisoner') end
      local c=player.Character;local root=c and c:FindFirstChild('HumanoidRootPart')
      local distance=root and root:IsA('BasePart') and math.floor((root.Position-shooter).Magnitude+.5)
      notices:push('poison-cloud:'..math.floor(os.clock()/2)..':'..math.floor(shooter.X)..':'..math.floor(shooter.Z),'POISON CLOUD',distance and ('Gas deployed '..distance..' studs away. Attacker unknown.') or 'Gas deployed. Attacker unknown.',factionColors.veil);return
@@ -3461,6 +3550,7 @@ local function setupOverlay()
     recentLocks[node]={locked=current,time=now}
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
+    if current and before==false then notices:noteVeilActivity('saboteur',nil,counts,own) end
     local actor;if current then actor=sabotageActor(node,position,list,counts,own) else actor=doorActor(position,list,id,counts,own) end
     if not actor then return end
     if id=='saboteur' and not notices:isVeilMember(actor,counts,own) then return end
@@ -3536,6 +3626,7 @@ local function setupOverlay()
     notices:recordVeilActor(actor,'poisoner',counts,own)
     table.insert(pending,{actor=actor,character=character,position=pos,time=now,phaseEpoch=poisonEpoch})
    else
+    notices:observeVeilAction('poisoner')
     local index,record
     for i,drop in ipairs(pending) do
      if drop.phaseEpoch==poisonEpoch and (drop.position-pos).Magnitude<=8 then
@@ -3552,8 +3643,8 @@ local function setupOverlay()
    local tally=completed[actor]
     if not tally or tally.character~=record.character then tally={character=record.character,count=0};completed[actor]=tally end
     tally.count+=1
+    notices:recordVeilActor(actor,'poisoner',counts,own)
     if tally.count>=2 then
-     notices:recordVeilActor(actor,'poisoner',counts,own)
      local _,_,known=roleFor(actor,counts,own)
      if known and known~='veil' and known~='poisoner' then return end
      evidence(actor,'poisoner',counts,own)
