@@ -3493,6 +3493,9 @@ local function setupOverlay()
      notices:push('poison-cured:'..math.floor(os.clock()/2),'POISON CURED','The poison leaves your veins.',factionColors.town);return
     elseif name=='poisonCloud' and typeof(shooter)=='Vector3' then
      if phase=='Night' then notices:observeVeilAction('poisoner') end
+     -- Veil teammates already have team information; suppress redundant cloud alerts.
+     local own=currentOwnRole()
+     if factions[own]=='veil' or (own=='bodyguard' and teamFaction=='veil') then return end
      local c=player.Character;local root=c and c:FindFirstChild('HumanoidRootPart')
      local distance=root and root:IsA('BasePart') and math.floor((root.Position-shooter).Magnitude+.5)
      notices:push('poison-cloud:'..math.floor(os.clock()/2)..':'..math.floor(shooter.X)..':'..math.floor(shooter.Z),'POISON CLOUD',distance and ('Gas deployed '..distance..' studs away. Attacker unknown.') or 'Gas deployed. Attacker unknown.',factionColors.veil);return
