@@ -4104,8 +4104,43 @@ local function setupOverlay()
      local h=c and c:FindFirstChildOfClass('Humanoid')
      return h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained')
     end
-    local open,blocked,missing=0,0,0
+    local open,blocked,missing,visibleCount=0,0,0,0
     local explicitCandidates,transitionCandidates={},{}
+    local visibleCandidates={}
+    -- Check exact native overhead text only when normally visible.
+    local function visibleSilenceMarker(c)
+     local head=c:FindFirstChild('Head')
+     if not head or not head:IsA('BasePart') then return false end
+     local _,onScreen=camera:WorldToViewportPoint(head.Position)
+     if not onScreen then return false end
+     local rayParams=RaycastParams.new()
+     rayParams.FilterType=Enum.RaycastFilterType.Exclude
+     rayParams.FilterDescendantsInstances=player.Character and {player.Character} or {}
+     local hit=workspace:Raycast(camera.CFrame.Position,head.Position-camera.CFrame.Position,rayParams)
+     if hit and not hit.Instance:IsDescendantOf(c) then return false end
+     for _,gui in ipairs(c:GetDescendants()) do
+      if gui:IsA('BillboardGui') and gui.Enabled and gui.Name~='KittyOverlayLabel' then
+       local adornee=gui.Adornee or gui.Parent
+       if adornee and adornee:IsDescendantOf(c) and (gui.MaxDistance==0 or (head.Position-camera.CFrame.Position).Magnitude<=gui.MaxDistance) then
+        for _,item in ipairs(gui:GetDescendants()) do
+         if item:IsA('TextLabel') and item.Visible and item.TextTransparency<1 then
+          local labelText=item.Text:gsub('<[^>]->',''):lower():match('^%s*(.-)%s*$')
+          if labelText=='silenced' or labelText=='witch silenced' then
+           local visible=true
+           local parent=item.Parent
+           while parent and parent~=gui do
+            if parent:IsA('GuiObject') and not parent.Visible then visible=false;break end
+            parent=parent.Parent
+           end
+           if visible and parent==gui then return true end
+          end
+         end
+        end
+       end
+      end
+     end
+     return false
+    end
     local selected,kind=nil,nil
     local status='Waiting for discussion...'
     if phase=='Discussion' then
@@ -4138,6 +4173,14 @@ local function setupOverlay()
        if not sample or sample.character~=c or sample.state~=state then
         sample={character=c,state=state,since=now};notes.samples[uid]=sample
        end
+       if not sample.visualAt or now-sample.visualAt>=0.6 then
+        sample.visualAt=now
+        sample.visibleSilence=visibleSilenceMarker(c)
+       end
+       if sample.visibleSilence then
+        visibleCount+=1
+        visibleCandidates[#visibleCandidates+1]=p
+       end
        local msg=notes.lastPublic[uid]
        local spoke=msg and msg.character==c and notes.meetingAt and msg.time>=notes.meetingAt
        if not spoke then
@@ -4152,11 +4195,13 @@ local function setupOverlay()
      end
      table.clear(notes.flags)
      if notes.selfSilenced then status='Your own silence confirmed; no other label'
+     elseif #visibleCandidates==1 then selected=visibleCandidates[1];kind='explicit';status='Visible native silence label'
+     elseif #visibleCandidates>1 then status='Multiple visible markers; no label'
      elseif #explicitCandidates==1 then selected=explicitCandidates[1];kind='explicit';status='One explicit silence flag'
      elseif #explicitCandidates>1 then status='Conflicting flags; no label'
      elseif open>=2 and #transitionCandidates==1 then selected=transitionCandidates[1];kind='possible';status='One possible permission transition'
      elseif #transitionCandidates>1 then status='Multiple candidates; no label'
-     else status=string.format('Open %d | blocked %d | unknown %d | no evidence',open,blocked,missing) end
+     else status=string.format('Visible %d | open %d | blocked %d | unknown %d',visibleCount,open,blocked,missing) end
      if selected and selected~=player then
       experimental[selected.UserId]=kind
       notes.flags[selected.UserId]={character=selected.Character,kind=kind}
@@ -4407,7 +4452,7 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — one candidate; inactivity is never evidence.',112)
+  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — visible status + permission; no inactivity guesses.',112)
   local b
   local function apply(value)
    notes.experimental=value==true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
