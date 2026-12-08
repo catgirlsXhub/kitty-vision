@@ -1,4 +1,4 @@
--- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
 -- V16.70: remove Prism pointing estimates and colored toggle outlines; retain native vote display and purple switches.
 -- V16.69: preserve shared Bodyguard allowance and prevent last-Witch deductions while Bodyguard slots remain unresolved.
 -- V16.68: distinguish Mafia faction from exact killer role; require stronger weapon actions and guard last-Witch deductions against roster loss.
@@ -120,7 +120,7 @@ local root=frame(gui,UDim2.fromScale(.5,.5),UDim2.fromOffset(820,590),'shell',18
 local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
-label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
+label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
 label(nav,'MAFIA V16.70',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
@@ -705,7 +705,7 @@ end
 card('Interface','Menu controls','Right Shift opens or closes the menu. Drag the header to move it.',94)
 card('Interface','Scale','Use the permanent footer controls to resize or reset the menu.',86)
 local unloadCard=card('Interface','Unload','Disconnect menu listeners and restore its visual setting.',100)
-button(unloadCard,'Unload Kitty Vision',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() gui:Destroy() end)
+button(unloadCard,'Unload Kitty Hub X',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() gui:Destroy() end)
 -- Personal collection: use the same read-only observer as DisguisesProvider.
 local RS=game:GetService('ReplicatedStorage')
 -- Optional visual setting for this project's installed client interface.
