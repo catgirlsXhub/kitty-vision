@@ -26,7 +26,7 @@
 -- and background-aware Heartbeat skill-check loop with focus-safe input routing.
 -- Previous V76 weapon/parry, menu and all existing gameplay features are preserved.
 -- Orona V73: Vault ESP anchored strictly to Window.Bottom; VaultTrigger used only for validation.
--- KITTY VISION ORONA V68 | V4 Moonwalk: camera-relative backward movement, 36 degree body turn / 65% side, flashlight-safe follow
+-- Kitty Hub X ORONA V68 | V4 Moonwalk: camera-relative backward movement, 36 degree body turn / 65% side, flashlight-safe follow
 -- V63: Restore V60-style model-shaped Highlight on visible Intact pallet geometry.
 -- V63: Never apply the window-only Billboard square to pallets; broken pallets remain hidden.
 -- V68: One cute marker per real Window/Vault assembly, anchored at VaultTrigger or inviswall.
@@ -52,9 +52,9 @@
 -- Map.Pallets / Map.resources.Pallets, Map.resources.Windows.Window.Bottom,
 -- Map.ESCAPEGATE.ESCAPEGATE.Gate.ExitLever.
 -- Dropped pallets REMAIN visible; only destroyed/broken/removed ones disappear.
--- Kitty Vision Orona V55 | Menu art is separate from click controls; active-map objective detection.
--- KITTY VISION / ORONA V54 — TWO DISTINCT ANIME CATGIRL ICONS & POLISHED UI
--- KITTY VISION / ORONA V53 — COUTURE UI — based on working V52 gameplay code
+-- Kitty Hub X Orona V55 | Menu art is separate from click controls; active-map objective detection.
+-- Kitty Hub X / ORONA V54 — TWO DISTINCT ANIME CATGIRL ICONS & POLISHED UI
+-- Kitty Hub X / ORONA V53 — COUTURE UI — based on working V52 gameplay code
 -- ORONA V52: V51 gameplay base, ornate playable UI, persistent player highlights, lobby-safe vault scans.
 -- ORONA V56:  V49 base; more reliable multi-map Vault ESP, upgraded catgirl UI,
 -- lower-impact pumpkins, anime sleeping/awake status, fullbody clipping fix.
@@ -10996,7 +10996,7 @@ else
     H.kitty(topPortrait,59,UDim2.fromOffset(7,6),false,false)
 end
 end
-local title=H.label(header,"Kitty Vision",30,C.dark,
+local title=H.label(header,"Kitty Hub X",30,C.dark,
 UDim2.fromOffset(100,9),UDim2.fromOffset(226,46))
 title.Font=Enum.Font.Garamond
 title.TextStrokeColor3=C.white
@@ -14165,7 +14165,7 @@ gui:Destroy()
 if env.__OronaCleanup==unload then env.__OronaCleanup=nil end
 table.clear(connections)
 table.clear(playerConnections)
-print("♡ Kitty Vision Orona V66 unloaded ♡")
+print("♡ Kitty Hub X Orona V66 unloaded ♡")
 end
 H.con(H.unloadButton.MouseButton1Click,unload)
 env.__OronaCleanup=unload
@@ -14669,7 +14669,7 @@ function H.installDashboard()
     else
         label(nav,'♡',30,UDim2.fromOffset(17,25),UDim2.fromOffset(44,44),'accent',true)
     end
-    label(nav,'KITTY VISION',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
+    label(nav,'Kitty Hub X',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
     label(nav,'CHROMA STUDIO',9,UDim2.fromOffset(64,47),UDim2.fromOffset(102,16),'accent',true)
     label(nav,'WORKSPACE',10,UDim2.fromOffset(14,82),UDim2.fromOffset(142,20),'muted',true)
     local defs={{'Overview','01','Session dashboard'},{'Visuals','02','Players and objectives'},
@@ -14765,7 +14765,7 @@ function H.installDashboard()
         adopt(pair.key,card,UDim2.new(1,-98,0,55),UDim2.fromOffset(86,34))
         return card
     end
-    local hero=section('Overview','Welcome to Prism Collection','A new workspace for Kitty Vision.',128)
+    local hero=section('Overview','Welcome to Prism Collection','A new workspace for Kitty Hub X.',128)
     frame(hero,'HeroAccent',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,2),'accent',2,9)
     local metrics={}
     for i,spec in ipairs({{'FEATURES','0 enabled'},{'FRAME RATE','-- FPS'},{'LATENCY','-- ms'}}) do
@@ -14938,8 +14938,8 @@ function H.installDashboard()
     adopt(cfg.list,configCard,UDim2.fromOffset(12,209),UDim2.new(1,-24,0,150))
     adopt(cfg.status,configCard,UDim2.fromOffset(12,367),UDim2.new(1,-24,0,40))
     paint(cfg.status,'TextColor3','muted',true)
-    controlCard('Profiles','Unload','Close Kitty Vision and release its existing connections.',H.unloadButton,40)
-    change(H.unloadButton,'Text','Unload Kitty Vision');change(H.unloadButton,'TextSize',14)
+    controlCard('Profiles','Unload','Close Kitty Hub X and release its existing connections.',H.unloadButton,40)
+    change(H.unloadButton,'Text','Unload Kitty Hub X');change(H.unloadButton,'TextSize',14)
     local none=frame(scroll,'NoResults',UDim2.fromOffset(0,0),UDim2.new(1,-8,0,76),'surface',10,8)
     none.LayoutOrder=1000
     label(none,'No matching settings',15,UDim2.fromOffset(12,12),UDim2.new(1,-24,0,25),'ink',true)
@@ -15148,7 +15148,7 @@ do
             if d.hidden then d.hidden:Destroy() end
         end
         H.dashboard=nil
-        warn('[Kitty Vision] Dashboard failed; restored original V90 menu:',err)
+        warn('[Kitty Hub X] Dashboard failed; restored original V90 menu:',err)
     end
 end
 -- ===== END V91 DASHBOARD =====
@@ -15158,7 +15158,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ KITTY VISION V93.3 / CHROMA STUDIO LOADED ♡' or '♡ KITTY VISION V93.3 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.3 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.3 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
