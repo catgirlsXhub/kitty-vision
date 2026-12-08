@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.98: silence speculative stab notifications; retain ESP and opt-in experimental event alerts.
 -- V16.97: concise experimental stab ESP label; retain testing warnings in settings and notifications.
 -- V16.96: opt-in experimental stab confirmations with separate round-scoped labels and explicit testing warning.
 -- V16.95: experimental silence labels, broader attribute checks and conversation activity fallback.
@@ -159,7 +160,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.97',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.98',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2965,10 +2966,7 @@ local function setupOverlay()
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
       if not known and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
-      if knife then
-       local detail=notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(p.actor)..'.'
-       if not self:testConfirm(p.actor,p.character,victim) then notices:push('stab-clue:'..self.serial,'KNIFE WOUND',detail,appearance.roleRGB.mafia or factionColors.mafia) end
-      end
+      if knife then self:testConfirm(p.actor,p.character,victim) end
      end
     end
    end
@@ -3018,7 +3016,7 @@ local function setupOverlay()
        if roleCandidate(plr,'mafia',counts,own) then
         named=true
         if plr~=player and not known then appearance.stab.roles[plr]={character=shooter} end
-        if not appearance.stab:testConfirm(plr,shooter,victim) then notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'KNIFE WOUND',notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(plr)..'.',appearance.roleRGB.mafia or factionColors.mafia) end
+        appearance.stab:testConfirm(plr,shooter,victim)
        end
       end
      end
@@ -3782,9 +3780,6 @@ local function setupOverlay()
       local anchor=char:FindFirstChild('Head') or rootPart
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
-      if notices.enabled and color==factionColors.mafia and effectiveRole=='mafia' and not known and appearance.stab.roles[plr] and not testStab then
-       notices:push('suspected-mafia:'..plr.UserId,'POSSIBLE MAFIA',notices:name(plr)..' — likely Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
-      end
       local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
