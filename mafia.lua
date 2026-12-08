@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.92: put the experimental Witch Silence toggle directly beneath Player ESP.
 -- V16.91: unified mouse-look camera modes, smooth orbit and explicit authorized spectator selection.
 -- V16.90: opt-in experimental silence tracking with discussion chat-source history and diagnostic counters.
 -- V16.89: shared faction eligibility, incompatible-role exclusion, and unique recovery attribution.
@@ -153,9 +154,9 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.91',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.92',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
-local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
+local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
 local refreshInventoryColors
 local onDisguisesOpened
@@ -3858,6 +3859,29 @@ local function setupOverlay()
   b=button(c,name..(opts[key] and ': ON' or ': OFF'),UDim2.fromOffset(12,36+(i-1)*37),UDim2.new(1,-24,0,32),function() opts[key]=not opts[key];b.Text=name..(opts[key] and ': ON' or ': OFF');sync() end)
   buttons[key]={b,name}
  end
+ do
+  local notes=silenceNotes
+  local c=card('ESP','Witch Silence (Experimental)','Unverified chat-source clues. False positives possible.',112)
+  local b
+  local function apply(value)
+   notes.experimental=value==true;table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);notes.scanPhase=nil;notes.meetingAt=nil
+   b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
+   notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
+   if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
+  end
+  b=button(c,'Witch Silence: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not notes.experimental) end)
+  notes.diagnostic=label(c,'Experiment off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
+  -- Only public messages received normally by this client can contradict a guess.
+  local ok,conn=pcall(function()
+   return game:GetService('TextChatService').MessageReceived:Connect(function(msg)
+    if not alive or notes.closed or not notes.experimental or not msg.TextSource or not msg.TextChannel or msg.TextChannel.Name~='RBXGeneral' then return end
+    local uid=msg.TextSource.UserId;local p=Players:GetPlayerByUserId(uid)
+    if p and p.Character then notes.lastPublic[uid]={character=p.Character,time=os.clock()} end
+   end)
+  end)
+  if ok and conn then table.insert(notes.connections,conn) end
+  configHooks.experimentalSilence={get=function() return notes.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
+ end
  local notificationCard=card('ESP','Ingame Notifications','',112)
  do
   local toggle,readout,fill,thumb
@@ -3943,29 +3967,7 @@ local function setupOverlay()
    table.clear(notes.connections)
   end)
  end
- do
-  local notes=silenceNotes
-  local c=card('ESP','Experimental silence','Unverified chat-source clues. False positives possible.',112)
-  local b
-  local function apply(value)
-   notes.experimental=value==true;table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);notes.scanPhase=nil;notes.meetingAt=nil
-   b.Text='Experimental Silence: '..(notes.experimental and 'ON' or 'OFF')
-   notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
-   if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
-  end
-  b=button(c,'Experimental Silence: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not notes.experimental) end)
-  notes.diagnostic=label(c,'Experiment off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
-  -- Only public messages received normally by this client can contradict a guess.
-  local ok,conn=pcall(function()
-   return game:GetService('TextChatService').MessageReceived:Connect(function(msg)
-    if not alive or notes.closed or not notes.experimental or not msg.TextSource or not msg.TextChannel or msg.TextChannel.Name~='RBXGeneral' then return end
-    local uid=msg.TextSource.UserId;local p=Players:GetPlayerByUserId(uid)
-    if p and p.Character then notes.lastPublic[uid]={character=p.Character,time=os.clock()} end
-   end)
-  end)
-  if ok and conn then table.insert(notes.connections,conn) end
-  configHooks.experimentalSilence={get=function() return notes.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
- end
+
  local votesCard=card('ESP','Voting','Eyeing, likely votes and available native totals.',76)
  do
   local b
