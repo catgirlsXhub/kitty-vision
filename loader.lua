@@ -1,4 +1,4 @@
--- Kitty Vision universal edition loader
+-- Kitty Hub X universal edition loader
 -- Existing Orona script.lua is unchanged; Mafia is stored in mafia.lua.
 -- Unknown/ambiguous experiences are deliberately not loaded.
 local BASE = "https://raw.githubusercontent.com/catgirlsXhub/kitty-vision/main/"
@@ -56,7 +56,7 @@ repeat
 until edition or os.clock() >= deadline
 
 if not edition then
-    warn(("[Kitty Vision] Unsupported or not-yet-identifiable experience. GameId=%s PlaceId=%s. No edition loaded."):format(tostring(game.GameId), tostring(game.PlaceId)))
+    warn(("[Kitty Hub X] Unsupported or not-yet-identifiable experience. GameId=%s PlaceId=%s. No edition loaded."):format(tostring(game.GameId), tostring(game.PlaceId)))
     return
 end
 
@@ -69,16 +69,16 @@ local ok, source = pcall(function()
     return game:HttpGet(url)
 end)
 if not ok or type(source) ~= "string" or source == "" then
-    warn("[Kitty Vision] Could not fetch " .. edition .. ": " .. tostring(source))
+    warn("[Kitty Hub X] Could not fetch " .. edition .. ": " .. tostring(source))
     return
 end
 local chunk, err = loadstring(source)
 if not chunk then
-    warn("[Kitty Vision] Could not compile " .. edition .. ": " .. tostring(err))
+    warn("[Kitty Hub X] Could not compile " .. edition .. ": " .. tostring(err))
     return
 end
-print("[Kitty Vision] Detected " .. edition .. " edition.")
+print("[Kitty Hub X] Detected " .. edition .. " edition.")
 local ran, runtimeError = pcall(chunk)
 if not ran then
-    warn("[Kitty Vision] " .. edition .. " failed: " .. tostring(runtimeError))
+    warn("[Kitty Hub X] " .. edition .. " failed: " .. tostring(runtimeError))
 end
