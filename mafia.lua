@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.87: distinct haunt evidence and directional lock-state evidence, with confidence labels.
 -- V16.86: protect against verified immediate haunt effects and report observable Veil ability events without false actor attribution.
 -- V16.85: suppress verified Terror screen and audio effects reversibly; retain native camera lifecycle.
 -- V16.84: reversible client hallucination protection using the supplied effect module interfaces.
@@ -148,7 +149,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.86',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.87',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1784,7 +1785,7 @@ local function setupOverlay()
   return nil
  end
  local inferred={};local weaponEvidence={};local empEvidence={};local channelEvidence={};local experimentalChannels=true;local doorHooks={};local doorFolder=nil;local doorFolderHooks={};local doorPositions={}
- local notices={enabled=false,duration=5,seen={},recent={},queue={},visible={},guns={},terror={},deduced={},roster=nil,layer=nil,holder=nil}
+ local notices={enabled=false,duration=5,seen={},recent={},queue={},visible={},guns={},terror={},haunts={},lastHaunt=-math.huge,deduced={},roster=nil,layer=nil,holder=nil}
  function notices:name(plr)
   local char=plr.Character;local name=plr:GetAttribute('DisguiseName') or (char and char:GetAttribute('DisguiseName'))
   return type(name)=='string' and name~='' and name or plr.DisplayName
@@ -1793,7 +1794,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);self.lastHaunt=-math.huge;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2450,7 +2451,7 @@ local function setupOverlay()
   local old=inferred[plr]
   if old and old.character==c and old.direct then return end
   if old and old.character==c and old.id~=id then inferred[plr]=nil;return end
-  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1,corroborated=old and old.character==c and old.id==id and old.corroborated==true or false}
+  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1,corroborated=old and old.character==c and old.id==id and old.corroborated==true or false,hauntCount=old and old.character==c and old.id==id and old.hauntCount or nil,lockCount=old and old.character==c and old.id==id and old.lockCount or nil}
   reportRole('action clue '..plr.UserId,id..' evidence '..tostring(inferred[plr].count))
  end
  function notices:team(list,own)
@@ -2487,6 +2488,39 @@ local function setupOverlay()
   end
   if best and first-second>=.008 then return best end
  end
+ function notices:observeHaunt(phase)
+  if phase~='Night' or not opts.players then return nil end
+  local now=os.clock();local vr,vc=livingRoot(player)
+  if not vr or vc:GetAttribute('Downed') or player:GetAttribute('Detained') or vc:GetAttribute('Detained') then return nil end
+  if now-self.lastHaunt<9 then return nil end
+  self.lastHaunt=now
+  local list=Players:GetPlayers();local counts,own=roleContext(list)
+  local candidate,n=nil,0
+  local aim=vc:FindFirstChild('Head') or vr;if not aim:IsA('BasePart') then aim=vr end
+  for _,other in ipairs(list) do
+   if other~=player then
+    local root,c=livingRoot(other)
+    if root and not c:GetAttribute('Downed') and not other:GetAttribute('Downed') and not c:GetAttribute('Detained') and not other:GetAttribute('Detained') and (root.Position-vr.Position).Magnitude<=40 and roleCandidate(other,'mirage',counts,own) and self:aimTarget(other,list,40)==player then
+     local head=c:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
+     local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
+     local hit=workspace:Raycast(head.Position,aim.Position-head.Position,ray)
+     if not hit or hit.Instance:IsDescendantOf(vc) then candidate=other;n+=1 end
+    end
+   end
+  end
+  if n~=1 or not candidate then return nil end
+  local label,_,known=roleFor(candidate,counts,own)
+  if known=='mirage' then return self:name(candidate)..' — known Mirage nearby; haunt source unverified.' end
+  if known~='veil' and label~='VEIL' and channelEvidence[candidate.UserId]~='veil' then return nil end
+  local record=self.haunts[candidate]
+  if not record or record.character~=candidate.Character then record={character=candidate.Character,count=0,last=-math.huge};self.haunts[candidate]=record end
+  if now-record.last<9 then return nil end
+  evidence(candidate,'mirage',counts,own)
+  local hint=inferred[candidate]
+  if not hint or hint.id~='mirage' or hint.character~=candidate.Character then return nil end
+  record.count+=1;record.last=now;hint.hauntCount=record.count
+  return self:name(candidate)..' — '..(record.count>=3 and 'Highly likely Mirage' or 'Likely Mirage')..' ('..record.count..' distinct haunt clues).'
+ end
  function notices:sampleMirage(list,phase,counts,own)
   for _,target in ipairs(list) do
    local char=target.Character
@@ -2495,7 +2529,7 @@ local function setupOverlay()
     local level=target:GetAttribute('Terror') or char:GetAttribute('Terror') or target:GetAttribute('TerrorLevel') or char:GetAttribute('TerrorLevel')
     local previous=self.terror[target]
     if type(level)=='number' and level==level then
-     if phase=='Night' and previous and previous.character==char and level>previous.value and level-previous.value>=20 then
+     if target~=player and phase=='Night' and previous and previous.character==char and level>previous.value and level-previous.value>=20 then
       local actor,n=nil,0
       for _,other in ipairs(list) do
        if other~=target then
@@ -2517,14 +2551,16 @@ local function setupOverlay()
   local hint=inferred[plr]
   if known and known~='veil' then return known,true end
   if hint and hint.character==plr.Character then
-   local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+   local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
    return hint.id,hint.direct==true,(hint.count>=2 or supported)
   end
  end
  function notices:roleToast(plr,known,roleColor)
   local id,confirmed,likely=self:roleLabel(plr,known)
   if not self.enabled or not id or not ({mafia=true,vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
-  local grade=confirmed and 'Confirmed' or likely and 'Likely' or 'Possible'
+  local hint=inferred[plr]
+  local strong=hint and ((id=='mirage' and (hint.hauntCount or 0)>=3) or (id=='saboteur' and (hint.lockCount or 0)>=3))
+  local grade=confirmed and 'Confirmed' or strong and 'Highly likely' or likely and 'Likely' or 'Possible'
   local color=appearance.roleRGB[id] or (id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or appearance.roleRGB[factions[id]] or factionColors[factions[id]])
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
  end
@@ -2820,7 +2856,8 @@ local function setupOverlay()
     if not ok or started~=true then return end
     local hauntNames={hauntBreath='Breath',hauntQuake='Quake',hauntStalker='Stalker'}
     if hauntNames[name] then
-     notices:push('haunt:'..name..':'..math.floor(os.clock()/2),'MIRAGE HAUNT',hauntNames[name]..' effect received. Attacker unknown.',factionColors.veil);return
+     local clue=notices:observeHaunt(phase)
+     notices:push('haunt:'..name..':'..math.floor(os.clock()/2),'MIRAGE HAUNT',clue or (hauntNames[name]..' effect received. Attacker unknown.'),factionColors.veil);return
     elseif name=='poisonApplied' then
      notices:push('poison-applied:'..math.floor(os.clock()/2),'POISONED','Find a Doctor or Medkit. Poisoner identity unknown.',factionColors.veil);return
     elseif name=='poisonCured' then
@@ -2886,7 +2923,8 @@ local function setupOverlay()
   for _,plr in ipairs(list) do
    local root,char=livingRoot(plr)
    if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') then
-    doorPositions[plr]={position=root.Position,character=char,time=now}
+    local head=char:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
+    doorPositions[plr]={position=root.Position,character=char,time=now,head=head.Position,look=head.CFrame.LookVector}
    else doorPositions[plr]=nil end
   end
  end
@@ -2907,6 +2945,28 @@ local function setupOverlay()
   if not closest or closest==player or first>15 then return nil end
   if second<=15 and not (first<=6 and second-first>=5) then return nil end
   return closest
+ end
+ local function sabotageActor(node,position,list,counts,own)
+  local now=os.clock();local candidate,n=nil,0
+  local function faces(origin,look,c)
+   local delta=position-origin
+   if delta.Magnitude<.01 then return false end
+   if look:Dot(delta.Unit)<.90 then return false end
+   local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
+   local hit=workspace:Raycast(origin,delta,ray)
+   return not hit or hit.Instance==node or hit.Instance:IsDescendantOf(node)
+  end
+  for _,p in ipairs(list) do
+   local root,c=livingRoot(p)
+   if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') and roleCandidate(p,'saboteur',counts,own) then
+    local head=c:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
+    local recent=doorPositions[p]
+    local current=(root.Position-position).Magnitude<=15 and faces(head.Position,head.CFrame.LookVector,c)
+    local prior=recent and recent.character==c and recent.head and recent.look and now-recent.time<=.6 and (recent.position-position).Magnitude<=15 and faces(recent.head,recent.look,c)
+    if current or prior then candidate=p;n+=1 end
+   end
+  end
+  if n==1 and candidate~=player then return candidate end
  end
  appearance.janitorActions=setmetatable({},{__mode='k'})
  function appearance.recordJanitor(actor,position,counts,own,kind,sourceKind)
@@ -2971,13 +3031,22 @@ local function setupOverlay()
     recentLocks[node]={locked=current,time=now}
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
-    local actor=doorActor(position,list,id,counts,own);if not actor then return end
+    local actor;if current then actor=sabotageActor(node,position,list,counts,own) else actor=doorActor(position,list,id,counts,own) end
+    if not actor then return end
     if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed','state');return end
     local previousAction=actorLocks[actor]
     -- Config cooldown is 3s; allow a small replication tolerance.
     if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
-    actorLocks[actor]={id=id,character=actor.Character,time=now}
+    local count=previousAction and previousAction.character==actor.Character and previousAction.count or 0
+    actorLocks[actor]={id=id,character=actor.Character,time=now,count=count+1}
     evidence(actor,id,counts,own)
+    local hint=inferred[actor]
+    if hint and hint.id=='saboteur' and hint.character==actor.Character and not hint.direct then
+     hint.lockCount=(hint.lockCount or 0)+1
+     local label,_,known=roleFor(actor,counts,own)
+     local grade=hint.lockCount>=3 and 'HIGHLY LIKELY SABOTEUR' or (hint.lockCount>=2 or label=='VEIL' or known=='veil') and 'LIKELY SABOTEUR' or 'POSSIBLE SABOTEUR'
+     notices:push('sabotage:'..actor.UserId..':'..tostring(now),grade,notices:name(actor)..' facing a newly locked object ('..hint.lockCount..' distinct lock clues; estimated actor).',factionColors.veil)
+    end
    end)
   end
   for _,folder in ipairs(map:GetChildren()) do
@@ -3482,8 +3551,9 @@ local function setupOverlay()
       elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
        color=factionColors.mafia
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
-       local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
-       local prefix=hint.direct and '' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
+       local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+       local strong=(hint.id=='mirage' and (hint.hauntCount or 0)>=3) or (hint.id=='saboteur' and (hint.lockCount or 0)>=3)
+       local prefix=hint.direct and '' or strong and 'HIGHLY LIKELY ' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then
@@ -3581,7 +3651,7 @@ local function setupOverlay()
   for _,o in ipairs(CS:GetTagged('MedkitPickup')) do medkits[o]=true end
   table.insert(hooks,CS:GetInstanceAddedSignal('MedkitPickup'):Connect(function(o) medkits[o]=true end))
   table.insert(hooks,CS:GetInstanceRemovedSignal('MedkitPickup'):Connect(function(o) medkits[o]=nil;clearMark(o) end))
-  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
+  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.haunts[plr]=nil;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
   table.insert(hooks,workspace.ChildRemoved:Connect(function(o) if o.Name=='Map' then stopDoors();table.clear(recoveryStates);clearMarks();local ok,started=pcall(function() return svc.gameStarted:get() end);if not ok or started~=true then clearRoleData() end end end))
   lastResolve=-math.huge
   local elapsed=.5;local busy=false
