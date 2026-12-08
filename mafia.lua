@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.53: restore every registered configuration setting, retry EMP initialization and verify saved profiles.
 -- V16.52: native phase guidance for all roles; immediate local collision tracking and lifecycle cleanup.
 -- V16.51: role-compatible recovery and lock clues, round-scoped cooldown and duplicate-event rejection.
 -- V16.50: experimental observable chat restriction indicator with stability checks and recovery cleanup.
@@ -724,7 +725,11 @@ function empAssist.start()
  end)
 end
 local function setEmpEnabled(value)
- if empBusy or not alive or value==empEnabled then return end
+ if not alive or empBusy then return false end
+ if value==empEnabled then
+  if value and not empAssist.connection then empAssist.start() end
+  return true
+ end
  empBusy=true
  empButton.Text='EMP-Proof: ...'
  local ok,err=pcall(function()
@@ -741,7 +746,7 @@ local function setEmpEnabled(value)
   empController.setExposureSuspended(value)
  end)
  empBusy=false
- if not alive then return end
+ if not alive then return false end
  if ok then
   empEnabled=value
   if value then empAssist.start() else empAssist.stop() end
@@ -750,6 +755,7 @@ local function setEmpEnabled(value)
   empButton.Text=empEnabled and 'EMP-Proof: ON' or 'EMP-Proof: OFF'
   warn('[Kitty Mafia] EMP visual setting: '..tostring(err))
  end
+ return ok and empEnabled==value
 end
 empButton=button(empCard,'EMP-Proof: OFF',UDim2.fromOffset(10,10),UDim2.new(1,-20,0,36),function()
  setEmpEnabled(not empEnabled)
@@ -1353,7 +1359,16 @@ configHooks.disguise={get=function() return {auto=autoEnabled,preferred=preferre
  autoEnabled=data.auto==true;selectionStatus=autoEnabled and 'Waiting for selection phase' or 'Off';refreshPicker()
  if autoEnabled then startRoundObserver();if allowed and not poolReady and requestPool then requestPool(generation) end;maybeChoose() end
 end}
-configHooks.emp={get=function() return empEnabled end,apply=function(v) if type(v)=='boolean' then setEmpEnabled(v) end end}
+configHooks.emp={get=function() return empEnabled end,apply=function(v)
+ if type(v)~='boolean' then return false end
+ -- On auto-load the game's visual controller may still be initializing.
+ for attempt=1,5 do
+  if not alive then return false end
+  if setEmpEnabled(v) then return true end
+  if attempt<5 then task.wait(.6) end
+ end
+ return false
+end}
 local identityCard=card('Identity','Roblox account overlay' ,'Displays public username and avatar below player ESP labels.',100)
 do
  local toggle
@@ -3173,7 +3188,7 @@ refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(override
 do
  local http=game:GetService('HttpService')
  local path='KittyVisionMafia.config.json'
- local autoload=false;local saved=nil;local autoButton;local busy=false
+ local autoload=false;local saved=nil;local autoButton;local busy=false;local sessionNewer=false
  local cfg=card('Config','Configuration','Save preferences and keybinds. Movement actions are never auto-armed.',135)
  local transfer=card('Config','Import / export','Copy or paste a JSON profile if local file storage is unavailable.',140)
  local text=new('TextBox',{Position=UDim2.fromOffset(12,57),Size=UDim2.new(1,-24,0,40),Text='',PlaceholderText='Profile JSON',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Code,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},transfer)
@@ -3200,11 +3215,18 @@ do
  local function persist(data)
   local ok,raw=pcall(http.JSONEncode,http,data)
   if not ok then tell('Could not encode configuration.');return false end
-  saved=data;text.Text=raw
+  saved=data;text.Text=raw;sessionNewer=true
   if type(writefile)~='function' then tell('Session saved. Copy JSON for future sessions.');return false end
   local written=pcall(writefile,path,raw)
-  tell(written and 'Configuration saved.' or 'File write failed. Copy JSON instead.')
-  return written
+  if not written then tell('File write failed. Copy JSON instead.');return false end
+  if type(readfile)=='function' then
+   local readOK,check=pcall(readfile,path)
+   if not readOK or check~=raw then tell('Save could not be verified. Copy JSON.');return false end
+   sessionNewer=false;tell('Configuration saved and verified.')
+  else
+   tell('File written; read-back unavailable. Copy JSON as backup.')
+  end
+  return true
  end
  local function applyProfile(data)
   if busy then return end;busy=true
@@ -3218,15 +3240,28 @@ do
    refreshPalette();edgeUpdate();fit()
   end
   autoload=data.autoload==true;updateAuto()
-  for _,k in ipairs({'movement','esp','identity','disguise','emp','notifications'}) do
-   if data.settings[k]~=nil and configHooks[k] then local ok,err=pcall(configHooks[k].apply,data.settings[k]);if not ok then errors+=1;warn('[Kitty Config] '..k..': '..tostring(err)) end end
+  local done={};local failed={}
+  local function loadSetting(k)
+   if done[k] then return end;done[k]=true
+   local hook=configHooks[k]
+   if not alive or not hook or data.settings[k]==nil then return end
+   local ok,result=pcall(hook.apply,data.settings[k])
+   if not ok or result==false then
+    errors+=1;table.insert(failed,k);warn('[Kitty Config] '..k..': '..tostring(result))
+   end
   end
-  busy=false;tell(errors==0 and 'Configuration loaded.' or ('Loaded with '..errors..' setting errors.'))
+  -- Preserve dependency order, then restore any newly registered settings automatically.
+  for _,k in ipairs({'movement','esp','identity','disguise','notifications','roleColors','visualLighting','emp'}) do loadSetting(k) end
+  local extra={}
+  for k in pairs(configHooks) do if not done[k] then table.insert(extra,k) end end
+  table.sort(extra)
+  for _,k in ipairs(extra) do loadSetting(k) end
+  busy=false;tell(errors==0 and 'Configuration loaded.' or ('Load failed: '..table.concat(failed,', ')))
  end
  button(cfg,'Save config',UDim2.fromOffset(12,56),UDim2.new(1/3,-12,0,34),function() if not busy then persist(snapshot()) end end)
- button(cfg,'Load config',UDim2.new(1/3,4,0,56),UDim2.new(1/3,-12,0,34),function() local data=readProfile() or saved;if data then applyProfile(data) else tell('No saved configuration.') end end)
+ button(cfg,'Load config',UDim2.new(1/3,4,0,56),UDim2.new(1/3,-12,0,34),function() local data=(sessionNewer and saved) or readProfile() or saved;if data then applyProfile(data) else tell('No saved configuration.') end end)
  autoButton=button(cfg,'Auto-load: OFF',UDim2.new(2/3,-4,0,56),UDim2.new(1/3,-8,0,34),function()
-  if busy then return end;autoload=not autoload;updateAuto();local data=readProfile() or saved or snapshot();data.autoload=autoload;persist(data)
+  if busy then return end;autoload=not autoload;updateAuto();local data=(sessionNewer and saved) or readProfile() or saved or snapshot();data.autoload=autoload;persist(data)
  end)
  button(transfer,'Export JSON',UDim2.fromOffset(12,103),UDim2.new(.5,-18,0,27),function() local ok,raw=pcall(http.JSONEncode,http,snapshot());if ok then text.Text=raw;tell('JSON ready to copy.') end end)
  button(transfer,'Import JSON',UDim2.new(.5,6,0,103),UDim2.new(.5,-18,0,27),function() local data=decode(text.Text);if data then applyProfile(data) else tell('Invalid configuration JSON.') end end)
