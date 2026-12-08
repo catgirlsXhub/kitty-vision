@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.86: protect against verified immediate haunt effects and report observable Veil ability events without false actor attribution.
 -- V16.85: suppress verified Terror screen and audio effects reversibly; retain native camera lifecycle.
 -- V16.84: reversible client hallucination protection using the supplied effect module interfaces.
 -- V16.83: distinguish verified printed card captions from descriptions; show original card artwork.
@@ -147,7 +148,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.85',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.86',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -971,8 +972,10 @@ do
  local function terrorProperty(o)
   if o.Parent==soundService then
    if o.Name=='TerrorMuffle' and o:IsA('EqualizerSoundEffect') then return 'Enabled',false end
-   if (o.Name=='TerrorBreathing' or o.Name=='TerrorHeartbeat') and o:IsA('Sound') then return 'Volume',0 end
-  elseif o.Parent==pg and o.Name=='TerrorDarkPulse' and o:IsA('ScreenGui') then return 'Enabled',false end
+   if (o.Name=='TerrorBreathing' or o.Name=='TerrorHeartbeat' or o.Name=='HauntBreathSound' or o.Name=='HauntQuakeHeartbeat' or o.Name=='MirageStalkerScare') and o:IsA('Sound') then return 'Volume',0 end
+   if (o.Name=='HauntBreathGroup' or o.Name=='MirageStalkerGroup') and o:IsA('SoundGroup') then return 'Volume',0 end
+  elseif o.Parent==pg and (o.Name=='TerrorDarkPulse' or o.Name=='HauntBreath') and o:IsA('ScreenGui') then return 'Enabled',false
+  elseif o:IsA('BillboardGui') and o.Name=='StalkerBillboard' and o.Parent and o.Parent:IsA('BasePart') and o.Parent.Name=='MirageStalker' and o.Parent.Parent==workspace then return 'Enabled',false end
   return nil
  end
  local function discover()
@@ -987,6 +990,9 @@ do
     for _,o in ipairs(root:GetChildren()) do
      if terrorProperty(o) then table.insert(v.effects,o) end
     end
+   end
+   for _,o in ipairs(workspace:GetChildren()) do
+    if o:IsA('BasePart') and o.Name=='MirageStalker' then local billboard=o:FindFirstChild('StalkerBillboard');if billboard and terrorProperty(billboard) then table.insert(v.effects,billboard) end end
    end
   end
  end
@@ -1038,7 +1044,8 @@ do
  end
  local function step(dt)
   if not alive then return end
-  if v.full or v.mirage then v.fxClock+=dt;if v.fxClock>=.25 then v.fxClock=0;discover() end;brighten() end
+  if v.full or v.mirage then v.fxClock+=dt;if v.fxClock>=.15 then v.fxClock=0;discover() end;brighten() end
+  if v.mirage then pcall(function() run:UnbindFromRenderStep('HauntQuakeShake') end) end
   if v.flash then v.clock+=dt;if v.clock>=.1 then v.clock=0;boost() end end
  end
  local function sync()
@@ -2808,9 +2815,22 @@ local function setupOverlay()
   bindRoleSource('phaseShot',function()
    local sourceEpoch=epoch
    return existingService('effectsService').playEffect:connect(function(name,shooter,target,silenced)
-    if not alive or epoch~=sourceEpoch or not opts.players or (name~='gunShot' and name~='knifeWound') then return end
+    if not alive or epoch~=sourceEpoch or not opts.players then return end
     local ok,started,phase=pcall(function() return svc.gameStarted:get(),svc.gamePhase:get() end)
     if not ok or started~=true then return end
+    local hauntNames={hauntBreath='Breath',hauntQuake='Quake',hauntStalker='Stalker'}
+    if hauntNames[name] then
+     notices:push('haunt:'..name..':'..math.floor(os.clock()/2),'MIRAGE HAUNT',hauntNames[name]..' effect received. Attacker unknown.',factionColors.veil);return
+    elseif name=='poisonApplied' then
+     notices:push('poison-applied:'..math.floor(os.clock()/2),'POISONED','Find a Doctor or Medkit. Poisoner identity unknown.',factionColors.veil);return
+    elseif name=='poisonCured' then
+     notices:push('poison-cured:'..math.floor(os.clock()/2),'POISON CURED','The poison leaves your veins.',factionColors.town);return
+    elseif name=='poisonCloud' and typeof(shooter)=='Vector3' then
+     local c=player.Character;local root=c and c:FindFirstChild('HumanoidRootPart')
+     local distance=root and root:IsA('BasePart') and math.floor((root.Position-shooter).Magnitude+.5)
+     notices:push('poison-cloud:'..math.floor(os.clock()/2)..':'..math.floor(shooter.X)..':'..math.floor(shooter.Z),'POISON CLOUD',distance and ('Gas deployed '..distance..' studs away. Attacker unknown.') or 'Gas deployed. Attacker unknown.',factionColors.veil);return
+    end
+    if name~='gunShot' and name~='knifeWound' then return end
     local function characterPlayer(model)
      if typeof(model)~='Instance' or not model:IsA('Model') then return nil end
      local p=Players:GetPlayerFromCharacter(model)
