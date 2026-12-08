@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.65: display known Mafia faction labels even when exact role is unavailable; clarify knife wound attribution.
 -- V16.64: validate player-origin weapon effects and use native knife victim/possible attacker pairs.
 -- V16.63: observe native public ballot updates, clarify unavailable counts and use named attributed attack alerts only.
 -- V16.62: brighter ordinary-frame notifications, knife audio recognition and local flight rollback cleanup.
@@ -115,7 +116,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.64',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.65',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1988,7 +1989,7 @@ local function setupOverlay()
    elseif faction=='town' and id=='bodyguard' then name='TOWN | BODYGUARD' end
    return name,id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[faction],id
   end
-  if empEvidence[plr] or channelEvidence[plr.UserId]=='mafia' then return nil,factionColors.mafia end
+  if empEvidence[plr] or channelEvidence[plr.UserId]=='mafia' then return 'MAFIA',factionColors.mafia end
   if channelEvidence[plr.UserId]=='veil' then return 'VEIL',factionColors.veil end
   if redacted or not redactionKnown then return nil,nil end
   if hl then local ok,v=pcall(hl.hasType,plr,'revealed');if ok and v then return 'REVEALED',rgb('CF10FF') end end
@@ -2404,8 +2405,8 @@ local function setupOverlay()
       if not known and not side and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
       if knife then
-       local detail=notices:name(p.actor)..' likely stabbed '..notices:name(victim)..'.'
-       notices:push('stab-clue:'..self.serial,'POSSIBLE STAB',detail,appearance.roleRGB.mafia or factionColors.mafia)
+       local detail=notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(p.actor)..'.'
+       notices:push('stab-clue:'..self.serial,'KNIFE WOUND',detail,appearance.roleRGB.mafia or factionColors.mafia)
       end
      end
     end
@@ -2444,7 +2445,7 @@ local function setupOverlay()
        if (not known or known=='mafia') and (not side or side=='mafia') then
         named=true
         if plr~=player and not known and not side then appearance.stab.roles[plr]={character=shooter} end
-        notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'POSSIBLE STAB',notices:name(plr)..' likely stabbed '..notices:name(victim)..'.',appearance.roleRGB.mafia or factionColors.mafia)
+        notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'KNIFE WOUND',notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(plr)..'.',appearance.roleRGB.mafia or factionColors.mafia)
        end
       end
      end
@@ -3063,7 +3064,7 @@ local function setupOverlay()
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
       if notices.enabled and color==factionColors.mafia and effectiveRole=='mafia' and not known and appearance.stab.roles[plr] then
-       notices:push('mafia-member:'..plr.UserId,'POSSIBLE MAFIA',notices:name(plr)..' — likely Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
+       notices:push('suspected-mafia:'..plr.UserId,'POSSIBLE MAFIA',notices:name(plr)..' — likely Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
       end
       local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
