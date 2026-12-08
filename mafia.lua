@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.91: unified mouse-look camera modes, smooth orbit and explicit authorized spectator selection.
 -- V16.90: opt-in experimental silence tracking with discussion chat-source history and diagnostic counters.
 -- V16.89: shared faction eligibility, incompatible-role exclusion, and unique recovery attribution.
 -- V16.88: strengthen doctor recovery evidence with range, aim history, and distinct audio-correlated revives.
@@ -152,7 +153,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.90',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.91',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1376,23 +1377,29 @@ local function disconnect(c)
   elseif c and c.Disconnect then c:Disconnect() end
  end)
 end
--- Camera modes use the existing cameraController API, never a second controller.
+-- Camera ownership: native freecam lifecycle, one late-render mouse-look driver.
 do
  local run=game:GetService('RunService');local cas=game:GetService('ContextActionService')
  local gs=game:GetService('GuiService')
  local stepName='KittyMafiaCameraTools';local actionName='KittyMafiaFreecamInput'
  local mode='off';local serial=0;local controller=nil;local saved=nil;local busy=false
- local pos,yaw,pitch,smoothed=nil,0,0,nil;local delta=Vector2.zero
- local speed=30;local spectator=nil;local spectatorList={};local targetsState=nil;local targetIndex=1;local targetClock=0
- local third,free,spec,status,speedLabel
+ local pos,yaw,pitch,smoothed=nil,0,0,nil;local captured=false;local mouseDelta=Vector2.zero
+ local speed,orbitDistance=30,9
+ local spectator=nil;local selected=nil;local spectatorList={};local targetsState=nil;local targetClock=0;local loading=false
+ local listGeneration=0;local listStatus='Refresh to load eligible players'
+ local third,free,spec,status,speedLabel,selectionLabel,listLabel,list,rows
+ local renderList
  local function refresh()
+  if not alive then return end
   third.Text='Third Person: '..(mode=='orbit' and 'ON' or 'OFF')
   free.Text='Freecam: '..(mode=='free' and 'ON' or 'OFF')
-  spec.Text='Spectate: '..(mode=='spectate' and 'ON' or 'OFF')
+  spec.Text=mode=='spectate' and 'Stop Spectating' or 'Spectate selected player'
   speedLabel.Text=tostring(speed)..' studs/s'
-  if mode=='spectate' then status.Text=spectator and ('Watching: '..spectator.DisplayName) or 'Waiting for authorized targets'
-  elseif mode=='free' then status.Text='WASD / Space / Ctrl • hold right mouse to look'
-  elseif mode=='orbit' then status.Text='Native orbital camera active'
+  selectionLabel.Text=selected and ('Selected: '..selected.DisplayName) or 'Select a player above'
+  listLabel.Text=listStatus
+  if mode=='spectate' then status.Text=spectator and ('Watching: '..spectator.DisplayName) or 'Waiting for authorized target'
+  elseif mode=='free' then status.Text='Mouse look • WASD / Space / Ctrl'
+  elseif mode=='orbit' then status.Text='Mouse look • scroll to zoom'
   else status.Text='Camera tools off' end
  end
  local function getController()
@@ -1407,12 +1414,10 @@ do
  local function release()
   serial+=1;local previous=mode;mode='off';lifecycle.cameraMode=nil;busy=false
   run:UnbindFromRenderStep(stepName);cas:UnbindAction(actionName)
-  if controller then
-   if previous=='orbit' and type(controller.setOrbitalCamera)=='function' then pcall(controller.setOrbitalCamera,false) end
-   if previous=='free' or previous=='spectate' then
-    if type(controller.setFreecamActive)=='function' then pcall(controller.setFreecamActive,false) end
-    if type(controller.setScriptable)=='function' then pcall(controller.setScriptable,false) end
-   end
+  captured=false;mouseDelta=Vector2.zero
+  if previous~='off' and controller then
+   if type(controller.setFreecamActive)=='function' then pcall(controller.setFreecamActive,false) end
+   if type(controller.setScriptable)=='function' then pcall(controller.setScriptable,false) end
   end
   if saved and not lifecycle.meeting then
    local cam=saved.camera
@@ -1422,7 +1427,13 @@ do
    pcall(function() player.CameraMode=saved.cameraMode end)
   end
   if previous~='off' and not lifecycle.meeting and controller and type(controller.restoreCharacterCamera)=='function' then pcall(controller.restoreCharacterCamera) end
-  saved=nil;pos=nil;smoothed=nil;delta=Vector2.zero;spectator=nil;targetsState=nil;table.clear(spectatorList);targetIndex=1
+  if previous~='off' and not gs.MenuIsOpen then
+   pcall(function()
+    if gui.Enabled or cursorOwner.teleport or lifecycle.meeting then UIS.MouseBehavior=Enum.MouseBehavior.Default
+    elseif saved then UIS.MouseBehavior=saved.mouse end
+   end)
+  end
+  saved=nil;pos=nil;smoothed=nil;spectator=nil
   if alive then refresh() end
  end
  local function resolveTarget(v)
@@ -1434,121 +1445,181 @@ do
    if x~=v and type(x)~='table' then return resolveTarget(x) end
   end
  end
- local function updateTargets()
+ local function validTarget(p)
+  local c=p and p.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
+  return p and p~=player and p.Parent==Players and h and h.Health>0 and not c:GetAttribute('Dead') and not p:GetAttribute('Dead')
+ end
+ local function readTargets()
   local ok,data=pcall(function() return targetsState and targetsState:get() end)
   local nextList,seen={},{}
-  if ok and data==nil then release();return end
   if ok and type(data)=='table' then
    local source=type(data.targets)=='table' and data.targets or data
    for k,v in pairs(source) do
     local p=resolveTarget(v==true and k or v)
-    local c=p and p.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
-    if p and p~=player and p.Parent==Players and h and h.Health>0 and not seen[p] and not c:GetAttribute('Dead') then seen[p]=true;nextList[#nextList+1]=p end
+    if validTarget(p) and not seen[p] then seen[p]=true;nextList[#nextList+1]=p end
    end
   end
-  table.sort(nextList,function(a,b) return a.UserId<b.UserId end)
-  spectatorList=nextList
-  local oldIndex=table.find(nextList,spectator);targetIndex=oldIndex or math.clamp(targetIndex,1,math.max(1,#nextList));spectator=nextList[targetIndex]
-  refresh()
+  table.sort(nextList,function(a,b) local an,bn=a.DisplayName:lower(),b.DisplayName:lower();if an==bn then return a.UserId<b.UserId end;return an<bn end)
+  return nextList,ok and type(data)=='table'
  end
- local function lookCF()
-  return CFrame.fromOrientation(pitch,yaw,0)
+ local function updateTargets()
+  if not alive then return end
+  local nextList,available=readTargets()
+  spectatorList=nextList
+  if selected and not table.find(nextList,selected) then selected=nil end
+  if mode=='spectate' and not table.find(nextList,spectator) then
+   release();listStatus='Target no longer available; select another'
+  else listStatus=available and (#nextList..' eligible player(s)') or 'No authorized spectating session' end
+  renderList();refresh()
+ end
+ local function requestTargets()
+  if not alive or loading then return end
+  loading=true;listGeneration+=1;local token=listGeneration
+  listStatus='Loading eligible players...';refresh()
+  task.spawn(function()
+   local ok,state=pcall(function() return existingService('spectatingService').spectatableTargets end)
+   if not alive or token~=listGeneration then return end
+   loading=false
+   if not ok or not state then listStatus='Spectating service unavailable';refresh();return end
+   targetsState=state;updateTargets()
+  end)
+ end
+ local function lookCF() return CFrame.fromOrientation(pitch,yaw,0) end
+ local function cameraInput(dt)
+  local allowed=not gui.Enabled and not cursorOwner.teleport and not gs.MenuIsOpen and not UIS:GetFocusedTextBox() and not lifecycle.meeting
+  if not allowed then captured=false;mouseDelta=Vector2.zero;return false end
+  if not captured then captured=true;mouseDelta=Vector2.zero;UIS.MouseBehavior=Enum.MouseBehavior.LockCenter;return true end
+  local change=mouseDelta;mouseDelta=Vector2.zero
+  if change.Magnitude==0 then change=UIS:GetMouseDelta() end
+  UIS.MouseBehavior=Enum.MouseBehavior.LockCenter
+  yaw-=change.X*.0028;pitch=math.clamp(pitch-change.Y*.0028,-math.rad(85),math.rad(85))
+  return true
  end
  local function cameraStep(dt)
   if not alive or not saved or not workspace.CurrentCamera then return end
   local cam=workspace.CurrentCamera
   if cam~=saved.camera then release();return end
   dt=math.clamp(dt,0,.05)
-  if mode=='free' then
-   if not gui.Enabled and not gs.MenuIsOpen and not UIS:GetFocusedTextBox() then
-    yaw-=delta.X*.003;pitch=math.clamp(pitch-delta.Y*.003,-math.rad(85),math.rad(85))
-    local rot=lookCF();local move=Vector3.zero
-    if UIS:IsKeyDown(Enum.KeyCode.W) then move+=rot.LookVector end
-    if UIS:IsKeyDown(Enum.KeyCode.S) then move-=rot.LookVector end
-    if UIS:IsKeyDown(Enum.KeyCode.D) then move+=rot.RightVector end
-    if UIS:IsKeyDown(Enum.KeyCode.A) then move-=rot.RightVector end
-    if UIS:IsKeyDown(Enum.KeyCode.Space) then move+=Vector3.yAxis end
-    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move-=Vector3.yAxis end
-    if move.Magnitude>0 then pos+=move.Unit*speed*dt end
+  if mode=='free' or mode=='orbit' then
+   local input=cameraInput(dt)
+   local rot=lookCF();local goal,focus
+   if mode=='free' then
+    if input then
+     local move=Vector3.zero
+     if UIS:IsKeyDown(Enum.KeyCode.W) then move+=rot.LookVector end
+     if UIS:IsKeyDown(Enum.KeyCode.S) then move-=rot.LookVector end
+     if UIS:IsKeyDown(Enum.KeyCode.D) then move+=rot.RightVector end
+     if UIS:IsKeyDown(Enum.KeyCode.A) then move-=rot.RightVector end
+     if UIS:IsKeyDown(Enum.KeyCode.Space) then move+=Vector3.yAxis end
+     if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move-=Vector3.yAxis end
+     if move.Magnitude>0 then pos+=move.Unit*speed*dt end
+    end
+    goal=CFrame.new(pos)*rot
+   else
+    local c=player.Character;local root=c and c:FindFirstChild('HumanoidRootPart')
+    if not root then release();return end
+    focus=root.Position+Vector3.new(0,2,0)
+    local offset=-rot.LookVector*orbitDistance
+    local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.RespectCanCollide=true;ray.IgnoreWater=true
+    local hit=workspace:Raycast(focus,offset,ray)
+    if hit then offset=offset.Unit*math.max(.5,hit.Distance-.25) end
+    goal=CFrame.new(focus+offset)*rot
    end
-   delta=Vector2.zero
-   local goal=CFrame.new(pos)*lookCF()
-   smoothed=smoothed:Lerp(goal,1-math.exp(-18*dt));cam.CameraType=Enum.CameraType.Scriptable;cam.CFrame=smoothed;cam.Focus=smoothed*CFrame.new(0,0,-12)
+   -- Position smoothing only: mouse rotation responds immediately.
+   local nextPos=mode=='orbit' and goal.Position or smoothed.Position:Lerp(goal.Position,1-math.exp(-20*dt))
+   smoothed=CFrame.new(nextPos)*rot;cam.CameraType=Enum.CameraType.Scriptable;cam.CFrame=smoothed;cam.Focus=focus and CFrame.new(focus) or smoothed*CFrame.new(0,0,-12)
   elseif mode=='spectate' then
-   local c=spectator and spectator.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
-   if not h or h.Health<=0 or c:GetAttribute('Dead') then return end
-   local root=c:FindFirstChild('HumanoidRootPart');if not root then return end
+   if not validTarget(spectator) then release();return end
+   local c=spectator.Character;local root=c:FindFirstChild('HumanoidRootPart');if not root then return end
    local focus=root.Position+Vector3.new(0,2,0)
    local desired=focus-root.CFrame.LookVector*9+Vector3.new(0,3,0)
    local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.RespectCanCollide=true
    local hit=workspace:Raycast(focus,desired-focus,ray)
    if hit then desired=focus+(desired-focus).Unit*math.max(.5,hit.Distance-.35) end
-   local goal=CFrame.lookAt(desired,focus);smoothed=smoothed:Lerp(goal,1-math.exp(-10*dt))
+   local goal=CFrame.lookAt(desired,focus);smoothed=smoothed:Lerp(goal,1-math.exp(-12*dt))
    cam.CameraType=Enum.CameraType.Scriptable;cam.CFrame=smoothed;cam.Focus=CFrame.new(focus)
   end
  end
  lifecycle.releaseMeetingCamera=function() if mode~='off' or busy then release() end end
  local function setMode(nextMode)
   if not alive or busy then return end
+  if mode==nextMode then release();return end
   if lifecycle.meeting then status.Text='Camera tools paused during discussion / voting';return end
-  local old=mode;if old==nextMode then release();return end
+  if nextMode=='spectate' then
+   if not validTarget(selected) or not table.find(spectatorList,selected) then listStatus='Select an eligible player first';refresh();return end
+  end
+  local chosen=selected
   release();if nextMode=='off' then return end
   busy=true;serial+=1;local token=serial
   task.spawn(function()
    local ctrl=getController();if not alive or serial~=token or lifecycle.meeting then return end
    local cam=workspace.CurrentCamera
-   if not ctrl or not cam then busy=false;status.Text='Native camera controller unavailable';return end
-   if nextMode=='orbit' and type(ctrl.setOrbitalCamera)~='function' then busy=false;status.Text='Orbital camera unavailable';return end
-   if nextMode~='orbit' and (type(ctrl.setFreecamActive)~='function' or type(ctrl.setScriptable)~='function') then busy=false;status.Text='Native camera API unavailable';return end
+   if not ctrl or not cam or type(ctrl.setFreecamActive)~='function' or type(ctrl.setScriptable)~='function' then busy=false;status.Text='Native camera API unavailable';return end
    if nextMode=='spectate' then
-    local ok,state=pcall(function() return existingService('spectatingService').spectatableTargets end)
-    if not alive or serial~=token then return end
-    if not ok or not state then busy=false;status.Text='Spectating service unavailable';return end
-    targetsState=state
-    local read,data=pcall(function() return state:get() end)
-    if not alive or serial~=token then return end
-    if not read or type(data)~='table' then busy=false;targetsState=nil;status.Text='No authorized spectating session';return end
+    local current,available=readTargets()
+    if not available or not table.find(current,chosen) then busy=false;listStatus='Selected target is not authorized';refresh();return end
+    spectator=chosen
    end
    if not alive or serial~=token or lifecycle.meeting then return end
-   saved={camera=cam,kind=cam.CameraType,subject=cam.CameraSubject,cameraMode=player.CameraMode}
+   saved={camera=cam,kind=cam.CameraType,subject=cam.CameraSubject,cameraMode=player.CameraMode,mouse=UIS.MouseBehavior}
+   local cf=cam.CFrame;pos=cf.Position;local x,y=cf:ToOrientation();pitch=x;yaw=y;smoothed=cf
    mode=nextMode;lifecycle.cameraMode=nextMode;busy=false
-   if mode=='orbit' then
-    local ok=pcall(ctrl.setOrbitalCamera,true)
-    if alive and serial==token and not ok then release() end
-    if not alive or serial~=token then return end
-   else
-    local ok=pcall(function() ctrl.setFreecamActive(true);if alive and serial==token and not lifecycle.meeting then ctrl.setScriptable(true) end end)
-    if not alive or serial~=token or lifecycle.meeting then pcall(ctrl.setFreecamActive,false);pcall(ctrl.setScriptable,false);return end
-    if not ok then release();status.Text='Unable to activate camera';return end
-    local cf=cam.CFrame;pos=cf.Position;local x,y=cf:ToOrientation();pitch=x;yaw=y;smoothed=cf
-    if mode=='free' then
-     cas:BindActionAtPriority(actionName,function() return Enum.ContextActionResult.Sink end,false,Enum.ContextActionPriority.High.Value+10,Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Space,Enum.KeyCode.LeftControl)
-    else updateTargets() end
-    if mode=='off' or not alive or serial~=token then return end
-    run:BindToRenderStep(stepName,Enum.RenderPriority.Last.Value+3,cameraStep)
+   local ok=pcall(function() ctrl.setFreecamActive(true);ctrl.setScriptable(true) end)
+   if not alive or serial~=token or lifecycle.meeting then pcall(ctrl.setFreecamActive,false);pcall(ctrl.setScriptable,false);return end
+   if not ok then release();status.Text='Unable to activate camera';return end
+   if mode=='free' then
+    cas:BindActionAtPriority(actionName,function() return Enum.ContextActionResult.Sink end,false,Enum.ContextActionPriority.High.Value+10,Enum.KeyCode.W,Enum.KeyCode.A,Enum.KeyCode.S,Enum.KeyCode.D,Enum.KeyCode.Space,Enum.KeyCode.LeftControl)
    end
-   if alive then refresh() end
+   gui.Enabled=false
+   run:BindToRenderStep(stepName,Enum.RenderPriority.Last.Value+3,cameraStep)
+   refresh()
   end)
  end
- local c=card('Visuals','Camera tools','Native third-person, freecam and spectating.',202)
+ local c=card('Visuals','Camera tools','Smooth mouse look. Right Shift opens the menu.',166)
  third=button(c,'Third Person: OFF',UDim2.fromOffset(12,58),UDim2.new(1,-24,0,30),function() setMode('orbit') end)
  free=button(c,'Freecam: OFF',UDim2.fromOffset(12,94),UDim2.new(1,-24,0,30),function() setMode('free') end)
- spec=button(c,'Spectate: OFF',UDim2.fromOffset(12,130),UDim2.new(1,-24,0,30),function() setMode('spectate') end)
- status=label(c,'Camera tools off',UDim2.fromOffset(12,169),UDim2.new(1,-24,0,20),'muted',12)
- local d=card('Visuals','Camera controls','Adjust speed or cycle available spectator targets.',114)
+ status=label(c,'Camera tools off',UDim2.fromOffset(12,133),UDim2.new(1,-24,0,20),'muted',12)
+ local d=card('Visuals','Camera controls','Adjust freecam movement speed.',100)
  button(d,'−',UDim2.fromOffset(12,58),UDim2.fromOffset(36,26),function() speed=math.max(5,speed-5);refresh() end)
  speedLabel=label(d,'30 studs/s',UDim2.fromOffset(55,58),UDim2.fromOffset(110,26),'ink',12,true)
  button(d,'+',UDim2.fromOffset(166,58),UDim2.fromOffset(36,26),function() speed=math.min(150,speed+5);refresh() end)
- local function cycle(amount)
-  if mode~='spectate' or #spectatorList==0 then return end
-  targetIndex=(targetIndex-1+amount)%#spectatorList+1;spectator=spectatorList[targetIndex];refresh()
+ local sp=card('Visuals','Spectate players','Choose an eligible player, then press Spectate.',308)
+ listLabel=label(sp,listStatus,UDim2.fromOffset(12,54),UDim2.new(1,-125,0,26),'muted',11)
+ button(sp,'Refresh',UDim2.new(1,-104,0,54),UDim2.fromOffset(92,26),requestTargets)
+ list=new('ScrollingFrame',{Position=UDim2.fromOffset(12,86),Size=UDim2.new(1,-24,0,138),CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=5,ScrollingDirection=Enum.ScrollingDirection.Y,BorderSizePixel=0},sp);paint(list,'BackgroundColor3','surface');round(list,6)
+ rows={}
+ renderList=function()
+  for index,p in ipairs(spectatorList) do
+   local item=rows[index]
+   if not item then
+    item=button(list,'Player',UDim2.fromOffset(3,(index-1)*31),UDim2.new(1,-12,0,27),function()
+     local target=spectatorList[index]
+     if validTarget(target) then selected=target;renderList();refresh() end
+    end)
+    item.TextTruncate=Enum.TextTruncate.AtEnd;rows[index]=item
+   end
+   local disguise=p:GetAttribute('DisguiseName')
+   local name=type(disguise)=='string' and disguise~='' and disguise or p.DisplayName
+   item.Text=(selected==p and '✓  ' or '')..name..'  (@'..p.Name..')';item.Visible=true
+  end
+  for index=#spectatorList+1,#rows do rows[index].Visible=false end
+  list.CanvasSize=UDim2.fromOffset(0,#spectatorList*31)
  end
- button(d,'Previous',UDim2.new(1,-180,0,58),UDim2.fromOffset(80,26),function() cycle(-1) end)
- button(d,'Next',UDim2.new(1,-94,0,58),UDim2.fromOffset(80,26),function() cycle(1) end)
- bind(UIS.InputChanged,function(i) if mode=='free' and i.UserInputType==Enum.UserInputType.MouseMovement and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) and not gui.Enabled then delta+=Vector2.new(i.Delta.X,i.Delta.Y) end end)
- bind(run.Heartbeat,function(dt) if mode=='spectate' then targetClock+=dt;if targetClock>=.7 then targetClock=0;updateTargets() end end end)
+ selectionLabel=label(sp,'Select a player above',UDim2.fromOffset(12,230),UDim2.new(1,-24,0,20),'ink',12)
+ spec=button(sp,'Spectate selected player',UDim2.fromOffset(12,258),UDim2.new(1,-24,0,32),function() setMode('spectate') end)
+ bind(UIS.InputChanged,function(i)
+  if captured and (mode=='free' or mode=='orbit') and not gui.Enabled and not cursorOwner.teleport and not gs.MenuIsOpen then
+   if i.UserInputType==Enum.UserInputType.MouseMovement then mouseDelta+=Vector2.new(i.Delta.X,i.Delta.Y)
+   elseif mode=='orbit' and i.UserInputType==Enum.UserInputType.MouseWheel then orbitDistance=math.clamp(orbitDistance-i.Position.Z*1.5,3,24) end
+  end
+ end)
+ bind(run.Heartbeat,function(dt)
+  if mode=='spectate' or (gui.Enabled and targetsState) then
+   targetClock+=dt;if targetClock>=.7 then targetClock=0;updateTargets() end
+  end
+ end)
  bind(player.CharacterRemoving,release);bind(player.CharacterAdded,release)
- onUnload(release)
+ onUnload(function() listGeneration+=1;release() end)
  refresh()
 end
 local function track(c,group)
