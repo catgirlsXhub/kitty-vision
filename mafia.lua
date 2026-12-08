@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.47: Mafia faction notifications and animated notification HUD.
 -- V16.46: announce newly identified Veil members independently of local faction.
 -- V16.45: separate Roles and Perks encyclopedias with individual search and clipboard copy.
 -- V16.44: conservative knife-impact and close-range incapacitation notifications.
@@ -1366,22 +1367,43 @@ local function setupOverlay()
  end
  function notices:pump()
   if not alive or not self.enabled then return end
-  if not self.layer then
+  local tween=game:GetService('TweenService')
+  if not self.layer or not self.layer.Parent then
    self.layer=new('ScreenGui',{Name='KittyMafiaNotifications',ResetOnSpawn=false,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
-   self.holder=new('Frame',{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-18),Size=UDim2.fromOffset(290,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},self.layer)
-   new('UIListLayout',{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder,VerticalAlignment=Enum.VerticalAlignment.Bottom},self.holder)
+   self.holder=new('Frame',{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-18),Size=UDim2.fromOffset(320,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},self.layer)
+   new('UIListLayout',{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder,VerticalAlignment=Enum.VerticalAlignment.Bottom},self.holder)
   end
   while #self.visible<5 and #self.queue>0 do
    local item=table.remove(self.queue,1)
-   local box=new('Frame',{Size=UDim2.new(1,0,0,55),BackgroundColor3=rgb('151821'),BackgroundTransparency=.12,BorderSizePixel=0,LayoutOrder=item.order},self.holder);round(box,7)
-   local edge=new('Frame',{Position=UDim2.fromOffset(0,7),Size=UDim2.new(0,3,1,-14),BackgroundColor3=item.color,BorderSizePixel=0},box);round(edge,2)
-   new('TextLabel',{Position=UDim2.fromOffset(11,4),Size=UDim2.new(1,-20,0,15),Text=item.title,Font=Enum.Font.GothamBold,TextSize=10,TextColor3=item.color,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1},box)
-   new('TextLabel',{Position=UDim2.fromOffset(11,19),Size=UDim2.new(1,-20,1,-23),Text=item.text,Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=rgb('F4F4F4'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,BackgroundTransparency=1},box)
-   table.insert(self.visible,box)
-   task.delay(self.duration,function()
-    local index=table.find(self.visible,box)
-    if not index then return end
-    table.remove(self.visible,index);box:Destroy();self:pump()
+   local color=item.color or rgb('E6E6E6')
+   local titleText=item.title or 'NOTICE'
+   local factionNotice=titleText=='MAFIA MEMBER' or titleText=='VEIL MEMBER'
+   local glyph=factionNotice and (titleText=='MAFIA MEMBER' and 'M' or 'V') or titleText:find('STAB',1,true) and '!' or titleText:find('GUN',1,true) and '!' or titleText:find('WITCH',1,true) and 'W' or titleText:find('DOCTOR',1,true) and '+' or '◆'
+   local size=game:GetService('TextService'):GetTextSize(item.text,13,Enum.Font.GothamMedium,Vector2.new(246,1000))
+   local height=math.max(70,math.ceil(size.Y)+43)
+   local slot=new('Frame',{Size=UDim2.new(1,0,0,height),BackgroundTransparency=1,LayoutOrder=item.order,ClipsDescendants=true},self.holder)
+   local box=new('CanvasGroup',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('101116'),BorderSizePixel=0,GroupTransparency=1},slot);round(box,10)
+   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb('FFFFFF')),ColorSequenceKeypoint.new(1,rgb('B9BAC4'))}),Rotation=90},box)
+   new('UIStroke',{Thickness=1,Color=color,Transparency=.65,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
+   local rail=new('Frame',{Position=UDim2.fromOffset(0,0),Size=UDim2.new(0,3,1,0),BackgroundColor3=color,BorderSizePixel=0},box)
+   local iconBox=new('Frame',{Position=UDim2.fromOffset(13,13),Size=UDim2.fromOffset(39,39),BackgroundColor3=color:Lerp(rgb('101116'),.82),BorderSizePixel=0},box);round(iconBox,8)
+   new('UIStroke',{Thickness=1,Color=color,Transparency=.55},iconBox)
+   new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color},iconBox)
+   new('TextLabel',{Position=UDim2.fromOffset(63,9),Size=UDim2.new(1,-76,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=color,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
+   new('TextLabel',{Position=UDim2.fromOffset(63,30),Size=UDim2.new(1,-76,1,-39),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
+   local track=new('Frame',{Position=UDim2.new(0,13,1,-5),Size=UDim2.new(1,-26,0,2),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
+   local progress=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundColor3=color,BorderSizePixel=0},track);round(progress,2)
+   table.insert(self.visible,slot)
+   local duration=math.max(2,self.duration)
+   tween:Create(box,TweenInfo.new(.24,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(0,0),GroupTransparency=0}):Play()
+   tween:Create(progress,TweenInfo.new(duration,Enum.EasingStyle.Linear),{Size=UDim2.fromScale(0,1)}):Play()
+   task.delay(duration,function()
+    if not table.find(self.visible,slot) or not slot.Parent then return end
+    tween:Create(box,TweenInfo.new(.18,Enum.EasingStyle.Quad,Enum.EasingDirection.In),{Position=UDim2.fromOffset(45,0),GroupTransparency=1}):Play()
+    task.delay(.19,function()
+     local index=table.find(self.visible,slot);if not index then return end
+     table.remove(self.visible,index);slot:Destroy();self:pump()
+    end)
    end)
   end
  end
@@ -1861,6 +1883,16 @@ local function setupOverlay()
   if not member then return end
   self:push('veil-member:'..plr.UserId,'VEIL MEMBER',self:name(plr)..' is on the Veil team.',appearance.roleRGB.veil or factionColors.veil)
  end
+ -- Faction notices follow the existing Mafia ESP, not an additional detection path.
+ function notices:mafiaMember(plr,label,known,color)
+  if not self.enabled or not opts.players or plr==player then return end
+  if color~=factionColors.mafia then return end
+  local side=known and factions[known] or nil
+  if side and side~='mafia' and side~='dynamic' then return end
+  local suspected=not known and not weaponEvidence[plr] and not empEvidence[plr] and channelEvidence[plr.UserId]~='mafia' and not (label and label:find('MAFIA',1,true))
+  if suspected then return end
+  self:push('mafia-member:'..plr.UserId,'MAFIA MEMBER',self:name(plr)..' is on the Mafia team.',appearance.roleRGB.mafia or factionColors.mafia)
+ end
  local function roleContext(list)
   local counts={};local own=currentOwnRole()
   for _,plr in ipairs(list) do local name=plr:GetAttribute('DisguiseName');if type(name)=='string' then counts[name]=(counts[name] or 0)+1 end end
@@ -1915,7 +1947,7 @@ local function setupOverlay()
    if plr~=player then
     local id=(side=='mafia' and ownTeamRoles[plr.UserId]) or (teamFaction==side and teamRoles[plr.UserId])
     if id and (factions[id]==side or id=='bodyguard') then
-     self:push('team:'..side..':'..plr.UserId,'YOUR TEAM',self:name(plr)..' is on your team ('..string.upper(id)..')',factionColors[side])
+     self:push(side..'-member:'..plr.UserId,string.upper(side)..' MEMBER',self:name(plr)..' is on your team ('..string.upper(id)..')',appearance.roleRGB[side] or factionColors[side])
     end
    end
   end
@@ -2643,7 +2675,7 @@ local function setupOverlay()
        end
       else notices.guns[plr]=nil end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
-      if notices.enabled then notices:veilMember(plr,role,known);notices:roleToast(plr,known) end
+      if notices.enabled then notices:veilMember(plr,role,known);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known) end
       local weapon=weaponEvidence[plr]
       -- Weapon identity belongs to the player until the round is reset.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
@@ -2701,6 +2733,9 @@ local function setupOverlay()
       local anchor=char:FindFirstChild('Head') or rootPart
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
+      if notices.enabled and color==factionColors.mafia and effectiveRole=='mafia' and not known and appearance.stab.roles[plr] then
+       notices:push('mafia-member:'..plr.UserId,'MAFIA MEMBER',notices:name(plr)..' — Mafia (stab evidence).',appearance.roleRGB.mafia or factionColors.mafia)
+      end
       local colorKey=effectiveRole and appearance.roleDefaults[effectiveRole] and effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or nil)
       local shade=opts.players and (factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
