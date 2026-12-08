@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.80: phase-aware cursor ownership, meeting camera handoff and stale mouse-state protection.
 -- V16.79: role-specific encyclopedia summaries and reversible Mirage visual-effect reduction.
 -- V16.78: native orbital camera, freecam, and server-authorized spectator camera tools.
 -- V16.77: bounded three-axis direct movement during combined flight and noclip; preserve normal flight and cleanup.
@@ -141,7 +142,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.79',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.80',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1295,20 +1296,20 @@ do
   serial+=1;local previous=mode;mode='off';lifecycle.cameraMode=nil;busy=false
   run:UnbindFromRenderStep(stepName);cas:UnbindAction(actionName)
   if controller then
-   if previous=='orbit' and type(controller.setOrbitalCamera)=='function' then task.spawn(function() pcall(controller.setOrbitalCamera,false) end) end
+   if previous=='orbit' and type(controller.setOrbitalCamera)=='function' then pcall(controller.setOrbitalCamera,false) end
    if previous=='free' or previous=='spectate' then
     if type(controller.setFreecamActive)=='function' then pcall(controller.setFreecamActive,false) end
     if type(controller.setScriptable)=='function' then pcall(controller.setScriptable,false) end
    end
   end
-  if saved then
+  if saved and not lifecycle.meeting then
    local cam=saved.camera
    if cam and cam==workspace.CurrentCamera then
     pcall(function() cam.CameraType=saved.kind;if saved.subject and saved.subject.Parent then cam.CameraSubject=saved.subject end end)
    end
    pcall(function() player.CameraMode=saved.cameraMode end)
   end
-  if previous~='off' and controller and type(controller.restoreCharacterCamera)=='function' then pcall(controller.restoreCharacterCamera) end
+  if previous~='off' and not lifecycle.meeting and controller and type(controller.restoreCharacterCamera)=='function' then pcall(controller.restoreCharacterCamera) end
   saved=nil;pos=nil;smoothed=nil;delta=Vector2.zero;spectator=nil;targetsState=nil;table.clear(spectatorList);targetIndex=1
   if alive then refresh() end
  end
@@ -1374,13 +1375,15 @@ do
    cam.CameraType=Enum.CameraType.Scriptable;cam.CFrame=smoothed;cam.Focus=CFrame.new(focus)
   end
  end
+ lifecycle.releaseMeetingCamera=function() if mode~='off' or busy then release() end end
  local function setMode(nextMode)
   if not alive or busy then return end
+  if lifecycle.meeting then status.Text='Camera tools paused during discussion / voting';return end
   local old=mode;if old==nextMode then release();return end
   release();if nextMode=='off' then return end
   busy=true;serial+=1;local token=serial
   task.spawn(function()
-   local ctrl=getController();if not alive or serial~=token then return end
+   local ctrl=getController();if not alive or serial~=token or lifecycle.meeting then return end
    local cam=workspace.CurrentCamera
    if not ctrl or not cam then busy=false;status.Text='Native camera controller unavailable';return end
    if nextMode=='orbit' and type(ctrl.setOrbitalCamera)~='function' then busy=false;status.Text='Orbital camera unavailable';return end
@@ -1394,6 +1397,7 @@ do
     if not alive or serial~=token then return end
     if not read or type(data)~='table' then busy=false;targetsState=nil;status.Text='No authorized spectating session';return end
    end
+   if not alive or serial~=token or lifecycle.meeting then return end
    saved={camera=cam,kind=cam.CameraType,subject=cam.CameraSubject,cameraMode=player.CameraMode}
    mode=nextMode;lifecycle.cameraMode=nextMode;busy=false
    if mode=='orbit' then
@@ -1401,7 +1405,8 @@ do
     if alive and serial==token and not ok then release() end
     if not alive or serial~=token then return end
    else
-    local ok=pcall(function() ctrl.setFreecamActive(true);ctrl.setScriptable(true) end)
+    local ok=pcall(function() ctrl.setFreecamActive(true);if alive and serial==token and not lifecycle.meeting then ctrl.setScriptable(true) end end)
+    if not alive or serial~=token or lifecycle.meeting then pcall(ctrl.setFreecamActive,false);pcall(ctrl.setScriptable,false);return end
     if not ok then release();status.Text='Unable to activate camera';return end
     local cf=cam.CFrame;pos=cf.Position;local x,y=cf:ToOrientation();pitch=x;yaw=y;smoothed=cf
     if mode=='free' then
@@ -4003,7 +4008,8 @@ do
  local run=game:GetService('RunService')
  local guiService=game:GetService('GuiService')
  local stepName='KittyMafiaMenuCursor'
- local saved=nil
+ local meetingStep='KittyMafiaMeetingCursor';local phaseConnection=nil
+ local saved=nil;local currentPhase=nil
  local stale=pg:FindFirstChild('KittyMafiaCursorLayer');if stale then stale:Destroy() end
  local cursorLayer=new('ScreenGui',{Name='KittyMafiaCursorLayer',Enabled=false,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
  -- A visible modal button also prevents the default Roblox camera from
@@ -4011,15 +4017,14 @@ do
  new('TextButton',{Name='CursorModal',Size=UDim2.fromOffset(1,1),Position=UDim2.fromOffset(-4,-4),BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=false,Selectable=false,Modal=true},cursorLayer)
  local fallback=new('TextLabel',{Name='MenuCursorFallback',Size=UDim2.fromOffset(24,24),BackgroundTransparency=1,Text='↖',TextSize=24,Font=Enum.Font.GothamBold,TextColor3=Color3.new(1,1,1),TextStrokeTransparency=0,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,Active=false,Selectable=false,Visible=false,ZIndex=100},cursorLayer)
  local function prepareCursor()
-  if not saved then saved={behavior=UIS.MouseBehavior,icon=UIS.MouseIconEnabled} end
+  if not saved then saved={behavior=UIS.MouseBehavior,icon=UIS.MouseIconEnabled,phase=currentPhase} end
  end
  local function applyCursor()
   if not alive or not (gui.Enabled or cursorOwner.teleport) or not saved then return end
   if guiService.MenuIsOpen then fallback.Visible=false;cursorLayer.Enabled=false;return end
   if not cursorLayer.Enabled then cursorLayer.Enabled=true end
   if UIS.MouseBehavior~=Enum.MouseBehavior.Default then
-   if saved.behavior==Enum.MouseBehavior.Default then saved.icon=UIS.MouseIconEnabled end
-   saved.behavior=UIS.MouseBehavior
+   -- Do not overwrite the initial snapshot with a later camera lock request.
    UIS.MouseBehavior=Enum.MouseBehavior.Default
   end
   -- Never override MouseIconEnabled: the native cursor controller owns it.
@@ -4037,9 +4042,8 @@ do
   if bound then run:UnbindFromRenderStep(stepName);bound=false end
   local previous=saved;saved=nil;drag=nil;fallback.Visible=false;cursorLayer.Enabled=false
   -- Respect a native camera/menu that has already chosen a new mouse state.
-  if previous and not guiService.MenuIsOpen then
+  if previous and not lifecycle.meeting and currentPhase~=nil and previous.phase==currentPhase and not guiService.MenuIsOpen then
    if UIS.MouseBehavior==Enum.MouseBehavior.Default then UIS.MouseBehavior=previous.behavior end
-   if previous.behavior~=Enum.MouseBehavior.Default and UIS.MouseBehavior==previous.behavior then UIS.MouseIconEnabled=previous.icon end
   end
  end
  local function syncCursor()
@@ -4056,6 +4060,36 @@ do
   syncCursor()
  end
  cursorOwner.sync=syncCursor
+ local function onPhase(phase)
+  if not alive or phase==currentPhase then return end
+  currentPhase=phase;lifecycle.meeting=phase=='Discussion' or phase=='Voting'
+  -- Never replay a mouse snapshot captured during a different game phase.
+  saved=nil
+  if lifecycle.meeting then
+   if lifecycle.releaseMeetingCamera then pcall(lifecycle.releaseMeetingCamera) end
+   run:BindToRenderStep(meetingStep,Enum.RenderPriority.Last.Value+5,function()
+    if alive and lifecycle.meeting and not guiService.MenuIsOpen and UIS.MouseBehavior~=Enum.MouseBehavior.Default then
+     UIS.MouseBehavior=Enum.MouseBehavior.Default
+    end
+   end)
+  else run:UnbindFromRenderStep(meetingStep) end
+  if gui.Enabled or cursorOwner.teleport then prepareCursor() end
+  syncCursor()
+ end
+ task.spawn(function()
+  while alive and not phaseConnection do
+   local ok,c=pcall(function()
+    local svc=existingService('gameService')
+    if not alive then return nil end
+    local state=svc.gamePhase
+    local connection=state:observe(onPhase)
+    if not alive then disconnect(connection);return nil end
+    return connection
+   end)
+   if ok and c then if alive then phaseConnection=c else disconnect(c) end;return end
+   if alive then task.wait(2) end
+  end
+ end)
  bind(gui:GetPropertyChangedSignal('Enabled'),function()
   if not gui.Enabled then
    drag=nil
@@ -4069,6 +4103,7 @@ do
   if gui.Enabled then gui.Enabled=false else openMenu();fit() end
  end)
  onUnload(function()
+  run:UnbindFromRenderStep(meetingStep);if phaseConnection then disconnect(phaseConnection);phaseConnection=nil end
   cursorOwner.sync=nil;cursorOwner.teleport=false;pcall(releaseCursor);pcall(function() cursorLayer:Destroy() end)
  end)
  openMenu()
