@@ -3785,7 +3785,7 @@ local function setupOverlay()
    if hint and hint.character==c and hint.direct and hint.id~='janitor' then return end
    inferred[actor]={id='janitor',character=c,count=math.max(1,old.strongCount),direct=true,janitorObserved=true}
    local object=kind:find('closet',1,true) and 'a closet' or kind:find('locker',1,true) and 'a locker' or kind:find('door',1,true) and 'a door' or 'a locked object'
-   notices:push('role:'..actor.UserId..':janitor:Confirmed','CONFIRMED JANITOR',notices:name(actor)..' unlocked '..object..'.',appearance.roleRGB.janitor or factionColors.town)
+   notices:push('role:'..actor.UserId..':janitor:Confirmed','CONFIRMED JANITOR',notices:name(actor)..' was the only eligible player near '..object..' when it was unlocked.',appearance.roleRGB.janitor or factionColors.town)
    return
   end
   if not hint or hint.id~='janitor' or hint.character~=c or hint.direct then return end
@@ -3852,7 +3852,7 @@ local function setupOverlay()
       inferred[actor]={id='saboteur',character=actor.Character,count=math.max(1,count+1),lockCount=count+1,direct=true,saboteurObserved=true}
       local folder=node.Parent and node.Parent.Name
       local object=folder=='Closets' and 'a closet' or folder=='Lockers' and 'a locker' or 'a door'
-      notices:push('role:'..actor.UserId..':saboteur:Confirmed','CONFIRMED SABOTEUR',notices:name(actor)..' locked '..object..'.',appearance.roleRGB.saboteur or factionColors.veil)
+      notices:push('role:'..actor.UserId..':saboteur:Confirmed','CONFIRMED SABOTEUR',notices:name(actor)..' was the only eligible player near '..object..' when it was locked.',appearance.roleRGB.saboteur or factionColors.veil)
       return
      end
      -- Never use a contested or initialization-only lock to anchor the two-Veil solver.
