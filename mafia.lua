@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.72: inset account identity footer, reserve padding, and keep faction borders unobstructed.
 -- V16.71: hide unresolved Mafia faction text while retaining red highlights and existing role evidence.
 -- V16.70: remove Prism pointing estimates and colored toggle outlines; retain native vote display and purple switches.
 -- V16.69: preserve shared Bodyguard allowance and prevent last-Witch deductions while Bodyguard slots remain unresolved.
@@ -122,7 +123,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.71',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.72',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2685,12 +2686,22 @@ local function setupOverlay()
  function appearance.apply(target,m)
   local percent=target:IsA('Player') and appearance.playerSize or appearance.medkitSize
   local scaleFactor=percent/100
-  local height=m.baseHeight+(m.accountRow and 20 or 0)
+  local height=m.baseHeight+(m.accountRow and 29 or 0)
   if m.lastHeight~=height or m.lastScale~=percent then
    m.panel.Size=UDim2.fromOffset(156,height)
    m.uiScale.Scale=scaleFactor
    m.bill.Size=UDim2.fromOffset(math.max(1,math.ceil(156*scaleFactor)),math.max(1,math.ceil(height*scaleFactor)))
    m.lastHeight=height;m.lastScale=percent
+  end
+  -- Keep the identity footer entirely inside the card, below all role details.
+  if m.lastFooterBase~=m.baseHeight or m.lastFooterRow~=m.accountRow then
+   if m.accountRow then
+    m.accountRow.Position=UDim2.fromOffset(12,m.baseHeight+4)
+    m.accent.Size=UDim2.fromOffset(3,math.max(0,m.baseHeight-8))
+   else
+    m.accent.Size=UDim2.new(0,3,1,-8)
+   end
+   m.lastFooterBase=m.baseHeight;m.lastFooterRow=m.accountRow
   end
   if m.lastBoxes~=opts.boxes then
    m.panel.BackgroundTransparency=opts.boxes and .06 or 1
@@ -2701,7 +2712,7 @@ local function setupOverlay()
    m.lastBoxes=opts.boxes
   end
   if m.accountRow and m.lastAccountBoxes~=opts.boxes then
-   m.accountRow.BackgroundTransparency=opts.boxes and .15 or 1
+   m.accountRow.BackgroundTransparency=opts.boxes and .18 or 1
    if m.accountText then m.accountText.TextStrokeTransparency=opts.boxes and 1 or .35 end
    m.lastAccountBoxes=opts.boxes
   end
@@ -2738,9 +2749,9 @@ local function setupOverlay()
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
   if showAccount and not m.accountRow then
-   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.new(0,5,1,-19),Size=UDim2.new(1,-10,0,16),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.15,BorderSizePixel=0},m.panel);round(row,5)
-   local image=new('ImageLabel',{Size=UDim2.fromOffset(14,14),Position=UDim2.fromOffset(2,1),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100'},row);round(image,9)
-   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(19,0),Size=UDim2.new(1,-22,1,0),BackgroundTransparency=1,Text='@'..target.Name,TextColor3=rgb('CED6E7'),TextSize=10,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
+   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(12,m.baseHeight+4),Size=UDim2.new(1,-24,0,18),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,5)
+   local image=new('ImageLabel',{Size=UDim2.fromOffset(14,14),Position=UDim2.fromOffset(4,2),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100'},row);round(image,9)
+   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(22,0),Size=UDim2.new(1,-28,1,0),BackgroundTransparency=1,Text='@'..target.Name,TextColor3=rgb('CED6E7'),TextSize=10,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
    m.accountRow=row;m.lastAccountBoxes=nil
   elseif not showAccount and m.accountRow then
    m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.lastAccountBoxes=nil
