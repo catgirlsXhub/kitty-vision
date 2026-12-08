@@ -3522,53 +3522,51 @@ local function setupOverlay()
   end
   return false
  end
- -- Testing results never feed back into confirmed role/faction state.
+ -- Round-scoped stab observations: actual visible swing plus matching victim impact.
  function appearance.stab:testConfirm(actor,character,victim)
-  if not self.experimental or not actor or actor==player or actor.Character~=character or not victim then return false end
+  if not self.experimental or not actor or actor==player or actor.Character~=character or not victim or actor==victim then return false end
   local now=os.clock();local prior=self.testRoles[actor]
   if prior and prior.character==character and prior.victim==victim and now-prior.time<2.5 then return true end
   self.testRoles[actor]={character=character,victim=victim,time=now}
   self.serial+=1
-  notices:push('stab-test:'..self.serial,'STAB CONFIRMED (TEST)',notices:name(actor)..' stabbed '..notices:name(victim)..' (experimental attribution; may be wrong).',appearance.roleRGB.mafia or factionColors.mafia)
+  notices:push('stab:'..self.serial,'STAB CONFIRMED',notices:name(actor)..' stabbed '..notices:name(victim)..'. Confirmed Mafia.',appearance.roleRGB.mafia or factionColors.mafia)
   return true
  end
- -- Keep suspected stabs independent of confirmed role state and weapon evidence.
- function appearance.stab:signal(kind,position,victim,named)
+ function appearance.stab:signal(kind,position,victim,named,actor)
+  if not self.experimental then return end
   if #self.events>=48 then table.remove(self.events,1) end
-  self.events[#self.events+1]={kind=kind,position=position,victim=victim,time=os.clock(),named=named==true}
+  self.events[#self.events+1]={kind=kind,position=position,victim=victim,victimCharacter=victim and victim.Character or nil,time=os.clock(),actor=actor}
  end
  function appearance.stab:pause()
   table.clear(self.samples);table.clear(self.pending);table.clear(self.events)
+  if self.swings then table.clear(self.swings) end
+  if self.animationSeen then table.clear(self.animationSeen) end
  end
- -- Observe the supplied KnifeSwing asset only on an actual, normally visible player character.
- -- This diagnostic does not assign or overwrite a role.
- function appearance.stab:sampleKnifeAnimation(list,counts,own)
-  if not self.experimental then return end
+ function appearance.stab:sampleKnifeAnimation(list,now)
+  self.swings=self.swings or {}
   self.animationSeen=self.animationSeen or setmetatable({},{__mode='k'})
   local cam=workspace.CurrentCamera
   if not cam then return end
   for _,p in ipairs(list) do
-   local c=p.Character
-   local root,real=livingRoot(p)
-   if p~=player and c and real==c and root and Players:GetPlayerFromCharacter(c)==p then
-    local _,color=roleFor(p,counts,own)
-    if color==factionColors.mafia then
-     local _,visible=cam:WorldToViewportPoint(root.Position)
-     if visible then
-      local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
-      params.FilterDescendantsInstances=player.Character and {player.Character} or {}
-      local hit=workspace:Raycast(cam.CFrame.Position,root.Position-cam.CFrame.Position,params)
-      if not hit or hit.Instance:IsDescendantOf(c) then
-       local hum=c:FindFirstChildOfClass('Humanoid')
-       local animator=hum and hum:FindFirstChildOfClass('Animator')
-       if animator then
-        for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
-         local anim=track.Animation
-         if anim and anim.AnimationId:match('%d+')=='17433486403' and not self.animationSeen[track] then
-          self.animationSeen[track]=true
-          self.serial+=1
-          notices:push('knife-animation:'..self.serial,'KNIFE SWING (TEST)',notices:name(p)..' — visible KnifeSwing animation observed.',appearance.roleRGB.mafia or factionColors.mafia)
+   local root,c=livingRoot(p)
+   if root and c and Players:GetPlayerFromCharacter(c)==p and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') then
+    local _,visible=cam:WorldToViewportPoint(root.Position)
+    if visible or p==player then
+     local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
+     params.FilterDescendantsInstances=player.Character and {player.Character} or {}
+     local hit=workspace:Raycast(cam.CFrame.Position,root.Position-cam.CFrame.Position,params)
+     if p==player or not hit or hit.Instance:IsDescendantOf(c) then
+      local hum=c:FindFirstChildOfClass('Humanoid')
+      local animator=hum and hum:FindFirstChildOfClass('Animator')
+      if animator then
+       for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
+        local anim=track.Animation
+        if anim and anim.AnimationId:match('%d+')=='17433486403' then
+         local prior=self.animationSeen[track]
+         if not prior or track.TimePosition+.12<prior.position then
+          self.swings[p]={character=c,time=now,position=root.Position,used=false}
          end
+         self.animationSeen[track]={position=track.TimePosition}
         end
        end
       end
@@ -3576,61 +3574,34 @@ local function setupOverlay()
     end
    end
   end
+  for p,s in pairs(self.swings) do if now-s.time>1.5 or p.Character~=s.character then self.swings[p]=nil end end
  end
  function appearance.stab:sample(list,now,phase,counts,own)
-  if phase~='Night' then self:pause();return end
-  pcall(self.sampleKnifeAnimation,self,list,counts,own)
-  for i=#self.events,1,-1 do if now-self.events[i].time>4 then table.remove(self.events,i) end end
-  local current={}
-  for _,p in ipairs(list) do
-   local c=p.Character;local h=c and c:FindFirstChildOfClass('Humanoid');local root=c and c:FindFirstChild('HumanoidRootPart')
-   if c and h and root and root:IsA('BasePart') and c:IsDescendantOf(workspace) then
-    current[p]={character=c,pos=root.Position,time=now,dead=h.Health<=0 or c:GetAttribute('Dead')==true or p:GetAttribute('Dead')==true,down=c:GetAttribute('Downed')==true or p:GetAttribute('Downed')==true,detained=c:GetAttribute('Detained')==true or p:GetAttribute('Detained')==true}
-   end
-  end
-  for victim,state in pairs(current) do
-   local prev=self.samples[victim]
-   if prev and prev.character==state.character and now-prev.time<=1.3 and not prev.dead and not prev.down and (state.dead or state.down) and not state.detained then
-    local actor,actorChar,actorKnown,ambiguous=nil,nil,false,false
-    for _,other in ipairs(list) do
-     if other~=victim then
-      local a=current[other];local old=self.samples[other]
-      if a and not a.dead and not a.down and not a.detained then
-       local d=(a.pos-state.pos).Magnitude
-       if old and old.character==a.character and not old.dead and not old.down and not old.detained and now-old.time<=1.3 then d=math.min(d,(old.pos-prev.pos).Magnitude) end
-       if d<=7 then
-        local known,side=notices:identity(other,counts,own)
-        if roleCandidate(other,'mafia',counts,own) then
-         if actor or other==player then ambiguous=true
-         else actor=other;actorChar=a.character;actorKnown=known=='mafia' or side=='mafia' end
-        end
-       end
+  if not self.experimental or phase~='Night' then self:pause();return end
+  self:sampleKnifeAnimation(list,now)
+  for i=#self.events,1,-1 do
+   local e=self.events[i]
+   if now-e.time>2 then table.remove(self.events,i)
+   elseif e.kind=='knifeEffect' and not e.processed and now-e.time>=.35 then
+    e.processed=true
+    if e.victim and e.victim.Character==e.victimCharacter and e.position then
+     local found,swing,count=nil,nil,0
+     for p,s in pairs(self.swings or {}) do
+      if p~=e.victim and not s.used and p.Character==s.character and s.time>=e.time-1.0 and s.time<=e.time+.35 and (s.position-e.position).Magnitude<=9 then
+       count+=1;found=p;swing=s
       end
      end
-    end
-    if actor and not ambiguous then self.pending[victim]={actor=actor,character=actorChar,victimChar=state.character,position=state.pos,previousPosition=prev.pos,time=now,known=actorKnown} end
-   end
-  end
-  self.samples=current
-  for victim,p in pairs(self.pending) do
-   if now-p.time>=.65 then
-    self.pending[victim]=nil
-    local a=current[p.actor];local v=current[victim]
-    if a and a.character==p.character and not a.dead and v and v.character==p.victimChar and (v.dead or v.down) then
-     local shot,knife,named=false,false,false
-     for _,event in ipairs(self.events) do
-      if event.time>=p.time-1.4 and event.time<=p.time+1.3 then
-       local near=not event.position or math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=35
-       if event.kind=='shot' and (event.victim==victim or (not event.victim and near)) then shot=true
-       elseif event.kind=='knife' and (event.victim==victim or (not event.victim and event.position and math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=9)) then knife=true;if event.named then named=true end end
-      end
+     local shot=false
+     for _,other in ipairs(self.events) do
+      if other.kind=='shot' and math.abs(other.time-e.time)<=1 and (other.victim==e.victim or (not other.victim and other.position and (other.position-e.position).Magnitude<=15)) then shot=true;break end
      end
-     local known=notices:identity(p.actor,counts,own)
-     if not named and not shot and roleCandidate(p.actor,'mafia',counts,own) and (p.known or knife) then
-      -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
-      if not known and knife then self.roles[p.actor]={character=p.character} end
-      self.serial+=1
-      if knife then self:testConfirm(p.actor,p.character,victim) end
+     if count==1 and found~=player and not shot and (not e.actor or e.actor==found) then
+      local _,side=notices:identity(found,counts,own)
+      local _,color=roleFor(found,counts,own)
+      if side=='mafia' and color==factionColors.mafia and roleCandidate(found,'mafia',counts,own) then
+       swing.used=true
+       self:testConfirm(found,swing.character,e.victim)
+      end
      end
     end
    end
@@ -3682,22 +3653,7 @@ local function setupOverlay()
      if phase~='Night' or not victim then return end
      local root=target:FindFirstChild('HumanoidRootPart')
      local position=root and root:IsA('BasePart') and root.Position or nil
-     -- The victim is verified by the effect module. Its unused first argument
-     -- is not documented as an attacker; require a plausible nearby player.
-     local named=false
-     if plr and plr~=victim then
-      local actorRoot=shooter:FindFirstChild('HumanoidRootPart')
-      if position and actorRoot and actorRoot:IsA('BasePart') and (actorRoot.Position-position).Magnitude<=12 then
-       local list=Players:GetPlayers();local counts,own=roleContext(list)
-       local known=notices:identity(plr,counts,own)
-       if roleCandidate(plr,'mafia',counts,own) then
-        named=true
-        if plr~=player and not known then appearance.stab.roles[plr]={character=shooter} end
-        appearance.stab:testConfirm(plr,shooter,victim)
-       end
-      end
-     end
-     appearance.stab:signal('knife',position,victim,named)
+     appearance.stab:signal('knifeEffect',position,victim,false,plr~=victim and plr or nil)
      return
     end
     -- Fake shooter models must never be treated as real player gunfire.
@@ -4557,9 +4513,9 @@ local function setupOverlay()
        if testStab.character~=char or not roleCandidate(plr,'mafia',disguiseCounts,myRole) then appearance.stab.testRoles[plr]=nil;testStab=nil
        else
         -- Keep the action in the notification; show only the round-scoped role label.
-        -- A native confirmed Mafia role takes precedence over experimental attribution.
+        -- A native confirmed Mafia role takes precedence over observed stab attribution.
         if not known then
-         table.clear(parts);table.insert(parts,'MAFIA (EXP)')
+         table.clear(parts);table.insert(parts,'MAFIA')
         elseif #parts==0 then
          table.insert(parts,'MAFIA')
         end
@@ -4725,15 +4681,14 @@ local function setupOverlay()
  end
  do
   local stab=appearance.stab
-  local c=card('ESP','Stab Confirmation (Experimental)','TESTING ONLY — includes visible KnifeSwing diagnostics.',112)
+  local c=card('ESP','Stab Confirmation','',76)
   local b
   local function apply(value)
-   stab.experimental=value==true;table.clear(stab.testRoles)
+   stab.experimental=value==true;stab:pause();table.clear(stab.roles);table.clear(stab.testRoles)
    b.Text='Stab Confirmation: '..(stab.experimental and 'ON' or 'OFF')
    if stab.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
   end
-  b=button(c,'Stab Confirmation: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() apply(not stab.experimental) end)
-  label(c,'Mafia (EXP) label; stab details in notifications.',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,17),'muted',10)
+  b=button(c,'Stab Confirmation: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function() apply(not stab.experimental) end)
   configHooks.experimentalStab={get=function() return stab.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
  end
  local notificationCard=card('ESP','Ingame Notifications','',112)
