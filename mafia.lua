@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.77: bounded three-axis direct movement during combined flight and noclip; preserve normal flight and cleanup.
 -- V16.76: explicit idempotent unload; isolate cleanup failures, remove orphan ESP and restore owned game settings.
 -- V16.75: walking noclip collision maintenance and bounded horizontal wall-crossing fallback, independent of flight.
 -- V16.74: remove native ballot popup entirely; retain overhead vote labels only.
@@ -138,7 +139,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.76',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.77',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -715,9 +716,16 @@ do
     r.CFrame=CFrame.lookAt(r.Position,r.Position+facing)
    end
    r.AssemblyAngularVelocity=Vector3.zero
-   -- Compensate only for gravity during this simulation step, not acceleration.
-   local velocity=stepDt>0 and displacement/stepDt or Vector3.zero
-   r.AssemblyLinearVelocity=velocity+Vector3.new(0,workspace.Gravity*stepDt*.5,0)
+   if state.noclip then
+    -- Combined mode moves the current rig directly along the selected three-axis input.
+    -- Do not apply the same displacement as velocity a second time.
+    if displacement.Magnitude>.001 then c:PivotTo(c:GetPivot()+displacement) end
+    r.AssemblyLinearVelocity=Vector3.new(0,workspace.Gravity*stepDt*.5,0)
+   else
+    -- Preserve the normal collision-aware flight path.
+    local velocity=stepDt>0 and displacement/stepDt or Vector3.zero
+    r.AssemblyLinearVelocity=velocity+Vector3.new(0,workspace.Gravity*stepDt*.5,0)
+   end
   end
  end)
  configHooks.movement={
