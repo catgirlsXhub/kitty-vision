@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.46: announce newly identified Veil members independently of local faction.
 -- V16.45: separate Roles and Perks encyclopedias with individual search and clipboard copy.
 -- V16.44: conservative knife-impact and close-range incapacitation notifications.
 -- V16.43: faction-aware door and repeated poison clues, overhead silence status and configurable role highlight colors.
@@ -1849,6 +1850,17 @@ local function setupOverlay()
   if hl then local ok,v=pcall(hl.hasType,plr,'revealed');if ok and v then return 'REVEALED',rgb('CF10FF') end end
   return nil,nil
  end
+ -- Membership notifications use the same evidence as the visible faction ESP.
+ -- Do not require a specific role, local Veil membership, or a fresh round.
+ function notices:veilMember(plr,label,known)
+  if not self.enabled or not opts.players or plr==player then return end
+  local side=known and factions[known] or nil
+  if side and side~='veil' and side~='dynamic' then return end
+  local authorized=teamFaction=='veil' and teamRoles[plr.UserId]=='bodyguard'
+  local member=side=='veil' or label=='VEIL' or (side==nil and channelEvidence[plr.UserId]=='veil') or authorized
+  if not member then return end
+  self:push('veil-member:'..plr.UserId,'VEIL MEMBER',self:name(plr)..' is on the Veil team.',appearance.roleRGB.veil or factionColors.veil)
+ end
  local function roleContext(list)
   local counts={};local own=currentOwnRole()
   for _,plr in ipairs(list) do local name=plr:GetAttribute('DisguiseName');if type(name)=='string' then counts[name]=(counts[name] or 0)+1 end end
@@ -2631,7 +2643,7 @@ local function setupOverlay()
        end
       else notices.guns[plr]=nil end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
-      if notices.enabled then notices:roleToast(plr,known) end
+      if notices.enabled then notices:veilMember(plr,role,known);notices:roleToast(plr,known) end
       local weapon=weaponEvidence[plr]
       -- Weapon identity belongs to the player until the round is reset.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
