@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.06: experimental stab confirmation is notification-only; persistent overlay uses Mafia role label.
 -- V17.05: responsive account identity footer, avatar alignment and padded overlay borders.
 -- V17.04: single-candidate Witch Silence experiment; no inactivity or missing-source guesses.
 -- V17.03: exclude No Scoper, Soviet EMP and Eagle 500KG from the perk encyclopedia.
@@ -167,7 +168,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.05',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.06',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3843,7 +3844,16 @@ local function setupOverlay()
       local testStab=appearance.stab.experimental and appearance.stab.testRoles[plr]
       if testStab then
        if testStab.character~=char or not roleCandidate(plr,'mafia',disguiseCounts,myRole) then appearance.stab.testRoles[plr]=nil;testStab=nil
-       else table.insert(parts,1,'STAB CONFIRMED');color=factionColors.mafia;effectiveRole='mafia' end
+       else
+        -- Keep the action in the notification; show only the round-scoped role label.
+        -- A native confirmed Mafia role takes precedence over experimental attribution.
+        if not known then
+         table.clear(parts);table.insert(parts,'MAFIA (EXP)')
+        elseif #parts==0 then
+         table.insert(parts,'MAFIA')
+        end
+        color=factionColors.mafia;effectiveRole=known or 'mafia'
+       end
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
@@ -3985,7 +3995,7 @@ local function setupOverlay()
    if stab.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
   end
   b=button(c,'Stab Confirmation: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() apply(not stab.experimental) end)
-  label(c,'Test labels do not count as verified faction evidence.',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,17),'muted',10)
+  label(c,'Mafia (EXP) label; stab details in notifications.',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,17),'muted',10)
   configHooks.experimentalStab={get=function() return stab.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
  end
  local notificationCard=card('ESP','Ingame Notifications','',112)
