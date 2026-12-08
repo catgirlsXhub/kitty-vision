@@ -61,7 +61,12 @@ if not edition then
 end
 
 local ok, source = pcall(function()
-    return game:HttpGet(BASE .. files[edition])
+    local url = BASE .. files[edition]
+    -- Mafia only: avoid stale cached source when a new release is available.
+    if edition == "mafia" then
+        url = url .. "?kv=" .. tostring(os.time())
+    end
+    return game:HttpGet(url)
 end)
 if not ok or type(source) ~= "string" or source == "" then
     warn("[Kitty Vision] Could not fetch " .. edition .. ": " .. tostring(source))
