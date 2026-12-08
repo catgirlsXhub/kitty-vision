@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.50: experimental observable chat restriction indicator with stability checks and recovery cleanup.
 -- V16.49: shared Bodyguard slot accounting across Mafia, Veil and Town; joint faction deduction.
 -- V16.48: distinguish generic Mafia membership from confirmed killer slots; account for Bodyguards.
 -- V16.47: Mafia faction notifications and animated notification HUD.
@@ -2678,30 +2679,50 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then appearance.stab:pause();voteState:reset();table.clear(recoveryStates);table.clear(doorPositions);clearMarks();return end
-  if not opts.players then appearance.stab:pause();table.clear(recoveryStates) end
+  if not ready then appearance.stab:pause();voteState:reset();table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);clearMarks();return end
+  if not opts.players then appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked) end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
   if opts.players then
    local playerList=Players:GetPlayers();local disguiseCounts={};local myRole=currentOwnRole()
-   -- General channel restrictions are only a clue during normal discussion.
-   -- No source or all sources disabled means no usable evidence.
+   -- Observe existing general-channel TextSources only; missing sources are unknown.
+   -- Chat restrictions are not proof of a curse; require stable differential evidence.
    local restricted={}
+   local tracked=silenceNotes.marked
+   local observed={}
+   local openCount=0
    if phase=='Discussion' then
     local channels=game:GetService('TextChatService'):FindFirstChild('TextChannels')
     local general=channels and channels:FindFirstChild('RBXGeneral')
     if general and general:IsA('TextChannel') then
-     local open=false
      for _,source in ipairs(general:GetChildren()) do
       if source:IsA('TextSource') then
        local p=Players:GetPlayerByUserId(source.UserId);local c=p and p.Character
        local h=c and c:FindFirstChildOfClass('Humanoid')
        if p and c and h and h.Health>0 and not p:GetAttribute('Dead') and not c:GetAttribute('Dead') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') then
-        if source.CanSend then open=true else restricted[p.UserId]=true end
+        local ok,canSend=pcall(function() return source.CanSend end)
+        if ok and type(canSend)=='boolean' then
+         local old=observed[p.UserId]
+         observed[p.UserId]={character=c,canSend=canSend or (old and old.canSend==true) or false}
+        end
        end
       end
      end
-     if not open then table.clear(restricted) end
+     for _,entry in pairs(observed) do if entry.canSend then openCount+=1 end end
+    end
+   end
+   for uid,entry in pairs(tracked) do
+    local current=observed[uid]
+    if openCount==0 or not current or current.canSend or current.character~=entry.character then tracked[uid]=nil end
+   end
+   if openCount>0 then
+    for uid,entry in pairs(observed) do
+     if not entry.canSend then
+      local prior=tracked[uid]
+      if not prior then prior={character=entry.character,count=0};tracked[uid]=prior end
+      prior.count=math.min(2,prior.count+1)
+      if prior.count>=2 then restricted[uid]=true end
+     end
     end
    end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
@@ -2930,7 +2951,7 @@ local function setupOverlay()
  do
   local notes=silenceNotes
   local function clear()
-   notes.selfSilenced=false;notes.serial+=1
+   notes.selfSilenced=false;notes.serial+=1;table.clear(notes.marked)
   end
   -- Observe the same local system-message feed used by chatController.
   -- Personal notification only; no hidden relay or actor inference.
@@ -2978,7 +2999,7 @@ local function setupOverlay()
    end
   end)
   bind(gui.Destroying,function()
-   notes.closed=true
+   notes.closed=true;table.clear(notes.marked)
    for _,conn in ipairs(notes.connections) do disconnect(conn) end
    table.clear(notes.connections)
   end)
