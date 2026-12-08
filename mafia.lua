@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.93: local spectator roster with automatic updates and client camera target selection.
 -- V16.92: put the experimental Witch Silence toggle directly beneath Player ESP.
 -- V16.91: unified mouse-look camera modes, smooth orbit and explicit authorized spectator selection.
 -- V16.90: opt-in experimental silence tracking with discussion chat-source history and diagnostic counters.
@@ -154,7 +155,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.92',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.93',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1386,19 +1387,19 @@ do
  local mode='off';local serial=0;local controller=nil;local saved=nil;local busy=false
  local pos,yaw,pitch,smoothed=nil,0,0,nil;local captured=false;local mouseDelta=Vector2.zero
  local speed,orbitDistance=30,9
- local spectator=nil;local selected=nil;local spectatorList={};local targetsState=nil;local targetClock=0;local loading=false
- local listGeneration=0;local listStatus='Refresh to load eligible players'
+ local spectator=nil;local selected=nil;local spectatorList={};local targetClock=0
+ local listStatus='Loading players...'
  local third,free,spec,status,speedLabel,selectionLabel,listLabel,list,rows
  local renderList
  local function refresh()
   if not alive then return end
   third.Text='Third Person: '..(mode=='orbit' and 'ON' or 'OFF')
   free.Text='Freecam: '..(mode=='free' and 'ON' or 'OFF')
-  spec.Text=mode=='spectate' and 'Stop Spectating' or 'Spectate selected player'
+  spec.Text=mode=='spectate' and spectator==selected and 'Stop Spectating' or 'Spectate selected player'
   speedLabel.Text=tostring(speed)..' studs/s'
   selectionLabel.Text=selected and ('Selected: '..selected.DisplayName) or 'Select a player above'
   listLabel.Text=listStatus
-  if mode=='spectate' then status.Text=spectator and ('Watching: '..spectator.DisplayName) or 'Waiting for authorized target'
+  if mode=='spectate' then status.Text=spectator and ('Watching: '..spectator.DisplayName) or 'Waiting for player character'
   elseif mode=='free' then status.Text='Mouse look • WASD / Space / Ctrl'
   elseif mode=='orbit' then status.Text='Mouse look • scroll to zoom'
   else status.Text='Camera tools off' end
@@ -1437,54 +1438,29 @@ do
   saved=nil;pos=nil;smoothed=nil;spectator=nil
   if alive then refresh() end
  end
- local function resolveTarget(v)
-  if typeof(v)=='Instance' then
-   if v:IsA('Player') then return v elseif v:IsA('Model') then return Players:GetPlayerFromCharacter(v) end
-  elseif type(v)=='number' or type(v)=='string' then local uid=tonumber(v);if uid then return Players:GetPlayerByUserId(uid) end
-  elseif type(v)=='table' then
-   local x=v.userId or v.UserId or v.player or v.character
-   if x~=v and type(x)~='table' then return resolveTarget(x) end
-  end
- end
  local function validTarget(p)
   local c=p and p.Character;local h=c and c:FindFirstChildOfClass('Humanoid')
-  return p and p~=player and p.Parent==Players and h and h.Health>0 and not c:GetAttribute('Dead') and not p:GetAttribute('Dead')
+  local root=c and c:FindFirstChild('HumanoidRootPart')
+  return p and p~=player and p.Parent==Players and c and c:IsDescendantOf(workspace) and root and root:IsA('BasePart') and h and h.Health>0 and not c:GetAttribute('Dead') and not p:GetAttribute('Dead')
  end
  local function readTargets()
-  local ok,data=pcall(function() return targetsState and targetsState:get() end)
-  local nextList,seen={},{}
-  if ok and type(data)=='table' then
-   local source=type(data.targets)=='table' and data.targets or data
-   for k,v in pairs(source) do
-    local p=resolveTarget(v==true and k or v)
-    if validTarget(p) and not seen[p] then seen[p]=true;nextList[#nextList+1]=p end
-   end
-  end
+  local nextList={}
+  for _,p in ipairs(Players:GetPlayers()) do if p~=player then nextList[#nextList+1]=p end end
   table.sort(nextList,function(a,b) local an,bn=a.DisplayName:lower(),b.DisplayName:lower();if an==bn then return a.UserId<b.UserId end;return an<bn end)
-  return nextList,ok and type(data)=='table'
+  return nextList
  end
  local function updateTargets()
   if not alive then return end
-  local nextList,available=readTargets()
+  local nextList=readTargets()
   spectatorList=nextList
   if selected and not table.find(nextList,selected) then selected=nil end
-  if mode=='spectate' and not table.find(nextList,spectator) then
-   release();listStatus='Target no longer available; select another'
-  else listStatus=available and (#nextList..' eligible player(s)') or 'No authorized spectating session' end
+  local ready=0;for _,p in ipairs(nextList) do if validTarget(p) then ready+=1 end end
+  if mode=='spectate' and not validTarget(spectator) then
+   release();listStatus='Target unavailable; choose another player'
+  else listStatus=string.format('%d players | %d available',#nextList,ready) end
   renderList();refresh()
  end
- local function requestTargets()
-  if not alive or loading then return end
-  loading=true;listGeneration+=1;local token=listGeneration
-  listStatus='Loading eligible players...';refresh()
-  task.spawn(function()
-   local ok,state=pcall(function() return existingService('spectatingService').spectatableTargets end)
-   if not alive or token~=listGeneration then return end
-   loading=false
-   if not ok or not state then listStatus='Spectating service unavailable';refresh();return end
-   targetsState=state;updateTargets()
-  end)
- end
+ local function requestTargets() updateTargets() end
  local function lookCF() return CFrame.fromOrientation(pitch,yaw,0) end
  local function cameraInput(dt)
   local allowed=not gui.Enabled and not cursorOwner.teleport and not gs.MenuIsOpen and not UIS:GetFocusedTextBox() and not lifecycle.meeting
@@ -1544,10 +1520,11 @@ do
  lifecycle.releaseMeetingCamera=function() if mode~='off' or busy then release() end end
  local function setMode(nextMode)
   if not alive or busy then return end
-  if mode==nextMode then release();return end
+  if mode==nextMode and (nextMode~='spectate' or selected==spectator) then release();return end
   if lifecycle.meeting then status.Text='Camera tools paused during discussion / voting';return end
   if nextMode=='spectate' then
-   if not validTarget(selected) or not table.find(spectatorList,selected) then listStatus='Select an eligible player first';refresh();return end
+   if not selected then listStatus='Select a player first';refresh();return end
+   if not validTarget(selected) then listStatus='Selected character unavailable';refresh();return end
   end
   local chosen=selected
   release();if nextMode=='off' then return end
@@ -1557,8 +1534,7 @@ do
    local cam=workspace.CurrentCamera
    if not ctrl or not cam or type(ctrl.setFreecamActive)~='function' or type(ctrl.setScriptable)~='function' then busy=false;status.Text='Native camera API unavailable';return end
    if nextMode=='spectate' then
-    local current,available=readTargets()
-    if not available or not table.find(current,chosen) then busy=false;listStatus='Selected target is not authorized';refresh();return end
+    if not validTarget(chosen) then busy=false;listStatus='Selected character unavailable';refresh();return end
     spectator=chosen
    end
    if not alive or serial~=token or lifecycle.meeting then return end
@@ -1584,7 +1560,7 @@ do
  button(d,'−',UDim2.fromOffset(12,58),UDim2.fromOffset(36,26),function() speed=math.max(5,speed-5);refresh() end)
  speedLabel=label(d,'30 studs/s',UDim2.fromOffset(55,58),UDim2.fromOffset(110,26),'ink',12,true)
  button(d,'+',UDim2.fromOffset(166,58),UDim2.fromOffset(36,26),function() speed=math.min(150,speed+5);refresh() end)
- local sp=card('Visuals','Spectate players','Choose an eligible player, then press Spectate.',308)
+ local sp=card('Visuals','Spectate players','Choose a player in this server. Local camera only.',308)
  listLabel=label(sp,listStatus,UDim2.fromOffset(12,54),UDim2.new(1,-125,0,26),'muted',11)
  button(sp,'Refresh',UDim2.new(1,-104,0,54),UDim2.fromOffset(92,26),requestTargets)
  list=new('ScrollingFrame',{Position=UDim2.fromOffset(12,86),Size=UDim2.new(1,-24,0,138),CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=5,ScrollingDirection=Enum.ScrollingDirection.Y,BorderSizePixel=0},sp);paint(list,'BackgroundColor3','surface');round(list,6)
@@ -1595,13 +1571,13 @@ do
    if not item then
     item=button(list,'Player',UDim2.fromOffset(3,(index-1)*31),UDim2.new(1,-12,0,27),function()
      local target=spectatorList[index]
-     if validTarget(target) then selected=target;renderList();refresh() end
+     if target and target.Parent==Players then selected=target;renderList();refresh() end
     end)
     item.TextTruncate=Enum.TextTruncate.AtEnd;rows[index]=item
    end
    local disguise=p:GetAttribute('DisguiseName')
    local name=type(disguise)=='string' and disguise~='' and disguise or p.DisplayName
-   item.Text=(selected==p and '✓  ' or '')..name..'  (@'..p.Name..')';item.Visible=true
+   item.Text=(selected==p and '✓  ' or '')..name..'  (@'..p.Name..')'..(validTarget(p) and '' or ' • unavailable');item.Visible=true
   end
   for index=#spectatorList+1,#rows do rows[index].Visible=false end
   list.CanvasSize=UDim2.fromOffset(0,#spectatorList*31)
@@ -1615,13 +1591,13 @@ do
   end
  end)
  bind(run.Heartbeat,function(dt)
-  if mode=='spectate' or (gui.Enabled and targetsState) then
+  if mode=='spectate' or gui.Enabled then
    targetClock+=dt;if targetClock>=.7 then targetClock=0;updateTargets() end
   end
  end)
  bind(player.CharacterRemoving,release);bind(player.CharacterAdded,release)
- onUnload(function() listGeneration+=1;release() end)
- refresh()
+ onUnload(release)
+ updateTargets()
 end
 local function track(c,group)
  if not c then return end
