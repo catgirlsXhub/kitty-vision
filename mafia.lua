@@ -1108,55 +1108,95 @@ do
  local m=card('Visuals','Mirage protection','Local hallucinations, Terror screen and audio effects.',124)
  mirageButton=button(m,'Mirage Protection: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,30),function() setMirage(not v.mirage) end)
  mirageStatus=label(m,'Protection off',UDim2.fromOffset(12,94),UDim2.new(1,-24,0,21),'muted',11)
- -- Local simulation: never accesses a live control session or sends remote input.
+ -- Auto Puppeteer: observe only the rendered timing rings and request normal Space input.
  do
-  do
-   local c=card('Actions','Auto Puppeteer','Local resistance test; no live auto-input.',138)
-   local running=false;local generation=0;local b
-   local result=label(c,'Ready — no live match actions',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,20),'muted',11)
-   local detail=label(c,'Uses the shared grading module',UDim2.fromOffset(12,112),UDim2.new(1,-24,0,17),'muted',10)
-   local function stop()
-    generation+=1;running=false;b.Text='Run Auto Puppeteer Test'
+  local c=card('Actions','Auto Puppeteer','Presses Space when the visible resistance rings align.',112)
+  local enabled=false;local connection=nil;local b
+  local status=label(c,'Off',UDim2.fromOffset(12,90),UDim2.new(1,-24,0,19),'muted',11)
+  local seen=setmetatable({},{__mode='k'})
+  local activeGui=nil;local lastPress=-math.huge;local pressed=0;local held=false;local releaseKey=nil
+  local vim
+  pcall(function() vim=game:GetService('VirtualInputManager') end)
+  local function release()
+   if held and releaseKey then pcall(releaseKey) end
+   held=false;releaseKey=nil
+  end
+  local function press()
+   if held then return false end
+   if vim then
+    local ok=pcall(function() vim:SendKeyEvent(true,Enum.KeyCode.Space,false,game) end)
+    if ok then
+     releaseKey=function() vim:SendKeyEvent(false,Enum.KeyCode.Space,false,game) end
+    end
    end
-   b=button(c,'Run Auto Puppeteer Test',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function()
-    if running then stop();result.Text='Test stopped';return end
-    local ok,grader,cfg=pcall(function()
-     return require(RS.shared.modules.puppeteerStruggle),require(RS.shared.configurations.perksConfig).perks.iPuppeteer.configs
-    end)
-    if not ok or type(grader)~='table' or type(cfg)~='table' then result.Text='Missing grading module or config';return end
-    local success,score,reduction,rank=pcall(function()
-     local accuracy,seconds=grader.grade(0,cfg)
-     return accuracy,seconds,grader.rank(accuracy)
-    end)
-    if not success or rank~='PERFECT' or type(reduction)~='number' or reduction<=0 or reduction~=reduction or reduction==math.huge then result.Text='PERFECT grading failed — check configuration';return end
-    running=true;generation+=1;local token=generation;b.Text='Stop Auto Puppeteer Test'
-    local interval=tonumber(cfg.struggleIntervalSeconds) or 1.5
-    if interval~=interval or interval<=0 or interval==math.huge then interval=1.5 end
-    local first=tonumber(cfg.struggleFirstAt) or interval
-    if first~=first or first<0 or first==math.huge then first=interval end
-    local remaining=10;local hits=0;local removed=0
-    result.Text='Simulated control: 10.00s';detail.Text='Waiting for first test ring...'
-    task.spawn(function()
-     local last=os.clock();local nextAt=last+first
-     while alive and running and generation==token do
-      task.wait(.03)
-      if not alive or not running or generation~=token then return end
-      local now=os.clock();remaining=math.max(0,remaining-(now-last));last=now
-      if remaining>0 and now>=nextAt then
-       local amount=math.min(reduction,remaining);remaining-=amount;removed+=amount;hits+=1;nextAt=now+interval
-       detail.Text=string.format('PERFECT x%d | -%.2fs total',hits,removed)
-      end
-      result.Text=string.format('Simulated control: %.2fs',remaining)
-      if remaining<=0 then
-       stop();result.Text=string.format('Test complete | %d perfect checks',hits)
-       if hits==0 then detail.Text='No check occurred before timeout — check configuration' end
-       return
+   if not releaseKey and type(keypress)=='function' and type(keyrelease)=='function' then
+    local ok=pcall(keypress,0x20)
+    if ok then releaseKey=function() keyrelease(0x20) end end
+   end
+   if not releaseKey then return false end
+   held=true;task.delay(.025,release);return true
+  end
+  local function setStatus(value)
+   if status.Text~=value then status.Text=value end
+  end
+  local function sample()
+   if not enabled or not alive then return end
+   local pg=player:FindFirstChildOfClass('PlayerGui')
+   local gui=pg and pg:FindFirstChild('PuppeteerStruggle')
+   local layer=gui and gui:FindFirstChild('Layer')
+   if not gui or not gui:IsA('ScreenGui') or not gui.Enabled or not layer or not layer:IsA('GuiObject') or not layer.Visible then
+    if activeGui then activeGui=nil;table.clear(seen);release() end
+    setStatus('Waiting for Puppeteer...');return
+   end
+   if activeGui~=gui then activeGui=gui;table.clear(seen);pressed=0;lastPress=-math.huge end
+   if UIS:GetFocusedTextBox() then return end
+   local now=os.clock()
+   local candidate=nil;local closest=math.huge
+   for _,mark in ipairs(layer:GetChildren()) do
+    if mark.Name=='Mark' and mark:IsA('GuiObject') then
+     local target=mark:FindFirstChild('Target');local incoming=mark:FindFirstChild('Incoming')
+     local stroke=incoming and incoming:FindFirstChildOfClass('UIStroke')
+     if not mark.Visible or not target or not incoming or not target:IsA('GuiObject') or not incoming:IsA('GuiObject') or not target.Visible or not incoming.Visible or not stroke or stroke.Transparency>=.95 then
+      seen[mark]=nil
+     else
+      local inner=target.Size.X.Offset;local outer=incoming.Size.X.Offset
+      if inner>0 and outer>0 then
+       local ratio=outer/inner
+       local s=seen[mark]
+       if not s then s={last=ratio,armed=ratio>1.08,fired=false};seen[mark]=s end
+       if ratio>1.35 and s.last<1.15 then s.armed=true;s.fired=false end
+       if ratio>1.08 and not s.fired then s.armed=true end
+       if s.armed and not s.fired and ratio<=1.012 and ratio>=.96 and ratio<=s.last+.001 then
+        local diff=math.abs(ratio-1)
+        if diff<closest then candidate=mark;closest=diff end
+       end
+       s.last=ratio
       end
      end
-    end)
-   end)
-   onUnload(stop)
+    end
+   end
+   if candidate and not held and now-lastPress>=.05 then
+    if press() then
+     seen[candidate].fired=true;lastPress=now;pressed+=1
+     setStatus(string.format('Active | Space presses: %d',pressed))
+    else
+     setStatus('Space input unavailable in this client')
+     enabled=false;b.Text='Auto Puppeteer: OFF'
+     if connection then connection:Disconnect();connection=nil end
+    end
+   elseif pressed==0 then setStatus('Controlled | waiting for ring alignment') end
   end
+  local function apply(value)
+   enabled=value==true and alive
+   if connection then connection:Disconnect();connection=nil end
+   release();table.clear(seen);activeGui=nil;pressed=0;lastPress=-math.huge
+   b.Text='Auto Puppeteer: '..(enabled and 'ON' or 'OFF')
+   setStatus(enabled and 'Waiting for Puppeteer...' or 'Off')
+   if enabled then connection=run.RenderStepped:Connect(sample) end
+  end
+  b=button(c,'Auto Puppeteer: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not enabled) end)
+  configHooks.autoPuppeteer={get=function() return enabled end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
+  onUnload(function() enabled=false;if connection then connection:Disconnect();connection=nil end;release();table.clear(seen) end)
  end
  configHooks.visualLighting={get=function() return {full=v.full,flash=v.flash,mirage=v.mirage} end,apply=function(data)
   if type(data)=='table' then if type(data.full)=='boolean' then setFull(data.full) end;if type(data.flash)=='boolean' then setFlash(data.flash) end;if type(data.mirage)=='boolean' then setMirage(data.mirage) end end
