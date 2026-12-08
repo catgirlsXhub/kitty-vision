@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.12: gate Veil role inference on independently established faction ESP membership.
 -- V17.11: rename visible voting observations to Eyeing; detection unchanged.
 -- V17.10: isolate menu cursor fallback; hide pointer during P mouse release without overriding camera state.
 -- V17.09: hide overhead theme titles and reclaim banner spacing; retain all cosmetic presets.
@@ -173,7 +174,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.11',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.12',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2462,7 +2463,7 @@ local function setupOverlay()
   local id=teamId or (nativeId~='mafia' and nativeId or nil)
   if id=='veil' and nativeId and factions[nativeId]=='veil' then id=nativeId end
   local observed=inferred[plr]
-  if not id and observed and observed.direct and observed.character==plr.Character then id=observed.id end
+  if not id and observed and observed.direct and observed.character==plr.Character and factions[observed.id]~='veil' then id=observed.id end
   local weapon=weaponEvidence[plr]
   if weapon and weapon.character~=plr.Character then weaponEvidence[plr]=nil;weapon=nil end
   -- Equipped weapons and generic faction highlights are not exact role proof.
@@ -2541,11 +2542,20 @@ local function setupOverlay()
    elseif label=='VEIL' then side='veil'
    else side=channelEvidence[plr.UserId] or (empEvidence[plr] and 'mafia') end
   end
+  -- Base ESP, not a speculative label, must independently establish Veil membership.
+  if side=='veil' and color~=factionColors.veil then side=nil end
   return known,side
+ end
+ function notices:isVeilMember(plr,counts,own)
+  if not opts.players or not plr or plr.Parent~=Players then return false end
+  if not counts then counts,own=roleContext(Players:GetPlayers()) end
+  local _,side=self:identity(plr,counts,own)
+  return side=='veil'
  end
  local function roleCandidate(plr,id,counts,own)
   local known,side=notices:identity(plr,counts,own)
   if known and known~='veil' and known~=id then return false end
+  if factions[id]=='veil' and side~='veil' then return false end
   if side and side~=factions[id] then return false end
   return true,known==id
  end
@@ -2573,6 +2583,7 @@ local function setupOverlay()
  local function evidence(plr,id,counts,own)
   if not opts.players then return end
   local _,c=livingRoot(plr);if not c or plr==player then return end
+  if factions[id]=='veil' and not notices:isVeilMember(plr,counts,own) then return end
   local label,_,known=roleFor(plr,counts,own)
   if redacted and not (factions[id]=='veil' and (known=='veil' or label=='VEIL' or channelEvidence[plr.UserId]=='veil')) then return end
   if known and known~=id and not (known=='veil' and factions[id]=='veil') then return end
@@ -2724,7 +2735,7 @@ local function setupOverlay()
        if other~=target then
         local _,_,id=roleFor(other,counts,own)
         if other==player then id=own end
-        if (id=='mirage' or id=='veil' or (not id and channelEvidence[other.UserId]=='veil')) and self:aimTarget(other,list,40)==target then
+        if roleCandidate(other,'mirage',counts,own) and self:aimTarget(other,list,40)==target then
          actor=other;n+=1
         end
        end
@@ -2736,16 +2747,20 @@ local function setupOverlay()
    else self.terror[target]=nil end
   end
  end
- function notices:roleLabel(plr,known)
+ function notices:roleLabel(plr,known,counts,own)
   local hint=inferred[plr]
-  if known and known~='veil' then return known,true end
+  if known and known~='veil' then
+   if factions[known]=='veil' and not self:isVeilMember(plr,counts,own) then return nil end
+   return known,true
+  end
   if hint and hint.character==plr.Character then
+   if factions[hint.id]=='veil' and not self:isVeilMember(plr,counts,own) then inferred[plr]=nil;return nil end
    local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and (hint.corroborated==true or (hint.doctorUnique or 0)>=1)) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
    return hint.id,hint.direct==true,(hint.count>=2 or supported)
   end
  end
- function notices:roleToast(plr,known,roleColor)
-  local id,confirmed,likely=self:roleLabel(plr,known)
+ function notices:roleToast(plr,known,roleColor,counts,own)
+  local id,confirmed,likely=self:roleLabel(plr,known,counts,own)
   if not self.enabled or not id or not ({mafia=true,vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
   local hint=inferred[plr]
   local strong=hint and ((id=='mirage' and (hint.hauntCount or 0)>=3) or (id=='saboteur' and (hint.lockCount or 0)>=3) or (id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2)))
@@ -2769,7 +2784,7 @@ local function setupOverlay()
    if root and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then
     local known,side=self:identity(p,counts,own)
     if side=='veil' then
-     local label,confirmed,likely=self:roleLabel(p,known)
+     local label,confirmed,likely=self:roleLabel(p,known,counts,own)
      if label==id and (confirmed or likely) then alreadyKnown=true
      elseif not (label and (confirmed or likely)) and (not known or known=='veil') then
       candidate=p;count+=1
@@ -2842,10 +2857,11 @@ local function setupOverlay()
      elseif color==factionColors.veil then side='veil'
      else side=channelEvidence[uid] or (empEvidence[plr] and 'mafia') end
     end
-    local group=groups[side]
-    if group then
+    if side=='veil' and not self:isVeilMember(plr,counts,own) then side=nil end
+   local group=groups[side]
+   if group then
      if not explicit and side=='veil' then
-      local id,confirmed,likely=self:roleLabel(plr,known)
+      local id,confirmed,likely=self:roleLabel(plr,known,counts,own)
       if id and group.caps[id] and (confirmed or likely) then explicit=id end
      end
      if explicit then group.assigned[explicit]=(group.assigned[explicit] or 0)+1
@@ -2915,7 +2931,7 @@ local function setupOverlay()
     if not candidate or not livingRoot(candidate) or not self.rosterUsers[candidate.UserId] then return end
    end
    for _,plr in ipairs(g.unknown) do
-    if plr~=player then
+    if plr~=player and (side~='veil' or self:isVeilMember(plr,counts,own)) then
      self.deduced[plr]=unique;self.deducedSides[plr]=side
      if unique~='mafia' then
       self:push('deduce:'..side..':'..plr.UserId..':'..unique,'ROLE DEDUCTION',self:name(plr)..' — likely '..string.upper(unique)..' ('..string.upper(side)..' remaining slot; '..n..' player roster)',appearance.roleRGB[side] or factionColors[side])
@@ -2931,13 +2947,13 @@ local function setupOverlay()
    for id,record in pairs(self.veilActions or {}) do
     local p=record.player
     local known,side=self:identity(p,counts,own)
-    local hint,confirmed,likely=self:roleLabel(p,known)
+    local hint,confirmed,likely=self:roleLabel(p,known,counts,own)
     local competing=false
     for _,other in ipairs(list) do
      if other~=p and livingRoot(other) then
       local otherKnown,otherSide=self:identity(other,counts,own)
       if otherSide=='veil' then
-       local otherLabel,otherConfirmed,otherLikely=self:roleLabel(other,otherKnown)
+       local otherLabel,otherConfirmed,otherLikely=self:roleLabel(other,otherKnown,counts,own)
        if otherLabel==id and (otherConfirmed or otherLikely) then competing=true;break end
       end
      end
@@ -2949,7 +2965,7 @@ local function setupOverlay()
     else proposed[p]=id end
    end
    for p,id in pairs(proposed) do
-    if not conflict[p] then
+    if not conflict[p] and self:isVeilMember(p,counts,own) then
      self.deduced[p]=id;self.deducedSides[p]='veil'
      self:push('deduce:veil:'..p.UserId..':'..id,'ROLE DEDUCTION',self:name(p)..' — likely '..string.upper(id)..' (unique living Veil candidate at ability event)',appearance.roleRGB.veil or factionColors.veil)
     end
@@ -3342,6 +3358,7 @@ local function setupOverlay()
     local id=current and 'saboteur' or 'janitor'
     local actor;if current then actor=sabotageActor(node,position,list,counts,own) else actor=doorActor(position,list,id,counts,own) end
     if not actor then return end
+    if id=='saboteur' and not notices:isVeilMember(actor,counts,own) then return end
     if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed','state');return end
     local previousAction=actorLocks[actor]
     -- Config cooldown is 3s; allow a small replication tolerance.
@@ -3350,7 +3367,7 @@ local function setupOverlay()
     actorLocks[actor]={id=id,character=actor.Character,time=now,count=count+1}
     evidence(actor,id,counts,own)
     local hint=inferred[actor]
-    if hint and hint.id=='saboteur' and hint.character==actor.Character and not hint.direct then
+    if hint and hint.id=='saboteur' and hint.character==actor.Character and not hint.direct and notices:isVeilMember(actor,counts,own) then
      hint.lockCount=(hint.lockCount or 0)+1
      local label,_,known=roleFor(actor,counts,own)
      local grade=hint.lockCount>=3 and 'HIGHLY LIKELY SABOTEUR' or (hint.lockCount>=2 or label=='VEIL' or known=='veil') and 'LIKELY SABOTEUR' or 'POSSIBLE SABOTEUR'
@@ -3400,10 +3417,8 @@ local function setupOverlay()
       local recent=doorPositions[p]
       if recent and recent.character==c and now-recent.time<=.85 then distance=math.min(distance,(recent.position-pos).Magnitude) end
       if distance<=7 then
-       local label,_,known=roleFor(p,counts,own)
-       if p==player then known=own;label=nil end
-       local side=factions[known] or channelEvidence[p.UserId]
-       if (side=='veil' or label=='VEIL') and (not known or known=='veil' or known=='poisoner') then
+       local known,side=notices:identity(p,counts,own)
+      if side=='veil' and roleCandidate(p,'poisoner',counts,own) then
         if actor or p==player then ambiguous=true else actor=p;character=c end
        elseif side=='town' then goodCount+=1
        else ambiguous=true end
@@ -3426,11 +3441,12 @@ local function setupOverlay()
     table.remove(pending,index)
     local actor=record.actor
     if actor.Character~=record.character or actor.Parent~=Players then return end
-    local tally=completed[actor]
+   local list=Players:GetPlayers();local counts,own=roleContext(list)
+   if not roleCandidate(actor,'poisoner',counts,own) then completed[actor]=nil;return end
+   local tally=completed[actor]
     if not tally or tally.character~=record.character then tally={character=record.character,count=0};completed[actor]=tally end
     tally.count+=1
     if tally.count>=2 then
-     local list=Players:GetPlayers();local counts,own=roleContext(list)
      local _,_,known=roleFor(actor,counts,own)
      if known and known~='veil' and known~='poisoner' then return end
      evidence(actor,'poisoner',counts,own)
@@ -3932,8 +3948,8 @@ local function setupOverlay()
       else notices.guns[plr]=nil;local w=weaponEvidence[plr];if w and w.kind=='equipped' then w.aimTarget=nil;w.aimAt=nil end end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
       local priorHint=inferred[plr]
-      if priorHint and not priorHint.direct and (priorHint.character~=char or not roleCandidate(plr,priorHint.id,disguiseCounts,myRole)) then inferred[plr]=nil end
-      if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color) end
+      if priorHint and (priorHint.character~=char or (factions[priorHint.id]=='veil' and not notices:isVeilMember(plr,disguiseCounts,myRole)) or (not priorHint.direct and not roleCandidate(plr,priorHint.id,disguiseCounts,myRole))) then inferred[plr]=nil end
+      if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color,disguiseCounts,myRole) end
       local weapon=weaponEvidence[plr]
       -- Weapon observations must match the current character and round.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
@@ -3943,12 +3959,12 @@ local function setupOverlay()
       if deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
        table.insert(parts,'MAFIA | LIKELY WITCH');color=factionColors.mafia
-      elseif deduction and deductionSide=='veil' and (not known or known=='veil') and (not hint or (hint.id~=deduction and not hint.direct and hint.count<2 and not (hint.id=='mirage' and (hint.hauntCount or 0)>=1) and not (hint.id=='saboteur' and (hint.lockCount or 0)>=1))) then
+      elseif deduction and deductionSide=='veil' and notices:isVeilMember(plr,disguiseCounts,myRole) and (not known or known=='veil') and (not hint or (hint.id~=deduction and not hint.direct and hint.count<2 and not (hint.id=='mirage' and (hint.hauntCount or 0)>=1) and not (hint.id=='saboteur' and (hint.lockCount or 0)>=1))) then
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
       elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
        color=factionColors.mafia
-      elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
+      elseif hint and (factions[hint.id]~='veil' or notices:isVeilMember(plr,disguiseCounts,myRole)) and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
        local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and (hint.corroborated==true or (hint.doctorUnique or 0)>=1)) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
        local strong=(hint.id=='mirage' and (hint.hauntCount or 0)>=3) or (hint.id=='saboteur' and (hint.lockCount or 0)>=3) or (hint.id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2))
        local prefix=hint.direct and '' or strong and 'HIGHLY LIKELY ' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
