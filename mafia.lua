@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.10: isolate menu cursor fallback; hide pointer during P mouse release without overriding camera state.
 -- V17.09: hide overhead theme titles and reclaim banner spacing; retain all cosmetic presets.
 -- V17.08: ten selectable ESP cosmetic themes with preview, role palettes, banners, fonts and config persistence.
 -- V17.07: living Veil role elimination using fresh ability observations and likely-role exclusions.
@@ -171,7 +172,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.09',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.10',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -4779,6 +4780,40 @@ do
  local stepName='KittyMafiaMenuCursor'
  local meetingStep='KittyMafiaMeetingCursor';local phaseConnection=nil
  local saved=nil;local currentPhase=nil
+ local pHidden=false;local pWasFree=false;local pDeadline=0
+ local pStep='KittyMafiaHiddenPointer'
+ local pointerState=nil
+ local function restorePointer(restoreVisible)
+  local old=pointerState;pointerState=nil
+  if not old then return end
+  if restoreVisible then
+   if UIS.MouseIconEnabled==false then UIS.MouseIconEnabled=old.icon end
+   if old.pointer and old.pointer.Parent and old.pointer.Visible==false then old.pointer.Visible=old.visible end
+  end
+ end
+ local function stopHiddenPointer(restoreVisible)
+  pHidden=false;pWasFree=false;run:UnbindFromRenderStep(pStep);restorePointer(restoreVisible)
+ end
+ local function hideReleasedPointer()
+  if not alive or not pHidden then return end
+  if gui.Enabled or guiService.MenuIsOpen or UIS:GetFocusedTextBox() then
+   restorePointer(true);return
+  end
+  if UIS.MouseBehavior~=Enum.MouseBehavior.Default then
+   if pWasFree or os.clock()>pDeadline then stopHiddenPointer(false) end
+   return
+  end
+  pWasFree=true
+  local native=pg:FindFirstChild('CustomCursorGui')
+  local pointer=native and native:IsA('ScreenGui') and native:FindFirstChild('Cursor')
+  if pointer and not pointer:IsA('GuiObject') then pointer=nil end
+  if not pointerState then pointerState={icon=UIS.MouseIconEnabled,pointer=pointer,visible=pointer and pointer.Visible or false}
+  elseif pointerState.pointer~=pointer then
+   restorePointer(true);pointerState={icon=UIS.MouseIconEnabled,pointer=pointer,visible=pointer and pointer.Visible or false}
+  end
+  if UIS.MouseIconEnabled then pointerState.icon=true;UIS.MouseIconEnabled=false end
+  if pointer and pointer.Visible then pointerState.visible=true;pointer.Visible=false end
+ end
  local stale=pg:FindFirstChild('KittyMafiaCursorLayer');if stale then stale:Destroy() end
  local cursorLayer=new('ScreenGui',{Name='KittyMafiaCursorLayer',Enabled=false,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=101,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
  -- A visible modal button also prevents the default Roblox camera from
@@ -4796,11 +4831,10 @@ do
    -- Do not overwrite the initial snapshot with a later camera lock request.
    UIS.MouseBehavior=Enum.MouseBehavior.Default
   end
-  -- Never override MouseIconEnabled: the native cursor controller owns it.
-  -- Draw our own pointer only if neither native pointer is visible.
+  -- Only draw a fallback for actual Kitty menu interaction, not P release or teleport.
   local native=pg:FindFirstChild('CustomCursorGui')
   local nativePointer=native and native:IsA('ScreenGui') and native.Enabled and native:FindFirstChild('Cursor')
-  fallback.Visible=not UIS.MouseIconEnabled and not (nativePointer and nativePointer:IsA('GuiObject') and nativePointer.Visible)
+  fallback.Visible=gui.Enabled and not UIS.MouseIconEnabled and not (nativePointer and nativePointer:IsA('GuiObject') and nativePointer.Visible)
   if fallback.Visible then
    local pos=UIS:GetMouseLocation()
    fallback.Position=UDim2.fromOffset(pos.X,pos.Y)
@@ -4831,6 +4865,7 @@ do
  cursorOwner.sync=syncCursor
  local function onPhase(phase)
   if not alive or phase==currentPhase then return end
+  stopHiddenPointer(true)
   currentPhase=phase;lifecycle.meeting=phase=='Discussion' or phase=='Voting'
   -- Never replay a mouse snapshot captured during a different game phase.
   saved=nil
@@ -4871,12 +4906,20 @@ do
   syncCursor()
  end)
  bind(UIS.InputBegan,function(i)
+  if i.KeyCode==Enum.KeyCode.P and not gui.Enabled and not guiService.MenuIsOpen and not UIS:GetFocusedTextBox() then
+   if pHidden then stopHiddenPointer(true)
+   else
+    pHidden=true;pWasFree=false;pDeadline=os.clock()+.75
+    run:BindToRenderStep(pStep,Enum.RenderPriority.Last.Value+10,hideReleasedPointer)
+   end
+   return
+  end
   if i.KeyCode~=Enum.KeyCode.RightShift or UIS:GetFocusedTextBox() then return end
   if gui.Enabled then gui.Enabled=false else openMenu();fit() end
  end)
  onUnload(function()
   run:UnbindFromRenderStep(meetingStep);if phaseConnection then disconnect(phaseConnection);phaseConnection=nil end
-  cursorOwner.sync=nil;cursorOwner.teleport=false;pcall(releaseCursor);pcall(function() cursorLayer:Destroy() end)
+  stopHiddenPointer(true);cursorOwner.sync=nil;cursorOwner.teleport=false;pcall(releaseCursor);pcall(function() cursorLayer:Destroy() end)
  end)
  openMenu()
 end
