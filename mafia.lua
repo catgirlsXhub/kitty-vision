@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.64: validate player-origin weapon effects and use native knife victim/possible attacker pairs.
 -- V16.63: observe native public ballot updates, clarify unavailable counts and use named attributed attack alerts only.
 -- V16.62: brighter ordinary-frame notifications, knife audio recognition and local flight rollback cleanup.
 -- V16.61: customizable amethyst switches and explicit role-required feedback before return actions.
@@ -114,7 +115,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.63',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.64',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2339,9 +2340,9 @@ local function setupOverlay()
   return false
  end
  -- Keep suspected stabs independent of confirmed role state and weapon evidence.
- function appearance.stab:signal(kind,position,victim)
+ function appearance.stab:signal(kind,position,victim,named)
   if #self.events>=48 then table.remove(self.events,1) end
-  self.events[#self.events+1]={kind=kind,position=position,victim=victim,time=os.clock()}
+  self.events[#self.events+1]={kind=kind,position=position,victim=victim,time=os.clock(),named=named==true}
  end
  function appearance.stab:pause()
   table.clear(self.samples);table.clear(self.pending);table.clear(self.events)
@@ -2388,17 +2389,17 @@ local function setupOverlay()
     self.pending[victim]=nil
     local a=current[p.actor];local v=current[victim]
     if a and a.character==p.character and not a.dead and v and v.character==p.victimChar and (v.dead or v.down) then
-     local shot,knife=false,false
+     local shot,knife,named=false,false,false
      for _,event in ipairs(self.events) do
       if event.time>=p.time-1.4 and event.time<=p.time+1.3 then
        local near=not event.position or math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=35
        if event.kind=='shot' and (event.victim==victim or (not event.victim and near)) then shot=true
-       elseif event.kind=='knife' and event.position and math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=9 then knife=true end
+       elseif event.kind=='knife' and (event.victim==victim or (not event.victim and event.position and math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=9)) then knife=true;if event.named then named=true end end
       end
      end
      local _,_,known=roleFor(p.actor,counts,own)
      local side=factions[known] or channelEvidence[p.actor.UserId] or (empEvidence[p.actor] and 'mafia')
-     if not shot and (not known or known=='mafia') and (not side or side=='mafia') and (p.known or knife) then
+     if not named and not shot and (not known or known=='mafia') and (not side or side=='mafia') and (p.known or knife) then
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
       if not known and not side and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
@@ -2416,15 +2417,48 @@ local function setupOverlay()
   bindRoleSource('phaseShot',function()
    local sourceEpoch=epoch
    return existingService('effectsService').playEffect:connect(function(name,shooter,target,silenced)
-    if not alive or epoch~=sourceEpoch or not opts.players or name~='gunShot' or typeof(shooter)~='Instance' or not shooter:IsA('Model') then return end
+    if not alive or epoch~=sourceEpoch or not opts.players or (name~='gunShot' and name~='knifeWound') then return end
     local ok,started,phase=pcall(function() return svc.gameStarted:get(),svc.gamePhase:get() end)
     if not ok or started~=true then return end
+    local function characterPlayer(model)
+     if typeof(model)~='Instance' or not model:IsA('Model') then return nil end
+     local p=Players:GetPlayerFromCharacter(model)
+     return p and p.Character==model and p or nil
+    end
+    local plr=characterPlayer(shooter)
+    local victim=characterPlayer(target)
+    if name=='knifeWound' then
+     if phase~='Night' or not victim then return end
+     local root=target:FindFirstChild('HumanoidRootPart')
+     local position=root and root:IsA('BasePart') and root.Position or nil
+     -- The victim is verified by the effect module. Its unused first argument
+     -- is not documented as an attacker; require a plausible nearby player.
+     local named=false
+     if plr and plr~=victim then
+      local actorRoot=shooter:FindFirstChild('HumanoidRootPart')
+      if position and actorRoot and actorRoot:IsA('BasePart') and (actorRoot.Position-position).Magnitude<=12 then
+       local list=Players:GetPlayers();local counts,own=roleContext(list)
+       local _,_,known=roleFor(plr,counts,own)
+       if plr==player then known=own end
+       local side=factions[known] or channelEvidence[plr.UserId]
+       if (not known or known=='mafia') and (not side or side=='mafia') then
+        named=true
+        if plr~=player and not known and not side then appearance.stab.roles[plr]={character=shooter} end
+        notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'POSSIBLE STAB',notices:name(plr)..' likely stabbed '..notices:name(victim)..'.',appearance.roleRGB.mafia or factionColors.mafia)
+       end
+      end
+     end
+     appearance.stab:signal('knife',position,victim,named)
+     return
+    end
+    -- Fake shooter models must never be treated as real player gunfire.
+    if not plr then return end
     if phase=='Night' then
      local root=shooter:FindFirstChild('HumanoidRootPart')
      local victim=typeof(target)=='Instance' and target:IsA('Model') and Players:GetPlayerFromCharacter(target) or nil
      appearance.stab:signal('shot',root and root:IsA('BasePart') and root.Position or nil,victim)
     end
-    local plr=Players:GetPlayerFromCharacter(shooter);if not plr or plr==player then return end
+    if plr==player then return end
     if phase=='Discussion' then
      inferred[plr]={id='vigilante',character=shooter,count=1,direct=true}
      weaponEvidence[plr]=nil
@@ -2787,10 +2821,22 @@ local function setupOverlay()
    local isKnife=name:match('^knifehit%d*$')~=nil or asset=='4678745096' or asset=='4681190180' or asset=='4471648128' or asset=='125798603935780'
    local clue=isShot and 'Gunshot sound' or isKnife and 'Knife impact sound' or nil
    if not clue or type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
-   if activeNight then
-    appearance.stab:signal(isShot and 'shot' or 'knife',event.position,nil)
-
+   -- DeceptionGunShot and CheapTrickShot produce normal audio without a real shooter.
+   -- Only player-character sources can contribute gunfire evidence.
+   local sourcePlayer=nil;local sourceNode=source
+   while sourceNode and sourceNode~=workspace do
+    if sourceNode:IsA('Model') then
+     local p=Players:GetPlayerFromCharacter(sourceNode)
+     if p and p.Character==sourceNode then sourcePlayer=p;break end
+    end
+    sourceNode=sourceNode.Parent
    end
+   if isShot and not sourcePlayer then return end
+   if activeNight and not isShot then
+    appearance.stab:signal('knife',event.position,sourcePlayer)
+   end
+   -- Actual gunShot effect carries a target; avoid a duplicate untargeted
+   -- sound event that could incorrectly veto another player's knife wound.
    local camera=workspace.CurrentCamera
    if isShot then
     local ok,started,phase=pcall(function() return svc.gameStarted:get(),svc.gamePhase:get() end)
