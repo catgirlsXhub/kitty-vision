@@ -2536,6 +2536,10 @@ local function setupOverlay()
   own=own or currentOwnRole()
   return own~='saboteur' and (factions[own]=='veil' or (own=='bodyguard' and teamFaction=='veil'))
  end
+ function notices:trustMafiaTeam(own)
+  own=own or currentOwnRole()
+  return factions[own]=='mafia' or (own=='bodyguard' and teamFaction=='mafia')
+ end
  local function roleContext(list)
   local counts={};local own=currentOwnRole()
   for _,plr in ipairs(list) do local name=plr:GetAttribute('DisguiseName');if type(name)=='string' then counts[name]=(counts[name] or 0)+1 end end
@@ -2602,6 +2606,7 @@ local function setupOverlay()
   return recent~=player and recent or nil
  end
  local function evidence(plr,id,counts,own)
+   if factions[id]=='mafia' and notices:trustMafiaTeam(own) then return end
    if factions[id]=='veil' and notices:trustVeilTeam(own) then return end
   if not opts.players then return end
   local _,c=livingRoot(plr);if not c or plr==player then return end
@@ -2957,6 +2962,11 @@ local function setupOverlay()
   end
  end
  function notices:roleLabel(plr,known,counts,own)
+   if self:trustMafiaTeam(own) then
+    local id=ownTeamRoles[plr.UserId] or (teamFaction=='mafia' and teamRoles[plr.UserId])
+    if id and (factions[id]=='mafia' or id=='bodyguard') then return id,true end
+    if factions[known]=='mafia' or (inferred[plr] and factions[inferred[plr].id]=='mafia') then return nil end
+   end
    if self:trustVeilTeam(own) and self:isVeilMember(plr,counts,own) then
     if known and known~='veil' then return known,true end
     return nil
@@ -3051,6 +3061,7 @@ local function setupOverlay()
  end
  -- Independent of the starting-roster solver. Faction is not killer proof.
  function notices:checkLastMafia(list,counts,own,now)
+   if self:trustMafiaTeam(own) then self.lastMafia=nil;self.lastMafiaCandidate=nil;return end
   self.lastMafia=nil
   if not opts.players or RS:GetAttribute('GangWarFamilies') then self.lastMafiaCandidate=nil;return end
   local found,n=nil,0
@@ -3081,6 +3092,7 @@ local function setupOverlay()
   self:push('last-mafia:'..found.UserId..':'..grade,title,self:name(found)..' is the last currently identified living Mafia member.'..detail,factionColors.mafia)
  end
  function notices:deduceAfterWitch(list,counts,own,mafiaCaps,maxGuard)
+   if self:trustMafiaTeam(own) then return end
   if not self.witchLeft or mafiaCaps.witch[1]~=1 or mafiaCaps.witch[2]~=1 then return end
   local killers,guards=0,0
   local unknown,seen={},{}
@@ -3223,6 +3235,7 @@ local function setupOverlay()
   elseif #m>0 then for _,mo in ipairs(m) do mValid[mo]=true end
   elseif #v>0 then for _,vo in ipairs(v) do vValid[vo]=true end end
   local function publish(side,g,valid)
+    if side=='mafia' and self:trustMafiaTeam(own) then return end
    local size=#g.unknown;if size==0 or not next(valid) then return end
    local unique
    for option in pairs(valid) do
@@ -4334,13 +4347,14 @@ local function setupOverlay()
       -- Weapon observations must match the current character and round.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
        if hint and factions[hint.id]=='veil' and notices:trustVeilTeam(myRole) then hint=nil end
+       if hint and factions[hint.id]=='mafia' and notices:trustMafiaTeam(myRole) then hint=nil end
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
       local deductionSide=notices.deducedSides and notices.deducedSides[plr]
-      if (deduction=='mafia' or deduction=='bodyguard') and deductionSide=='mafia' and color==factionColors.mafia and (not known or (known=='mafia' and not notices:exactMafiaRole(plr,disguiseCounts,myRole))) then
+      if not notices:trustMafiaTeam(myRole) and (deduction=='mafia' or deduction=='bodyguard') and deductionSide=='mafia' and color==factionColors.mafia and (not known or (known=='mafia' and not notices:exactMafiaRole(plr,disguiseCounts,myRole))) then
        effectiveRole=deduction
        table.insert(parts,deduction=='bodyguard' and 'MAFIA | LIKELY BODYGUARD' or 'LIKELY MAFIA');color=factionColors.mafia
-      elseif deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
+      elseif not notices:trustMafiaTeam(myRole) and deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
        table.insert(parts,'MAFIA | LIKELY WITCH');color=factionColors.mafia
       elseif not notices:trustVeilTeam(myRole) and deduction and deductionSide=='veil' and notices:isVeilMember(plr,disguiseCounts,myRole) and (not known or known=='veil') and (not hint or (hint.id~=deduction and not hint.direct and hint.count<2 and not (hint.id=='mirage' and (hint.hauntCount or 0)>=1) and not (hint.id=='saboteur' and (hint.lockCount or 0)>=1))) then
@@ -4356,10 +4370,10 @@ local function setupOverlay()
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then
        if role~='MAFIA FACTION' then table.insert(parts,role) end
-      elseif not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
+      elseif not notices:trustMafiaTeam(myRole) and not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
        color=factionColors.mafia;effectiveRole='mafia'
       end
-      local testStab=appearance.stab.experimental and appearance.stab.testRoles[plr]
+      local testStab=not notices:trustMafiaTeam(myRole) and appearance.stab.experimental and appearance.stab.testRoles[plr]
       if testStab then
        if testStab.character~=char or not roleCandidate(plr,'mafia',disguiseCounts,myRole) then appearance.stab.testRoles[plr]=nil;testStab=nil
        else
