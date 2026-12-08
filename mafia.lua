@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.62: brighter ordinary-frame notifications, knife audio recognition and local flight rollback cleanup.
 -- V16.61: customizable amethyst switches and explicit role-required feedback before return actions.
 -- V16.60: concise Roles encyclopedia with only native objective summary and original description.
 -- V16.59: UI polish, reusable ballot rows, bounded notices, stronger evidence lifecycle checks.
@@ -112,7 +113,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.61',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.62',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -188,12 +189,6 @@ do
  local captureShield=new('TextButton',{Name='KeyCaptureShield',Size=UDim2.fromScale(1,1),Position=UDim2.fromScale(0,0),BackgroundTransparency=1,Text='',AutoButtonColor=false,Active=true,Visible=false,ZIndex=1000},gui)
  local cameraState,speedState,flightState=nil,nil,nil
  local collisions={}
- local safeFlightExit=nil
- local nextFlightClearanceCheck=0
- local flightOverlap=OverlapParams.new()
- flightOverlap.RespectCanCollide=true
- flightOverlap.MaxParts=1
- flightOverlap.FilterType=Enum.RaycastFilterType.Exclude
  local flightCast=RaycastParams.new()
  flightCast.FilterType=Enum.RaycastFilterType.Exclude
  flightCast.RespectCanCollide=true
@@ -238,28 +233,8 @@ do
   end
   clearFlightMomentum(r)
  end
- -- Conservative torso clearance test; only used during combined flight/noclip.
- local function flightPositionClear(c,h,r,cf)
-  flightOverlap.FilterDescendantsInstances={c}
-  flightOverlap.CollisionGroup=r.CollisionGroup
-  local below=math.max(r.Size.Y/2+h.HipHeight-.25,r.Size.Y*1.15)
-  local above=r.Size.Y*1.15
-  local size=Vector3.new(math.max(2.2,r.Size.X),below+above,math.max(2.2,r.Size.Z))
-  local center=CFrame.new(cf.Position+Vector3.new(0,(above-below)/2,0))
-  return #workspace:GetPartBoundsInBox(center,size,flightOverlap)==0
- end
  local function restoreCollision()
-  -- Avoid restoring solid collisions inside a wall after shared Fly/Noclip exit.
-  local safe=safeFlightExit;safeFlightExit=nil;nextFlightClearanceCheck=0
-  if safe and next(collisions) then
-   pcall(function()
-    local c,h,r=character()
-    if c==safe.character and r==safe.root and not r.Anchored
-      and not flightPositionClear(c,h,r,r.CFrame) and flightPositionClear(c,h,r,safe.cf) then
-     clearFlightMomentum(r);r.CFrame=safe.cf;clearFlightMomentum(r)
-    end
-   end)
-  end
+  -- Restore local collision properties without moving the character to an old position.
   for _,hook in ipairs(collisionHooks) do hook:Disconnect() end;table.clear(collisionHooks)
   collisionCharacter=nil
   for _,conn in pairs(collisionParts) do conn:Disconnect() end;table.clear(collisionParts)
@@ -635,16 +610,6 @@ do
   end
   if state.noclip then
    trackCollisionParts(c)
-   if state.fly then
-    local now=os.clock()
-    if now>=nextFlightClearanceCheck then
-     nextFlightClearanceCheck=now+.08
-     local ok,clear=pcall(flightPositionClear,c,h,r,r.CFrame)
-      if ok and clear then safeFlightExit={character=c,root=r,cf=r.CFrame} end
-    end
-   else
-    safeFlightExit=nil;nextFlightClearanceCheck=0
-   end
    for part in pairs(collisionParts) do disablePartCollision(part) end
   end
   if state.fly then
@@ -1481,26 +1446,26 @@ local function setupOverlay()
    local size=game:GetService('TextService'):GetTextSize(item.text,13,Enum.Font.GothamMedium,Vector2.new(250,1000))
    local height=math.max(86,math.ceil(size.Y)+54)
    local slot=new('Frame',{Size=UDim2.new(1,0,0,height),BackgroundTransparency=1,LayoutOrder=item.order,ClipsDescendants=true},self.holder)
-   local box=new('CanvasGroup',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0,GroupTransparency=1},slot);round(box,13)
-   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color:Lerp(rgb('12131D'),.84)),ColorSequenceKeypoint.new(.45,rgb('11131D')),ColorSequenceKeypoint.new(1,rgb('080A10'))}),Rotation=35},box)
-   new('UIStroke',{Thickness=1.3,Color=color,Transparency=.38,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
+   local box=new('Frame',{Position=UDim2.fromOffset(45,0),Size=UDim2.fromScale(1,1),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0},slot);round(box,13)
+   new('UIGradient',{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,color:Lerp(rgb('3F4358'),.70)),ColorSequenceKeypoint.new(.45,rgb('373B4C')),ColorSequenceKeypoint.new(1,rgb('252937'))}),Rotation=35},box)
+   new('UIStroke',{Thickness=1.5,Color=color:Lerp(rgb('FFFFFF'),.25),Transparency=.12,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},box)
    local rail=new('Frame',{Position=UDim2.fromOffset(7,12),Size=UDim2.new(0,3,1,-24),BackgroundColor3=color,BorderSizePixel=0},box);round(rail,3)
    new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.65),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(1,.65)}),Rotation=90},rail)
-   local iconBox=new('Frame',{Position=UDim2.fromOffset(18,17),Size=UDim2.fromOffset(42,42),BackgroundColor3=color:Lerp(rgb('101116'),.82),BorderSizePixel=0},box);round(iconBox,12)
+   local iconBox=new('Frame',{Position=UDim2.fromOffset(18,17),Size=UDim2.fromOffset(42,42),BackgroundColor3=color:Lerp(rgb('414557'),.55),BorderSizePixel=0},box);round(iconBox,12)
    new('UIStroke',{Thickness=1,Color=color,Transparency=.55},iconBox)
-   new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color},iconBox)
-   new('TextLabel',{Position=UDim2.fromOffset(72,23),Size=UDim2.new(1,-86,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=11,TextColor3=color,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
+   new('TextLabel',{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=glyph,Font=Enum.Font.GothamBold,TextSize=19,TextColor3=color:Lerp(rgb('FFFFFF'),.55)},iconBox)
+   new('TextLabel',{Position=UDim2.fromOffset(72,23),Size=UDim2.new(1,-86,0,17),BackgroundTransparency=1,Text=titleText,Font=Enum.Font.GothamBold,TextSize=12,TextColor3=color:Lerp(rgb('FFFFFF'),.48),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},box)
    new('TextLabel',{Position=UDim2.fromOffset(72,43),Size=UDim2.new(1,-86,1,-54),BackgroundTransparency=1,Text=item.text,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=rgb('F4F4F6'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},box)
-   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  FIELD INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('9AA3B8'),TextXAlignment=Enum.TextXAlignment.Left},box)
+   new('TextLabel',{Position=UDim2.fromOffset(72,7),Size=UDim2.new(1,-86,0,12),BackgroundTransparency=1,Text='KITTY  /  FIELD INTEL',Font=Enum.Font.GothamMedium,TextSize=9,TextColor3=rgb('D1D7E7'),TextXAlignment=Enum.TextXAlignment.Left},box)
    local track=new('Frame',{Position=UDim2.new(0,13,1,-7),Size=UDim2.new(1,-26,0,3),BackgroundColor3=rgb('30313A'),BorderSizePixel=0},box);round(track,2)
    local progress=new('Frame',{Size=UDim2.fromScale(1,1),BackgroundColor3=color,BorderSizePixel=0},track);round(progress,2)
    table.insert(self.visible,slot)
    local duration=math.max(2,self.duration)
-   tween:Create(box,TweenInfo.new(.24,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(0,0),GroupTransparency=0}):Play()
+   tween:Create(box,TweenInfo.new(.24,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(0,0)}):Play()
    tween:Create(progress,TweenInfo.new(duration,Enum.EasingStyle.Linear),{Size=UDim2.fromScale(0,1)}):Play()
    task.delay(duration,function()
     if not table.find(self.visible,slot) or not slot.Parent then return end
-    tween:Create(box,TweenInfo.new(.18,Enum.EasingStyle.Quad,Enum.EasingDirection.In),{Position=UDim2.fromOffset(45,0),GroupTransparency=1}):Play()
+    tween:Create(box,TweenInfo.new(.18,Enum.EasingStyle.Quad,Enum.EasingDirection.In),{Position=UDim2.fromOffset(360,0)}):Play()
     task.delay(.19,function()
      local index=table.find(self.visible,slot);if not index then return end
      table.remove(self.visible,index);slot:Destroy();self:pump()
@@ -1510,6 +1475,8 @@ local function setupOverlay()
  end
  function notices:push(key,title,text,color,force)
   if (not self.enabled and not force) or not alive or self.seen[key] then return end
+  title=type(title)=='string' and title~='' and title or 'NOTICE'
+  text=type(text)=='string' and text~='' and text or 'An event was observed.'
   local now=os.clock()
   -- Repeated action notices expire from the dedupe cache; role discoveries remain round-scoped.
   for k,untilAt in pairs(self.recent) do if untilAt<=now then self.recent[k]=nil end end
@@ -2802,10 +2769,21 @@ local function setupOverlay()
     if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind) end
     return
    end
+   local asset=tostring(sound.SoundId):match('(%d+)$')
    local isShot=name:match('^gunshot%d*$')~=nil or name=='silencergunshot'
-   local clue=isShot and 'Gunshot sound' or name:match('^knifehit%d*$') and 'Knife impact sound' or nil
+   local isKnife=name:match('^knifehit%d*$')~=nil or asset=='4678745096' or asset=='4681190180' or asset=='4471648128' or asset=='125798603935780'
+   local clue=isShot and 'Gunshot sound' or isKnife and 'Knife impact sound' or nil
    if not clue or type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
-   if activeNight then appearance.stab:signal(isShot and 'shot' or 'knife',event.position,nil) end
+   if activeNight then
+    appearance.stab:signal(isShot and 'shot' or 'knife',event.position,nil)
+    if isKnife then
+     local camera=workspace.CurrentCamera
+     local hearing=type(event.maxDistance)=='number' and math.min(event.maxDistance,40) or 0
+     if camera and hearing>0 and type(event.volume)=='number' and event.volume>0 and (event.position-camera.CFrame.Position).Magnitude<hearing then
+      notices:push('knife-audio:'..math.floor(os.clock()*2),'KNIFE IMPACT','A knife impact was heard nearby. Attacker not confirmed.',appearance.roleRGB.mafia or factionColors.mafia)
+     end
+    end
+   end
    local camera=workspace.CurrentCamera
    if isShot then
     local ok,started,phase=pcall(function() return svc.gameStarted:get(),svc.gamePhase:get() end)
