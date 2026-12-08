@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.67: separate Janitor cleanup evidence from ordinary unlock audio, deduplicate correlated observations and improve evidence notices.
 -- V16.66 Prism: visible pointing observations, distinct from native ballots; polished overlay cards.
 -- V16.65: display known Mafia faction labels even when exact role is unavailable; clarify knife wound attribution.
 -- V16.64: validate player-origin weapon effects and use native knife victim/possible attacker pairs.
@@ -117,7 +118,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.66',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.67',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2618,19 +2619,31 @@ local function setupOverlay()
   return closest
  end
  appearance.janitorActions=setmetatable({},{__mode='k'})
- function appearance.recordJanitor(actor,position,counts,own,kind)
-  if not actor or actor==player or not roleCandidate(actor,'janitor',counts,own) then return end
+ function appearance.recordJanitor(actor,position,counts,own,kind,sourceKind)
+  if not actor or actor==player or typeof(position)~='Vector3' or not roleCandidate(actor,'janitor',counts,own) then return end
   local root,c=livingRoot(actor)
   if not root or c:GetAttribute('Downed') or actor:GetAttribute('Downed') or c:GetAttribute('Detained') or actor:GetAttribute('Detained') then return end
   local ready,_,phase=readRound();if not ready or phase~='Night' then return end
   local now=os.clock();local old=appearance.janitorActions[actor]
-  -- State and audio may describe the same cleanup. Count at most once per cooldown.
-  if old and old.character==c and now-old.time<2.5 then return end
-  appearance.janitorActions[actor]={character=c,time=now,position=position}
-  evidence(actor,'janitor',counts,own)
+  if old and old.character~=c then old=nil end
+  local strong=sourceKind=='state' or sourceKind=='cleanup'
+  -- A lock change and its audio are the same action, not two independent clues.
+  local matched=old and (now-old.time<2.5 or (now-old.time<3 and (old.position-position).Magnitude<=5))
+  if matched then
+   if strong and not old.strong then old.strong=true;old.strongCount+=1 end
+   if sourceKind=='state' then old.state=true elseif sourceKind=='cleanup' then old.cleanup=true else old.audio=true end
+  else
+   old={character=c,time=now,position=position,strong=strong,strongCount=(old and old.strongCount or 0)+(strong and 1 or 0),state=sourceKind=='state',cleanup=sourceKind=='cleanup',audio=sourceKind=='unlock'}
+   appearance.janitorActions[actor]=old
+   evidence(actor,'janitor',counts,own)
+  end
   local hint=inferred[actor]
-  if notices.enabled and hint and hint.id=='janitor' and hint.character==c then
-   notices:push('janitor-action:'..actor.UserId..':'..tostring(now),'POSSIBLE JANITOR CLEANUP',notices:name(actor)..' near '..kind..' (estimated actor)',appearance.roleRGB.janitor or factionColors.town)
+  if not hint or hint.id~='janitor' or hint.character~=c or hint.direct then return end
+  -- Repeated ordinary unlock sounds alone cannot establish likely Janitor.
+  hint.count=old.strongCount>=2 and old.strongCount or 1
+  if notices.enabled and not matched then
+   local grade=hint.count>=2 and 'LIKELY JANITOR' or 'POSSIBLE JANITOR'
+   notices:push('janitor-action:'..actor.UserId..':'..tostring(now),grade,notices:name(actor)..' near '..kind..' (estimated actor; '..old.strongCount..' distinct cleanup/lock clues)',appearance.roleRGB.janitor or factionColors.town)
   end
  end
  local function refreshDoors()
@@ -2669,7 +2682,7 @@ local function setupOverlay()
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
     local actor=doorActor(position,list,id,counts,own);if not actor then return end
-    if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed');return end
+    if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed','state');return end
     local previousAction=actorLocks[actor]
     -- Config cooldown is 3s; allow a small replication tolerance.
     if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
@@ -2935,7 +2948,7 @@ local function setupOverlay()
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     -- The emitting object can be the door or trap, not the actor. Treat it as proximity evidence.
     local actor=doorActor(event.position,list,'janitor',counts,own)
-    if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind) end
+    if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind,cleanupKind=='a cleanup sound' and 'cleanup' or 'unlock') end
     return
    end
    local asset=tostring(sound.SoundId):match('(%d+)$')
