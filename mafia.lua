@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.89: shared faction eligibility, incompatible-role exclusion, and unique recovery attribution.
 -- V16.88: strengthen doctor recovery evidence with range, aim history, and distinct audio-correlated revives.
 -- V16.87: distinct haunt evidence and directional lock-state evidence, with confidence labels.
 -- V16.86: protect against verified immediate haunt effects and report observable Veil ability events without false actor attribution.
@@ -150,7 +151,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.88',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.89',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2408,15 +2409,28 @@ local function setupOverlay()
   if not c or not root or not root:IsA('BasePart') or not h or h.Health<=0 or not c:IsDescendantOf(workspace) or plr:GetAttribute('Dead') or c:GetAttribute('Dead') then return nil end
   return root,c
  end
- -- Compare only eligible nearby actors. Unknown roles remain competing candidates.
- local function roleCandidate(plr,id,counts,own)
+ -- Use semantic identity evidence, never a rendered or user-customized color.
+ -- Generic faction membership excludes other factions without asserting a specific role.
+ function notices:identity(plr,counts,own)
+  if plr==player then return own,factions[own] end
   local label,color,known=roleFor(plr,counts,own)
-  if plr==player then known=own;label=nil;color=nil end
+  local side=known and factions[known] or nil
+  if side=='dynamic' then
+   if label=='TOWN | BODYGUARD' then side='town'
+   elseif color==factionColors.mafia then side='mafia'
+   elseif color==factionColors.veil then side='veil'
+   else side=nil end
+  end
+  if not side then
+   if label=='MAFIA FACTION' then side='mafia'
+   elseif label=='VEIL' then side='veil'
+   else side=channelEvidence[plr.UserId] or (empEvidence[plr] and 'mafia') end
+  end
+  return known,side
+ end
+ local function roleCandidate(plr,id,counts,own)
+  local known,side=notices:identity(plr,counts,own)
   if known and known~='veil' and known~=id then return false end
-  local side=known and factions[known] or channelEvidence[plr.UserId]
-  if not side and color==factionColors.mafia then side='mafia' end
-  if not side and (label=='VEIL' or color==factionColors.veil) then side='veil' end
-  if empEvidence[plr] then side='mafia' end
   if side and side~=factions[id] then return false end
   return true,known==id
  end
@@ -2447,12 +2461,11 @@ local function setupOverlay()
   local label,_,known=roleFor(plr,counts,own)
   if redacted and not (factions[id]=='veil' and (known=='veil' or label=='VEIL' or channelEvidence[plr.UserId]=='veil')) then return end
   if known and known~=id and not (known=='veil' and factions[id]=='veil') then return end
-  local faction=channelEvidence[plr.UserId]
-  if (empEvidence[plr] and factions[id]~='mafia') or (faction and faction~=factions[id]) then return end
+  if not roleCandidate(plr,id,counts,own) then return end
   local old=inferred[plr]
   if old and old.character==c and old.direct then return end
   if old and old.character==c and old.id~=id then inferred[plr]=nil;return end
-  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1,corroborated=old and old.character==c and old.id==id and old.corroborated==true or false,hauntCount=old and old.character==c and old.id==id and old.hauntCount or nil,lockCount=old and old.character==c and old.id==id and old.lockCount or nil,doctorRevives=old and old.character==c and old.id==id and old.doctorRevives or nil,doctorAimed=old and old.character==c and old.id==id and old.doctorAimed or nil,doctorAudioCount=old and old.character==c and old.id==id and old.doctorAudioCount or nil}
+  inferred[plr]={id=id,character=c,count=old and old.character==c and old.id==id and old.count+1 or 1,corroborated=old and old.character==c and old.id==id and old.corroborated==true or false,hauntCount=old and old.character==c and old.id==id and old.hauntCount or nil,lockCount=old and old.character==c and old.id==id and old.lockCount or nil,doctorRevives=old and old.character==c and old.id==id and old.doctorRevives or nil,doctorAimed=old and old.character==c and old.id==id and old.doctorAimed or nil,doctorAudioCount=old and old.character==c and old.id==id and old.doctorAudioCount or nil,doctorUnique=old and old.character==c and old.id==id and old.doctorUnique or nil}
   reportRole('action clue '..plr.UserId,id..' evidence '..tostring(inferred[plr].count))
  end
  function notices:team(list,own)
@@ -2552,7 +2565,7 @@ local function setupOverlay()
   local hint=inferred[plr]
   if known and known~='veil' then return known,true end
   if hint and hint.character==plr.Character then
-   local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+   local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and (hint.corroborated==true or (hint.doctorUnique or 0)>=1)) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
    return hint.id,hint.direct==true,(hint.count>=2 or supported)
   end
  end
@@ -2560,7 +2573,7 @@ local function setupOverlay()
   local id,confirmed,likely=self:roleLabel(plr,known)
   if not self.enabled or not id or not ({mafia=true,vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
   local hint=inferred[plr]
-  local strong=hint and ((id=='mirage' and (hint.hauntCount or 0)>=3) or (id=='saboteur' and (hint.lockCount or 0)>=3) or (id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3)))
+  local strong=hint and ((id=='mirage' and (hint.hauntCount or 0)>=3) or (id=='saboteur' and (hint.lockCount or 0)>=3) or (id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2)))
   local grade=confirmed and 'Confirmed' or strong and 'Highly likely' or likely and 'Likely' or 'Possible'
   local color=appearance.roleRGB[id] or (id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or appearance.roleRGB[factions[id]] or factionColors[factions[id]])
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
@@ -2737,17 +2750,17 @@ local function setupOverlay()
   return false
  end
  local function doctorNearby(position,patient,list,counts,own)
-  local found,n=nil,0
+  local found,n,excluded=nil,0,0
   for _,p in ipairs(list) do
    if p~=patient then
     local root,c=livingRoot(p)
-    if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') and (root.Position-position).Magnitude<7 and roleCandidate(p,'doctor',counts,own) then
-     found=p;n+=1
+    if root and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') and not c:GetAttribute('Detained') and not p:GetAttribute('Detained') and (root.Position-position).Magnitude<7 then
+     if roleCandidate(p,'doctor',counts,own) then found=p;n+=1 else excluded+=1 end
     end
    end
   end
-  if n==1 then return found,n end
-  return nil,n
+  if n==1 then return found,n,excluded end
+  return nil,n,excluded
  end
  local function sampleRecoveries(list,now,phase,counts,own)
   for _,patient in ipairs(list) do
@@ -2761,16 +2774,19 @@ local function setupOverlay()
     end
     if root and root:IsA('BasePart') and phase=='Night' then
      if downed or state.downed then
-      local candidate,count=doctorNearby(root.Position,patient,list,counts,own)
+      local candidate,count,excluded=doctorNearby(root.Position,patient,list,counts,own)
       if downed then
        if count==1 then
         if state.nearby~=candidate then state.visits=0;state.aimedAt=nil;state.firstVisit=now end
-        state.visits=math.min(20,(state.visits or 0)+1);state.nearby=candidate;state.nearbyAt=now;state.crowded=false
+        state.visits=math.min(20,(state.visits or 0)+1);state.nearby=candidate;state.nearbyAt=now;state.crowded=false;state.excluded=excluded
         if doctorFacing(candidate,char,root) then state.aimedAt=now end
        elseif count>1 then state.nearby=nil;state.nearbyAt=nil;state.visits=0;state.aimedAt=nil;state.crowded=true
        elseif state.nearbyAt and now-state.nearbyAt>1.4 then state.nearby=nil;state.nearbyAt=nil;state.visits=0;state.aimedAt=nil end
       else
        local actor=recoveryActor(state,candidate,count,now)
+       -- A single newly arrived eligible player may be the healer when all other nearby roles are incompatible.
+       local unique=count==1 and excluded>0 and candidate~=player and candidate~=nil and (not state.nearby or state.nearby==candidate)
+       if not actor and unique and not state.crowded then actor=candidate end
        if actor then
         local _,actorChar=livingRoot(actor)
         if actorChar and not actorChar:GetAttribute('Downed') and not actor:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actorChar:GetAttribute('Detained') then
@@ -2778,19 +2794,20 @@ local function setupOverlay()
          if hum and hum.Health>0 and roleCandidate(actor,'doctor',counts,own) and now-(state.lastRecovery or -math.huge)>=3 then
           local aimed=(state.nearby==actor and state.aimedAt and now-state.aimedAt<=1.4) or doctorFacing(actor,char,root)
           -- A fleeting visit without aim is not enough to attribute recovery.
-          if aimed or ((state.visits or 0)>=2 and now-(state.firstVisit or now)>=.15) then
+          if aimed or unique or ((state.visits or 0)>=2 and now-(state.firstVisit or now)>=.15) then
            evidence(actor,'doctor',counts,own)
            local hint=inferred[actor]
            if hint and hint.id=='doctor' and hint.character==actorChar and not hint.direct then
             state.lastRecovery=now;state.healer=actor;state.healerCharacter=actorChar;state.healedAt=now;state.audioMatched=false
             hint.doctorRevives=(hint.doctorRevives or 0)+1
             if aimed then hint.doctorAimed=(hint.doctorAimed or 0)+1 end
+            if unique then hint.doctorUnique=(hint.doctorUnique or 0)+1 end
             -- Only independent aimed revives or the role-specific recovery sound
             -- elevate confidence. Repeated generic proximity is not sufficient.
             hint.count=math.max(1,hint.doctorAimed or 0)
             appearance.corroborateDoctor(patient,state,now)
-            local grade=((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3) and 'HIGHLY LIKELY DOCTOR' or (hint.corroborated or hint.count>=2) and 'LIKELY DOCTOR' or 'POSSIBLE DOCTOR'
-            notices:push('doctor-recovery:'..actor.UserId..':'..patient.UserId..':'..tostring(now),grade,notices:name(actor)..' near '..notices:name(patient)..' during recovery ('..hint.doctorRevives..' distinct recoveries; estimated healer).',appearance.roleRGB.doctor or doctorColor)
+            local grade=((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2) and 'HIGHLY LIKELY DOCTOR' or (hint.corroborated or hint.count>=2 or unique) and 'LIKELY DOCTOR' or 'POSSIBLE DOCTOR'
+            notices:push('doctor-recovery:'..actor.UserId..':'..patient.UserId..':'..tostring(now),grade,notices:name(actor)..' near '..notices:name(patient)..' during recovery ('..(unique and tostring(excluded)..' incompatible nearby roles excluded; ' or '')..hint.doctorRevives..' distinct recoveries; estimated healer).',appearance.roleRGB.doctor or doctorColor)
            end
           end
          end
@@ -2854,11 +2871,8 @@ local function setupOverlay()
        local d=(a.pos-state.pos).Magnitude
        if old and old.character==a.character and not old.dead and not old.down and not old.detained and now-old.time<=1.3 then d=math.min(d,(old.pos-prev.pos).Magnitude) end
        if d<=7 then
-        local label,_,known=roleFor(other,counts,own)
-        if other==player then known=own;label=nil end
-        local side=factions[known] or channelEvidence[other.UserId] or (empEvidence[other] and 'mafia')
-        if side=='veil' or side=='dynamic' or known=='witch' then ambiguous=true
-        elseif side=='mafia' or (not known and not side) then
+        local known,side=notices:identity(other,counts,own)
+        if roleCandidate(other,'mafia',counts,own) then
          if actor or other==player then ambiguous=true
          else actor=other;actorChar=a.character;actorKnown=known=='mafia' or side=='mafia' end
         end
@@ -2883,9 +2897,8 @@ local function setupOverlay()
        elseif event.kind=='knife' and (event.victim==victim or (not event.victim and event.position and math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=9)) then knife=true;if event.named then named=true end end
       end
      end
-     local _,_,known=roleFor(p.actor,counts,own)
-     local side=factions[known] or channelEvidence[p.actor.UserId] or (empEvidence[p.actor] and 'mafia')
-     if not named and not shot and (not known or known=='mafia') and (not side or side=='mafia') and (p.known or knife) then
+     local known=notices:identity(p.actor,counts,own)
+     if not named and not shot and roleCandidate(p.actor,'mafia',counts,own) and (p.known or knife) then
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
       if not known and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
@@ -2938,10 +2951,8 @@ local function setupOverlay()
       local actorRoot=shooter:FindFirstChild('HumanoidRootPart')
       if position and actorRoot and actorRoot:IsA('BasePart') and (actorRoot.Position-position).Magnitude<=12 then
        local list=Players:GetPlayers();local counts,own=roleContext(list)
-       local _,_,known=roleFor(plr,counts,own)
-       if plr==player then known=own end
-       local side=factions[known] or channelEvidence[plr.UserId]
-       if (not known or known=='mafia') and (not side or side=='mafia') then
+       local known=notices:identity(plr,counts,own)
+       if roleCandidate(plr,'mafia',counts,own) then
         named=true
         if plr~=player and not known then appearance.stab.roles[plr]={character=shooter} end
         notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'KNIFE WOUND',notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(plr)..'.',appearance.roleRGB.mafia or factionColors.mafia)
@@ -2959,11 +2970,14 @@ local function setupOverlay()
      appearance.stab:signal('shot',root and root:IsA('BasePart') and root.Position or nil,victim)
     end
     if plr==player then return end
+    local counts,own=roleContext(Players:GetPlayers())
     if phase=='Discussion' then
+     if not roleCandidate(plr,'vigilante',counts,own) then return end
      inferred[plr]={id='vigilante',character=shooter,count=1,direct=true}
      weaponEvidence[plr]=nil
      notices:roleToast(plr,'vigilante')
     elseif phase=='Night' then
+     if not roleCandidate(plr,'mafia',counts,own) then return end
      recordWeapon(plr,shooter,'shot')
      local victim=typeof(target)=='Instance' and target:IsA('Model') and Players:GetPlayerFromCharacter(target) or nil
      if victim then notices:push('shot:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'GUNSHOT',notices:name(plr)..' fired towards '..notices:name(victim),factionColors.mafia) end
@@ -3550,7 +3564,11 @@ local function setupOverlay()
     end
    end
    local sampleTime=os.clock()
-   if phase=='Night' then sampleDoorPositions(playerList,sampleTime) else table.clear(doorPositions) end
+   if phase=='Night' then
+    sampleDoorPositions(playerList,sampleTime)
+    -- Establish weapon-based faction membership before evaluating nearby healers.
+    for _,p in ipairs(playerList) do local _,c=livingRoot(p);if p~=player and c and visibleGun(c) and roleCandidate(p,'mafia',disguiseCounts,myRole) then recordWeapon(p,c,'equipped') end end
+   else table.clear(doorPositions) end
    sampleRecoveries(playerList,sampleTime,phase,disguiseCounts,myRole)
    appearance.stab:sample(playerList,sampleTime,phase,disguiseCounts,myRole)
    notices:sampleMirage(playerList,phase,disguiseCounts,myRole)
@@ -3562,7 +3580,7 @@ local function setupOverlay()
      local recovery=recoveryStates[plr]
      local recovered=recovery and recovery.character==char and not recovery.downed and recovery.untilTime>sampleTime
      if char and rootPart and rootPart:IsA('BasePart') and hum and hum.Health>0 and not char:GetAttribute('Dead') and not plr:GetAttribute('Dead') and char:IsDescendantOf(workspace) then
-      local gunOut=phase=='Night' and visibleGun(char)
+      local gunOut=phase=='Night' and visibleGun(char) and roleCandidate(plr,'mafia',disguiseCounts,myRole)
       if gunOut then
        recordWeapon(plr,char,'equipped')
         local target=notices:aimTarget(plr,playerList,150)
@@ -3587,6 +3605,8 @@ local function setupOverlay()
        end
       else notices.guns[plr]=nil;local w=weaponEvidence[plr];if w and w.kind=='equipped' then w.aimTarget=nil;w.aimAt=nil end end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
+      local priorHint=inferred[plr]
+      if priorHint and not priorHint.direct and (priorHint.character~=char or not roleCandidate(plr,priorHint.id,disguiseCounts,myRole)) then inferred[plr]=nil end
       if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color) end
       local weapon=weaponEvidence[plr]
       -- Weapon observations must match the current character and round.
@@ -3603,8 +3623,8 @@ local function setupOverlay()
       elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
        color=factionColors.mafia
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
-       local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
-       local strong=(hint.id=='mirage' and (hint.hauntCount or 0)>=3) or (hint.id=='saboteur' and (hint.lockCount or 0)>=3) or (hint.id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3))
+       local supported=(hint.id=='mirage' and (hint.hauntCount or 0)>=1) or (hint.id=='doctor' and (hint.corroborated==true or (hint.doctorUnique or 0)>=1)) or (hint.id=='saboteur' and (hint.lockCount or 0)>=1 and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
+       local strong=(hint.id=='mirage' and (hint.hauntCount or 0)>=3) or (hint.id=='saboteur' and (hint.lockCount or 0)>=3) or (hint.id=='doctor' and ((hint.doctorAudioCount or 0)>=2 or (hint.doctorAimed or 0)>=3 or (hint.doctorUnique or 0)>=2))
        local prefix=hint.direct and '' or strong and 'HIGHLY LIKELY ' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
