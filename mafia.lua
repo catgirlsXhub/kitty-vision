@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.94: yield meeting cursor ownership to native right-mouse camera drag; retain idle cursor freedom.
 -- V16.93: local spectator roster with automatic updates and client camera target selection.
 -- V16.92: put the experimental Witch Silence toggle directly beneath Player ESP.
 -- V16.91: unified mouse-look camera modes, smooth orbit and explicit authorized spectator selection.
@@ -155,7 +156,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.93',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.94',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -4472,9 +4473,12 @@ do
   if lifecycle.meeting then
    if lifecycle.releaseMeetingCamera then pcall(lifecycle.releaseMeetingCamera) end
    run:BindToRenderStep(meetingStep,Enum.RenderPriority.Last.Value+5,function()
-    if alive and lifecycle.meeting and not guiService.MenuIsOpen and UIS.MouseBehavior~=Enum.MouseBehavior.Default then
-     UIS.MouseBehavior=Enum.MouseBehavior.Default
-    end
+    if not alive or not lifecycle.meeting or guiService.MenuIsOpen then return end
+    -- The native Roblox meeting camera captures the pointer during RMB drag.
+    -- Forcing Default here every frame interrupts that capture and causes stutter.
+    -- Menu / teleport ownership is handled separately by applyCursor.
+    if gui.Enabled or cursorOwner.teleport or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return end
+    if UIS.MouseBehavior~=Enum.MouseBehavior.Default then UIS.MouseBehavior=Enum.MouseBehavior.Default end
    end)
   else run:UnbindFromRenderStep(meetingStep) end
   if gui.Enabled or cursorOwner.teleport then prepareCursor() end
