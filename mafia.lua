@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.01: mark voting ESP as experimental and in testing.
 -- V17.00: native replicated pointing positions, exact target matching, no head-direction vote guesses.
 -- V16.99: Veil-prioritized haunt attribution, forgiving directional history and repeated-effect deduplication.
 -- V16.98: silence speculative stab notifications; retain ESP and opt-in experimental event alerts.
@@ -162,7 +163,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.00',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.01',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -4076,10 +4077,10 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting','Actual pointing direction and available native vote totals.',76)
+ local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — pointing estimates may be inaccurate.',96)
  do
   local b
-  b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
+  b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
    opts.votes=not opts.votes;b.Text='Show Votes'..(opts.votes and ': ON' or ': OFF')
    if opts.votes and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON' end
    sync()
