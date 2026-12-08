@@ -3690,21 +3690,28 @@ local function setupOverlay()
  end
  local function doorActor(position,list,id,counts,own)
   local now=os.clock();local closest,first,second=nil,math.huge,math.huge
+  local closestFacing=false
   for _,plr in ipairs(list) do
    local root,char=livingRoot(plr)
    if root and not char:GetAttribute('Downed') and not plr:GetAttribute('Downed') and not plr:GetAttribute('Detained') and not char:GetAttribute('Detained') and roleCandidate(plr,id,counts,own) then
     local distance=(root.Position-position).Magnitude
+    local head=char:FindFirstChild('Head') or root;if not head:IsA('BasePart') then head=root end
+    local delta=position-head.Position
+    local aimed=distance<=15 and delta.Magnitude>.01 and head.CFrame.LookVector:Dot(delta.Unit)>=.72
     local previous=doorPositions[plr]
     if previous and previous.character==char and now-previous.time<=.85 then
-     distance=math.min(distance,(previous.position-position).Magnitude)
+     local priorDistance=(previous.position-position).Magnitude
+     distance=math.min(distance,priorDistance)
+     local priorDelta=previous.head and position-previous.head
+     if priorDistance<=15 and priorDelta and priorDelta.Magnitude>.01 and previous.look and previous.look:Dot(priorDelta.Unit)>=.72 then aimed=true end
     end
-    if distance<first then second=first;first=distance;closest=plr elseif distance<second then second=distance end
+    if distance<first then second=first;first=distance;closest=plr;closestFacing=aimed elseif distance<second then second=distance end
    end
   end
   -- Both abilities have a configured 15-stud range. Competing unknowns stay ambiguous.
   if not closest or closest==player or first>15 then return nil end
   if second<=15 and not (first<=6 and second-first>=5) then return nil end
-  return closest
+  return closest,second>15,first,closestFacing
  end
  local function sabotageActor(node,position,list,counts,own)
   local now=os.clock();local candidate,n=nil,0
@@ -3729,16 +3736,18 @@ local function setupOverlay()
   if n==1 and candidate~=player then return candidate end
  end
  appearance.janitorActions=setmetatable({},{__mode='k'})
- function appearance.recordJanitor(actor,position,counts,own,kind,sourceKind)
+ function appearance.recordJanitor(actor,position,counts,own,kind,sourceKind,unique,distance,facing)
   if not actor or actor==player or typeof(position)~='Vector3' or not roleCandidate(actor,'janitor',counts,own) then return end
   local root,c=livingRoot(actor)
   if not root or c:GetAttribute('Downed') or actor:GetAttribute('Downed') or c:GetAttribute('Detained') or actor:GetAttribute('Detained') then return end
   local ready,_,phase=readRound();if not ready or phase~='Night' then return end
+  local _,_,known=roleFor(actor,counts,own)
+  if redacted and known~='janitor' then return end
   local now=os.clock();local old=appearance.janitorActions[actor]
   if old and old.character~=c then old=nil end
   local strong=sourceKind=='state' or sourceKind=='cleanup'
   -- A lock change and its audio are the same action, not two independent clues.
-  local matched=old and (now-old.time<2.5 or (now-old.time<3 and (old.position-position).Magnitude<=5))
+  local matched=old and now-old.time<2.5 and (old.position-position).Magnitude<=8
   if matched then
    if strong and not old.strong then old.strong=true;old.strongCount+=1 end
    if sourceKind=='state' then old.state=true elseif sourceKind=='cleanup' then old.cleanup=true else old.audio=true end
@@ -3748,9 +3757,18 @@ local function setupOverlay()
    evidence(actor,'janitor',counts,own)
   end
   local hint=inferred[actor]
+  -- A uniquely attributable lock removal qualifies under the game's Janitor-only unlock rule.
+  -- Audio-only requires the exact unlock sound, close range and facing.
+  local confirm=unique==true and (sourceKind=='state' or (sourceKind=='unlock' and type(distance)=='number' and distance<=6 and facing==true) or (old.state and old.audio))
+  if confirm then
+   if hint and hint.character==c and hint.direct and hint.id~='janitor' then return end
+   inferred[actor]={id='janitor',character=c,count=math.max(1,old.strongCount),direct=true,janitorObserved=true}
+   local object=kind:find('closet',1,true) and 'a closet' or kind:find('locker',1,true) and 'a locker' or kind:find('door',1,true) and 'a door' or 'a locked object'
+   notices:push('role:'..actor.UserId..':janitor:Confirmed','CONFIRMED JANITOR',notices:name(actor)..' unlocked '..object..'.',appearance.roleRGB.janitor or factionColors.town)
+   return
+  end
   if not hint or hint.id~='janitor' or hint.character~=c or hint.direct then return end
-  -- Repeated ordinary unlock sounds alone cannot establish likely Janitor.
-  hint.count=old.strongCount>=2 and old.strongCount or 1
+  hint.count=old.strongCount>=2 and old.strongCount or (unique and strong and 2 or 1)
   if notices.enabled and not matched then
    local grade=hint.count>=2 and 'LIKELY JANITOR' or 'POSSIBLE JANITOR'
    notices:push('janitor-action:'..actor.UserId..':'..tostring(now),grade,notices:name(actor)..' near '..kind..' (estimated actor; '..old.strongCount..' distinct cleanup/lock clues)',appearance.roleRGB.janitor or factionColors.town)
@@ -3793,10 +3811,10 @@ local function setupOverlay()
     local id=current and 'saboteur' or 'janitor'
      if id=='saboteur' and notices:trustVeilTeam(own) then return end
     if current and before==false then notices:noteVeilActivity('saboteur',nil,counts,own) end
-    local actor;if current then actor=sabotageActor(node,position,list,counts,own) else actor=doorActor(position,list,id,counts,own) end
+    local actor,unique,distance,facing;if current then actor=sabotageActor(node,position,list,counts,own) else actor,unique,distance,facing=doorActor(position,list,id,counts,own) end
     if not actor then return end
     if id=='saboteur' and not notices:isVeilMember(actor,counts,own) then return end
-    if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed','state');return end
+    if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,(node.Parent and node.Parent.Name=='Closets' and 'a closet unlocking' or node.Parent and node.Parent.Name=='Lockers' and 'a locker unlocking' or 'a door unlocking'),'state',unique,distance,facing);return end
     local previousAction=actorLocks[actor]
     -- Config cooldown is 3s; allow a small replication tolerance.
     if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
@@ -4115,8 +4133,8 @@ local function setupOverlay()
     if not camera or type(event.maxDistance)~='number' or event.maxDistance<=0 or type(event.volume)~='number' or event.volume<=0 or (event.position-camera.CFrame.Position).Magnitude>=event.maxDistance then return end
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     -- The emitting object can be the door or trap, not the actor. Treat it as proximity evidence.
-    local actor=doorActor(event.position,list,'janitor',counts,own)
-    if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind,cleanupKind=='a cleanup sound' and 'cleanup' or 'unlock') end
+    local actor,unique,distance,facing=doorActor(event.position,list,'janitor',counts,own)
+    if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind,cleanupKind=='a cleanup sound' and 'cleanup' or 'unlock',unique,distance,facing) end
     return
    end
    local asset=tostring(sound.SoundId):match('(%d+)$')
