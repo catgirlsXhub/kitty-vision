@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.58: live public ballot scoreboard, tied leaders, count deltas and lifecycle cleanup.
 -- V16.57: distinguish knife impact from attacker inference; reject stale weapon evidence and unrelated targeted shots.
 -- V16.56: premium switches, notification cards, ESP styling and Doctor recovery evidence.
 -- V16.55: Janitor unlock/cleanup audio clues with shared cooldown and duplicate filtering.
@@ -104,7 +105,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.57',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.58',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1523,95 +1524,108 @@ local function setupOverlay()
  local clueConnection=nil;local clues={};local activeNight=false
  local recoveryStates={} -- recent recovery evidence; proximity is never an exact role confirmation
  local silenceNotes={marked={},selfSilenced=false,serial=0,phase=nil,started=nil,connections={},closed=false}
- -- Pointing is not a ballot. Keep estimates separate from real tally data.
- local voteState={active=false,points={},previous=nil,pending=nil,claims={}}
+ -- Public counts only; never infer voter identities from pointing.
+ local voteState={previous=nil,changes={},counts={},leaders={},rows={},source=nil,phase=nil,signature=nil}
  function voteState:reset()
-  self.active=false;self.previous=nil;self.pending=nil
-  table.clear(self.points);table.clear(self.claims)
+  self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil
+  table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows)
+  if self.layer then self.layer:Destroy();self.layer=nil end
  end
- function voteState:receive(data)
-  if not self.active or not opts.votes or not opts.players or type(data)~='table' then return end
-  local now=os.clock()
-  for key,pos in pairs(data) do
-   local uid=tonumber(key)
-   if uid then
-    if typeof(pos)=='Vector3' then
-     local prior=self.points[uid]
-     if not prior or (prior.position-pos).Magnitude>.05 then
-      self.points[uid]={position=pos,time=now}
-      self.claims[uid]=nil
-     end
-    elseif pos=='r' then
-     self.points[uid]=nil;self.claims[uid]=nil
-    end
+ function voteState:makePanel()
+  if self.layer and self.layer.Parent then return end
+  self.layer=new('ScreenGui',{Name='KittyMafiaPublicVotes',ResetOnSpawn=false,DisplayOrder=99,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},pg)
+  local panel=new('Frame',{AnchorPoint=Vector2.new(1,0),Position=UDim2.new(1,-16,0,84),Size=UDim2.fromOffset(276,128),BackgroundColor3=rgb('FFFFFF'),BorderSizePixel=0},self.layer);round(panel,12)
+  new('UIGradient',{Color=ColorSequence.new(rgb('202936'),rgb('0B0E16')),Rotation=85},panel)
+  new('UIStroke',{Color=rgb('76E3D1'),Transparency=.40,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border},panel)
+  new('TextLabel',{Position=UDim2.fromOffset(12,8),Size=UDim2.new(1,-24,0,14),BackgroundTransparency=1,Text='KITTY / PUBLIC BALLOTS',Font=Enum.Font.GothamBold,TextSize=10,TextColor3=rgb('82E9D9'),TextXAlignment=Enum.TextXAlignment.Left},panel)
+  self.header=new('TextLabel',{Position=UDim2.fromOffset(12,25),Size=UDim2.new(1,-24,0,20),BackgroundTransparency=1,Text='LIVE VOTING',Font=Enum.Font.GothamBold,TextSize=16,TextColor3=rgb('F4F7FF'),TextXAlignment=Enum.TextXAlignment.Left},panel)
+  self.status=new('TextLabel',{Position=UDim2.fromOffset(12,48),Size=UDim2.new(1,-24,0,17),BackgroundTransparency=1,Text='',Font=Enum.Font.GothamMedium,TextSize=11,TextColor3=rgb('A9B9CB'),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},panel)
+  self.list=new('ScrollingFrame',{Position=UDim2.fromOffset(10,72),Size=UDim2.new(1,-20,1,-82),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=rgb('76E3D1')},panel)
+  new('UIListLayout',{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)},self.list)
+  self.panel=panel
+ end
+ function voteState:render(entries,phase,total,top,leaders,source,now)
+  self:makePanel()
+  local sig={phase,source,tostring(total),tostring(top),tostring(leaders)}
+  for _,e in ipairs(entries) do
+   local ch=self.changes[e.uid];local delta=ch and ch.untilAt>now and ch.delta or 0
+   sig[#sig+1]=tostring(e.uid)..':'..e.name..':'..e.count..':'..delta
+  end
+  local key=table.concat(sig,'|');if self.signature==key then return end;self.signature=key
+  self.header.Text=phase=='Voting' and 'LIVE VOTING' or 'DISCUSSION / VOTES'
+  if source=='waiting' then self.status.Text='Waiting for public tally'
+  elseif source=='native' then self.status.Text=tostring(total)..' visible votes | partial display'
+  elseif top==0 then self.status.Text='No target votes recorded'
+  elseif leaders>1 then self.status.Text=tostring(total)..' target votes | '..leaders..'-way tie'
+  else self.status.Text=tostring(total)..' target votes | leader: '..top end
+  self.panel.Size=UDim2.fromOffset(276,82+math.clamp(#entries,1,7)*34)
+  for _,child in ipairs(self.list:GetChildren()) do if child:IsA('Frame') then child:Destroy() end end
+  self.list.CanvasPosition=Vector2.new(0,0)
+  for i,e in ipairs(entries) do
+   local lead=e.count>0 and e.count==top and source=='public'
+   local tint=lead and (leaders>1 and rgb('F2CE79') or rgb('76E3D1')) or rgb('AAB8CE')
+   local row=new('Frame',{Size=UDim2.new(1,-5,0,30),LayoutOrder=i,BackgroundColor3=lead and rgb('243B3D') or rgb('171F2B'),BorderSizePixel=0},self.list);round(row,6)
+   if top>0 and e.count>0 then
+    local bar=new('Frame',{Size=UDim2.new(math.clamp(e.count/top,0,1),0,0,2),Position=UDim2.new(0,0,1,-2),BackgroundColor3=tint,BorderSizePixel=0},row);round(bar,2)
    end
+   new('TextLabel',{Position=UDim2.fromOffset(8,0),Size=UDim2.fromOffset(23,28),BackgroundTransparency=1,Text=tostring(i),TextColor3=tint,Font=Enum.Font.GothamBold,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left},row)
+   new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-110,0,28),BackgroundTransparency=1,Text=e.name,TextColor3=rgb('F3F5FB'),Font=Enum.Font.GothamMedium,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},row)
+   local change=self.changes[e.uid];local delta=change and change.untilAt>now and change.delta or 0
+   new('TextLabel',{Position=UDim2.new(1,-76,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Text=delta~=0 and string.format('%+d',delta) or '',TextColor3=delta>0 and rgb('76E3D1') or rgb('F38A99'),Font=Enum.Font.GothamBold,TextSize=10},row)
+   new('TextLabel',{Position=UDim2.new(1,-42,0,0),Size=UDim2.fromOffset(34,28),BackgroundTransparency=1,Text=tostring(e.count),TextColor3=tint,Font=Enum.Font.GothamBold,TextSize=16,TextXAlignment=Enum.TextXAlignment.Right},row)
   end
  end
- function voteState:tick(enabled,tally,players)
+ function voteState:tick(enabled,tally,players,phase)
   if not enabled then self:reset();return end
-  self.active=true
-  if type(tally)~='table' then self.previous=nil;self.pending=nil;table.clear(self.claims);return end
-  local counts={}
-  for uid,count in pairs(tally) do
-   uid=tonumber(uid);count=tonumber(count)
-   if uid and count and count>=0 and count<math.huge and count%1==0 then counts[uid]=count end
+  local source=type(tally)=='table' and 'public' or 'waiting'
+  local counts={};local entries={};local total,top,leaders=0,0,0
+  if source=='public' then
+   for uid,count in pairs(tally) do
+    uid=tonumber(uid);count=tonumber(count)
+    if uid and uid>0 and uid%1==0 and count and count>=0 and count<math.huge and count%1==0 then counts[uid]=count end
+   end
   end
   local now=os.clock()
-  if self.previous then
-   local changed,delta,target=0,0,nil
-   for uid,count in pairs(counts) do
-    local diff=count-(self.previous[uid] or 0)
-    if diff~=0 then changed+=1;delta=diff;target=uid end
-   end
-   for uid,count in pairs(self.previous) do
-    if count>0 and counts[uid]==nil then changed+=1;delta=-count;target=uid end
-   end
-   if changed>0 then
-    -- If a tally changes again before the correlation window closes, discard ambiguity.
-    local overlapping=self.pending~=nil;self.pending=nil
-    if changed==1 and delta==1 and not overlapping then
-     self.pending={target=target,observed=now,deadline=now+.55}
-    elseif delta<0 or changed>1 then table.clear(self.claims) end
-   end
-  end
-  self.previous=counts
-  local pending=self.pending
-  if not pending or now<pending.deadline then return end
-  self.pending=nil
-  local targetPlayer=Players:GetPlayerByUserId(pending.target)
-  local char=targetPlayer and targetPlayer.Character
-  if not char or char:GetAttribute('Dead') then return end
-  local targetPosition=char:GetPivot().Position
-  local winner=nil
-  for uid,point in pairs(self.points) do
-   if uid~=pending.target and not self.claims[uid] and point.time>=pending.observed-1.0 and point.time<=pending.deadline and (point.position-targetPosition).Magnitude<=1 then
-    local voter=Players:GetPlayerByUserId(uid)
-    local voterChar=voter and voter.Character
-    if voterChar and not voterChar:GetAttribute('Dead') then
-     local ambiguous=false
-     for _,other in ipairs(players) do
-      local oc=other.Character
-      if other~=targetPlayer and oc and not oc:GetAttribute('Dead') and (point.position-oc:GetPivot().Position).Magnitude<=1.5 then ambiguous=true;break end
-     end
-     if not ambiguous then
-      if winner then return end -- two plausible voters: no attribution
-      winner=uid
-     end
+  for _,plr in ipairs(players) do
+   local char=plr.Character
+   if not plr:GetAttribute('Dead') and (not char or not char:GetAttribute('Dead')) then
+    local uid=plr.UserId;local n=counts[uid]
+    if source=='public' then n=n or 0
+    else
+     local billboard=char and char:FindFirstChild('voteBillboard')
+     local text=billboard and billboard:FindFirstChild('Votes')
+     n=text and (text:IsA('TextLabel') or text:IsA('TextButton')) and tonumber(text.Text) or nil
+     if n and n>=0 and n<math.huge and n%1==0 then counts[uid]=n else n=nil end
+    end
+    if n~=nil then
+     local name=plr:GetAttribute('DisguiseName') or (char and char:GetAttribute('DisguiseName'))
+     if type(name)~='string' or name=='' then name=char and char:FindFirstChildOfClass('Humanoid') and char:FindFirstChildOfClass('Humanoid').DisplayName or plr.DisplayName end
+     if plr==player then name=name..' (YOU)' end
+     entries[#entries+1]={uid=uid,name=name,count=n};total+=n;top=math.max(top,n)
     end
    end
   end
-  if winner and winner~=player.UserId then self.claims[winner]=pending.target end
+  if source~='public' and #entries>0 then source='native' end
+  if self.source~=source or self.phase~=phase then self.previous=nil;table.clear(self.changes) end
+  self.source=source;self.phase=phase;table.clear(self.leaders)
+  for _,e in ipairs(entries) do
+   if top>0 and e.count==top then leaders+=1;self.leaders[e.uid]=true end
+   if self.previous and self.previous[e.uid]~=nil and self.previous[e.uid]~=e.count then
+    self.changes[e.uid]={delta=e.count-self.previous[e.uid],untilAt=now+3}
+   end
+   counts[e.uid]=e.count
+  end
+  for uid,ch in pairs(self.changes) do if ch.untilAt<=now or counts[uid]==nil then self.changes[uid]=nil end end
+  self.previous=table.clone(counts);self.counts=counts;self.tied=leaders>1
+  table.sort(entries,function(x,y) if x.count==y.count then return x.uid<y.uid end;return x.count>y.count end)
+  self:render(entries,phase,total,top,leaders,source,now)
  end
  function voteState:label(plr)
-  local targetId=self.claims[plr.UserId]
-  if not targetId then return nil end
-  if targetId==player.UserId then return 'LIKELY VOTED YOU' end
-  local target=Players:GetPlayerByUserId(targetId)
-  if not target then return nil end
-  local name=target:GetAttribute('DisguiseName')
-  if type(name)~='string' or name=='' then name=target.Character and target.Character:GetAttribute('DisguiseName') end
-  if type(name)~='string' or name=='' then return nil end
-  return 'LIKELY VOTED: '..name
+  local n=self.counts[plr.UserId];if n==nil then return nil end
+  local ch=self.changes[plr.UserId]
+  local suffix=ch and string.format(' (%+d)',ch.delta) or ''
+  local lead=self.source=='public' and self.leaders[plr.UserId] and (self.tied and ' | TIED' or ' | LEADER') or ''
+  return string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')..suffix..lead
  end
  local function clearClues()
   table.clear(clues);activeNight=false
@@ -1799,11 +1813,6 @@ local function setupOverlay()
  end
  local function connectRoleSources()
   if not svc then return end
-  if opts.votes then
-   bindRoleSource('votePointing',function()
-    return existingService('pointingService').updateArmPointing:connect(function(data) voteState:receive(data) end)
-   end)
-  end
   bindRoleSource('currentRole',function()
    local sourceEpoch=epoch
    local state=existingService('roleService').role
@@ -2880,14 +2889,14 @@ local function setupOverlay()
     end
    end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
-   -- Individual voter estimates require both pointing and a matching isolated tally change.
+   -- Use only the public tally or visible native vote counters.
    local meetingVotes=nil
    local showMeetingVotes=opts.votes and (phase=='Discussion' or phase=='Voting')
    if showMeetingVotes then
     local ok,tally=pcall(function() return svc.talliedVotes:get() end)
     if ok and type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
    end
-   voteState:tick(showMeetingVotes,meetingVotes,playerList)
+   voteState:tick(showMeetingVotes,meetingVotes,playerList,phase)
    local channelOK=pcall(refreshChannelEvidence)
    if not channelOK then table.clear(channelEvidence) end
    if not redacted then
@@ -2960,20 +2969,8 @@ local function setupOverlay()
       if plr:GetAttribute('WitchSilenced')==true or char:GetAttribute('WitchSilenced')==true or plr:GetAttribute('Silenced')==true or char:GetAttribute('Silenced')==true then silence='explicit'
       elseif restricted[plr.UserId] then silence='possible' end
       if showMeetingVotes then
-       -- Mirror the native voteBillboard created by gameController.onTalliedVotes.
-       local count=meetingVotes and tonumber(meetingVotes[plr.UserId] or meetingVotes[tostring(plr.UserId)]) or nil
-       local nativeVotes=char:FindFirstChild('voteBillboard')
-       local voteText=nativeVotes and nativeVotes:FindFirstChild('Votes')
-       if count==nil and voteText and (voteText:IsA('TextLabel') or voteText:IsA('TextButton')) then
-        count=tonumber(voteText.Text)
-       end
-       if count==nil and meetingVotes then count=0 end
-       if count and count>=0 and count<math.huge then
-        count=math.floor(count)
-        table.insert(parts,string.format('%d %s',count,count==1 and 'VOTE' or 'VOTES'))
-       end
-       local voteHint=voteState:label(plr)
-       if voteHint then table.insert(parts,voteHint) end
+       local voteLabel=voteState:label(plr)
+       if voteLabel then table.insert(parts,voteLabel) end
       end
       local clue=opts.players and clues[plr]
       if clue then table.insert(parts,clue.text) end
@@ -3158,7 +3155,7 @@ local function setupOverlay()
    table.clear(notes.connections)
   end)
  end
- local votesCard=card('ESP','Show Votes','',76)
+ local votesCard=card('ESP','Live public voting','Ranked scoreboard, ties and vote changes.',76)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
@@ -3418,7 +3415,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.57 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.58 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
