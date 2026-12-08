@@ -4338,8 +4338,24 @@ local function setupOverlay()
      end
     end
     if retained>0 then status=string.format('Public status %d | announcements %d',retained,announcements) end
+    -- Local-only diagnostic: chat controls are not proof of another player's silence.
+    if notes.localDiagnostic then
+     local input=game:GetService('TextChatService').ChatInputBarConfiguration
+     local channel=input.TargetTextChannel
+     local channelName=channel and channel.Name or 'None'
+     local inputState=input.Enabled and 'OPEN' or 'BLOCKED'
+     local personal=notes.selfSilenced and 'HEX RECEIVED' or 'No hex notice'
+     local state=string.format('%s | %s | %s',tostring(phase),inputState,personal)
+     if notes.localDiagnostic.Text~=state then
+      notes.localDiagnostic.Text=state
+      print('[Witch Silence Test] '..state..' | channel: '..channelName)
+     end
+    end
     if notes.diagnostic and notes.diagnostic.Text~=status then notes.diagnostic.Text=status end
-   elseif notes.diagnostic and notes.diagnostic.Text~='Experiment off' then notes.diagnostic.Text='Experiment off' end
+   else
+    if notes.diagnostic then notes.diagnostic.Text='Experiment off' end
+    if notes.localDiagnostic then notes.localDiagnostic.Text='Local chat test off' end
+   end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
    -- Use only the public tally or visible native vote counters.
    local meetingVotes=nil
@@ -4570,16 +4586,18 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — round-wide visible status + public announcements.',112)
+  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — public indicators + local chat diagnostics.',138)
   local b
   local function apply(value)
    notes.experimental=value==true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
    b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
    notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
+   if notes.localDiagnostic then notes.localDiagnostic.Text=notes.experimental and 'Waiting for local chat sample...' or 'Local chat test off' end
    if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
   end
   b=button(c,'Witch Silence: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not notes.experimental) end)
   notes.diagnostic=label(c,'Experiment off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
+  notes.localDiagnostic=label(c,'Local chat test off',UDim2.fromOffset(12,109),UDim2.new(1,-24,0,19),'muted',11)
   -- Only public messages received normally by this client can contradict a guess.
   local ok,conn=pcall(function()
    return game:GetService('TextChatService').MessageReceived:Connect(function(msg)
