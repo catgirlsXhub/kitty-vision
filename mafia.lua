@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.07: living Veil role elimination using fresh ability observations and likely-role exclusions.
 -- V17.06: experimental stab confirmation is notification-only; persistent overlay uses Mafia role label.
 -- V17.05: responsive account identity footer, avatar alignment and padded overlay borders.
 -- V17.04: single-candidate Witch Silence experiment; no inactivity or missing-source guesses.
@@ -168,7 +169,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.06',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.07',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1858,7 +1859,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={} end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2722,6 +2723,35 @@ local function setupOverlay()
  -- One shared Bodyguard allowance for the entire standard lobby, not per faction.
  -- A generic faction tag is not an exact role. Never assign a Town Bodyguard
  -- merely because a player has no evil faction evidence.
+ -- A fresh role-specific action may resolve the last compatible living Veil member.
+ -- Capture candidates at the event, not after subsequent deaths. No proximity-only
+ -- or generic death/terror/poison damage event is treated as a role action.
+ function notices:observeVeilAction(id)
+  if RS:GetAttribute('GangWarFamilies') or not opts.players then return end
+  if id~='poisoner' and id~='mirage' then return end
+  local list=Players:GetPlayers();local counts,own=roleContext(list)
+  local candidate,count,alreadyKnown=nil,0,false
+  for _,p in ipairs(list) do
+   local root,c=livingRoot(p)
+   if root and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then
+    local known,side=self:identity(p,counts,own)
+    if side=='veil' then
+     local label,confirmed,likely=self:roleLabel(p,known)
+     if label==id and (confirmed or likely) then alreadyKnown=true
+     elseif not (label and (confirmed or likely)) and (not known or known=='veil') then
+      candidate=p;count+=1
+     end
+    end
+   end
+  end
+  self.veilActions=self.veilActions or {}
+  if not alreadyKnown and count==1 and candidate~=player then
+   self.veilActions[id]={player=candidate,character=candidate.Character}
+  else
+   -- A new ambiguous observation is not evidence for a different actor.
+   self.veilActions[id]=nil
+  end
+ end
  function notices:deduce(list,counts,own)
   table.clear(self.deduced)
   self.deducedSides=self.deducedSides or {};table.clear(self.deducedSides)
@@ -2861,6 +2891,37 @@ local function setupOverlay()
    end
   end
   publish('mafia',groups.mafia,mValid);publish('veil',groups.veil,vValid)
+  -- A living-role deduction is separate from the complete roster slot solver.
+  -- A dead, unresolved member cannot perform a fresh observed role action.
+  if n<=20 then
+   local proposed,conflict={},{}
+   for id,record in pairs(self.veilActions or {}) do
+    local p=record.player
+    local known,side=self:identity(p,counts,own)
+    local hint,confirmed,likely=self:roleLabel(p,known)
+    local competing=false
+    for _,other in ipairs(list) do
+     if other~=p and livingRoot(other) then
+      local otherKnown,otherSide=self:identity(other,counts,own)
+      if otherSide=='veil' then
+       local otherLabel,otherConfirmed,otherLikely=self:roleLabel(other,otherKnown)
+       if otherLabel==id and (otherConfirmed or otherLikely) then competing=true;break end
+      end
+     end
+    end
+    if not veilCaps[id] or p.Parent~=Players or p.Character~=record.character or not livingRoot(p) or side~='veil' or competing or (hint and hint~=id and (confirmed or likely)) then
+     self.veilActions[id]=nil
+    elseif (self.deduced[p] and self.deduced[p]~=id) or (proposed[p] and proposed[p]~=id) then
+     conflict[p]=true
+    else proposed[p]=id end
+   end
+   for p,id in pairs(proposed) do
+    if not conflict[p] then
+     self.deduced[p]=id;self.deducedSides[p]='veil'
+     self:push('deduce:veil:'..p.UserId..':'..id,'ROLE DEDUCTION',self:name(p)..' — likely '..string.upper(id)..' (unique living Veil candidate at ability event)',appearance.roleRGB.veil or factionColors.veil)
+    end
+   end
+  end
  end
  appearance.doctorAudio=setmetatable({},{__mode='k'})
  function appearance.corroborateDoctor(patient,state,now)
@@ -3069,6 +3130,7 @@ local function setupOverlay()
     if not ok or started~=true then return end
     local hauntNames={hauntBreath='Breath',hauntQuake='Quake',hauntStalker='Stalker'}
     if hauntNames[name] then
+     if phase=='Night' then notices:observeVeilAction('mirage') end
      local clue=notices:observeHaunt(phase)
      notices:push('haunt:'..name..':'..math.floor(os.clock()/2),'MIRAGE HAUNT',clue or (hauntNames[name]..' effect received. Attacker unknown.'),factionColors.veil);return
     elseif name=='poisonApplied' then
@@ -3295,6 +3357,7 @@ local function setupOverlay()
    for i=#pending,1,-1 do if now-pending[i].time>30 then table.remove(pending,i) end end
    local pos=o:GetPivot().Position
    if kind=='drop' then
+    notices:observeVeilAction('poisoner')
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local actor,character;local goodCount=0;local ambiguous=false
     for _,p in ipairs(list) do
@@ -3825,7 +3888,7 @@ local function setupOverlay()
       if deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
        table.insert(parts,'MAFIA | LIKELY WITCH');color=factionColors.mafia
-      elseif deduction and deductionSide=='veil' and (not known or known=='veil') and not hint then
+      elseif deduction and deductionSide=='veil' and (not known or known=='veil') and (not hint or (hint.id~=deduction and not hint.direct and hint.count<2 and not (hint.id=='mirage' and (hint.hauntCount or 0)>=1) and not (hint.id=='saboteur' and (hint.lockCount or 0)>=1))) then
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
       elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
