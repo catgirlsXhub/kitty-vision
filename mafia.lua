@@ -1930,7 +1930,8 @@ local function setupOverlay()
   local observed=inferred[plr]
   if not id and observed and observed.direct and observed.character==plr.Character then id=observed.id end
   local weapon=weaponEvidence[plr]
-  if not id and weapon and weapon.character==plr.Character then id='mafia' end
+  if weapon and weapon.character~=plr.Character then weaponEvidence[plr]=nil;weapon=nil end
+  if not id and weapon then id='mafia' end
   if not id and not redacted then
    local name=plr:GetAttribute('DisguiseName')
    if type(name)=='string' and revealedRoles[name] and disguiseCounts[name]==1 then id=revealedRoles[name] end
@@ -2923,7 +2924,7 @@ local function setupOverlay()
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
       if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color) end
       local weapon=weaponEvidence[plr]
-      -- Weapon identity belongs to the player until the round is reset.
+      -- Weapon observations must match the current character and round.
       local hint=opts.players and (not redacted or known=='veil' or role=='VEIL') and inferred[plr]
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
@@ -2934,7 +2935,7 @@ local function setupOverlay()
       elseif deduction and deductionSide=='veil' and (not known or known=='veil') and not hint then
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
-      elseif weapon and not known and not (hint and hint.direct) then
+      elseif weapon and weapon.character==char and not known and not (hint and hint.direct) then
        table.insert(parts,'MAFIA')
        color=factionColors.mafia;effectiveRole='mafia'
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
