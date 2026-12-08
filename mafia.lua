@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.81: restore role-specific day and night guidance alongside individual role summaries.
 -- V16.80: phase-aware cursor ownership, meeting camera handoff and stale mouse-state protection.
 -- V16.79: role-specific encyclopedia summaries and reversible Mirage visual-effect reduction.
 -- V16.78: native orbital camera, freecam, and server-authorized spectator camera tools.
@@ -142,7 +143,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.80',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.81',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3848,7 +3849,21 @@ do
  local function guideText(entry)
   local summary=summaries[entry.id]
   if not summary then return '' end
-  return 'IN-GAME SUMMARY\n'..summary
+  local sections={'IN-GAME SUMMARY\n'..summary}
+  local g=entry.guide
+  local function readable(value)
+   return (value:gsub('{([%w_]+)}',function(action) return action:sub(1,1):upper()..action:sub(2) end))
+  end
+  if type(g)=='table' then
+   if type(g.Day)=='string' and g.Day~='' then
+    local day={'DAY SUMMARY',readable(g.Day)}
+    if type(g.Discussion)=='string' and g.Discussion~='' then day[#day+1]='Discussion: '..readable(g.Discussion) end
+    if type(g.Voting)=='string' and g.Voting~='' then day[#day+1]='Voting: '..readable(g.Voting) end
+    sections[#sections+1]=table.concat(day,'\n')
+   end
+   if type(g.Night)=='string' and g.Night~='' then sections[#sections+1]='NIGHT SUMMARY\n'..readable(g.Night) end
+  end
+  return table.concat(sections,'\n\n')
  end
  local function entryText(entry,classic)
   local desc=classic and entry.classic or entry.description
@@ -3866,7 +3881,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'In-game summary and original role description.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'Role summary, day and night guidance, and original description.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
