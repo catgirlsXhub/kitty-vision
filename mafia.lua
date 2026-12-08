@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.68: distinguish Mafia faction from exact killer role; require stronger weapon actions and guard last-Witch deductions against roster loss.
 -- V16.67: separate Janitor cleanup evidence from ordinary unlock audio, deduplicate correlated observations and improve evidence notices.
 -- V16.66 Prism: visible pointing observations, distinct from native ballots; polished overlay cards.
 -- V16.65: display known Mafia faction labels even when exact role is unavailable; clarify knife wound attribution.
@@ -118,7 +119,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.67',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.68',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1432,7 +1433,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2082,17 +2083,18 @@ local function setupOverlay()
   -- Local team identity and direct action observations are independent of player-list redaction.
   local ownId=(myRole=='witch' or myRole=='mafia') and ownTeamRoles[plr.UserId] or nil
   local teamId=ownId or teamRoles[plr.UserId]
-  local id=teamId or nativeId
+  local id=teamId or (nativeId~='mafia' and nativeId or nil)
   if id=='veil' and nativeId and factions[nativeId]=='veil' then id=nativeId end
   local observed=inferred[plr]
   if not id and observed and observed.direct and observed.character==plr.Character then id=observed.id end
   local weapon=weaponEvidence[plr]
   if weapon and weapon.character~=plr.Character then weaponEvidence[plr]=nil;weapon=nil end
-  if not id and weapon then id='mafia' end
+  -- Equipped weapons and generic faction highlights are not exact role proof.
   if not id and not redacted then
    local name=plr:GetAttribute('DisguiseName')
    if type(name)=='string' and revealedRoles[name] and disguiseCounts[name]==1 then id=revealedRoles[name] end
   end
+  if not id and weapon and (weapon.kind=='shot' or weapon.kind=='aimed') then id='mafia' end
   if id then
    local faction=factions[id]
    if faction=='dynamic' and (teamId=='bodyguard' or nativeId=='bodyguard') then
@@ -2109,7 +2111,7 @@ local function setupOverlay()
    elseif faction=='town' and id=='bodyguard' then name='TOWN | BODYGUARD' end
    return name,id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or factionColors[faction],id
   end
-  if empEvidence[plr] or channelEvidence[plr.UserId]=='mafia' then return 'MAFIA',factionColors.mafia end
+  if nativeId=='mafia' or weapon or empEvidence[plr] or channelEvidence[plr.UserId]=='mafia' then return 'MAFIA FACTION',factionColors.mafia end
   if channelEvidence[plr.UserId]=='veil' then return 'VEIL',factionColors.veil end
   if redacted or not redactionKnown then return nil,nil end
   if hl then local ok,v=pcall(hl.hasType,plr,'revealed');if ok and v then return 'REVEALED',rgb('CF10FF') end end
@@ -2263,7 +2265,7 @@ local function setupOverlay()
  end
  function notices:roleToast(plr,known,roleColor)
   local id,confirmed,likely=self:roleLabel(plr,known)
-  if not self.enabled or not id or not ({vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
+  if not self.enabled or not id or not ({mafia=true,vigilante=true,doctor=true,janitor=true,saboteur=true,witch=true,mirage=true,poisoner=true,harbinger=true,bodyguard=true})[id] then return end
   local grade=confirmed and 'Confirmed' or likely and 'Likely' or 'Possible'
   local color=appearance.roleRGB[id] or (id=='bodyguard' and (roleColor or factionColors.dynamic) or id=='doctor' and doctorColor or id=='vigilante' and vigilanteColor or appearance.roleRGB[factions[id]] or factionColors[factions[id]])
   self:push('role:'..plr.UserId..':'..id..':'..grade,'ROLE EVIDENCE',self:name(plr)..' — '..grade..' '..string.upper(id),color or playerColor)
@@ -2285,6 +2287,13 @@ local function setupOverlay()
   end
   local n=self.roster
   if not n or n<4 or n>50 then return end
+  if #list==n and not self.rosterUsers and not self.rosterChanged then
+   self.rosterUsers={};for _,p in ipairs(list) do self.rosterUsers[p.UserId]=true end
+  end
+  if self.rosterUsers then
+   if #list~=n then self.rosterChanged=true end
+   for _,p in ipairs(list) do if not self.rosterUsers[p.UserId] then self.rosterChanged=true end end
+  end
   local maxGuard=n<=10 and 0 or n<=20 and 1 or 2
   local mafiaCaps,veilCaps
   if n<=6 then mafiaCaps={mafia={1,1},witch={0,0}};veilCaps={saboteur={1,1}}
@@ -2309,7 +2318,7 @@ local function setupOverlay()
    end
    if explicit=='veil' then explicit=nil end
    local weapon=weaponEvidence[plr]
-   if not explicit and weapon and weapon.character==plr.Character and weapon.kind=='shot' then explicit='mafia' end
+   if not explicit and known=='mafia' then explicit='mafia' end
    if plr==player then explicit=own;known=own end
    if explicit=='bodyguard' then
     -- Count confirmed guards exactly once, including Town and unknown affiliation.
@@ -2383,6 +2392,13 @@ local function setupOverlay()
     unique=only
    end
    if not unique then return end
+   if side=='mafia' then
+    -- Never fill a killer slot by elimination. Only a single living Witch candidate is eligible.
+    if unique~='witch' or size~=1 or g.caps.witch[1]~=1 or g.caps.witch[2]~=1 or (g.assigned.witch or 0)~=0 or (g.assigned.mafia or 0)~=g.caps.mafia[2] then return end
+    if self.rosterChanged or not self.rosterUsers or #list~=n then return end
+    local candidate=g.unknown[1]
+    if not candidate or not livingRoot(candidate) or not self.rosterUsers[candidate.UserId] then return end
+   end
    for _,plr in ipairs(g.unknown) do
     if plr~=player then
      self.deduced[plr]=unique;self.deducedSides[plr]=side
@@ -2445,7 +2461,7 @@ local function setupOverlay()
  local function recordWeapon(plr,char,kind)
   if not plr or plr==player or plr.Character~=char then return end
   local old=weaponEvidence[plr]
-  if old and old.character==char and old.kind=='shot' then return end
+  if old and old.character==char and (old.kind=='shot' or kind=='equipped') then return end
   weaponEvidence[plr]={character=char,kind=kind}
  end
  local function visibleGun(char)
@@ -2522,7 +2538,7 @@ local function setupOverlay()
      local side=factions[known] or channelEvidence[p.actor.UserId] or (empEvidence[p.actor] and 'mafia')
      if not named and not shot and (not known or known=='mafia') and (not side or side=='mafia') and (p.known or knife) then
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
-      if not known and not side and knife then self.roles[p.actor]={character=p.character} end
+      if not known and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
       if knife then
        local detail=notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(p.actor)..'.'
@@ -2564,7 +2580,7 @@ local function setupOverlay()
        local side=factions[known] or channelEvidence[plr.UserId]
        if (not known or known=='mafia') and (not side or side=='mafia') then
         named=true
-        if plr~=player and not known and not side then appearance.stab.roles[plr]={character=shooter} end
+        if plr~=player and not known then appearance.stab.roles[plr]={character=shooter} end
         notices:push('knife-pair:'..plr.UserId..':'..victim.UserId..':'..math.floor(os.clock()/2),'KNIFE WOUND',notices:name(victim)..' — knife wound; suspected attacker: '..notices:name(plr)..'.',appearance.roleRGB.mafia or factionColors.mafia)
        end
       end
@@ -3139,13 +3155,27 @@ local function setupOverlay()
       local gunOut=phase=='Night' and visibleGun(char)
       if gunOut then
        recordWeapon(plr,char,'equipped')
+        local target=notices:aimTarget(plr,playerList,150)
+        local arm=char:FindFirstChild('RightUpperArm');local hand=char:FindFirstChild('RightHand');local joint=arm and arm:FindFirstChild('RightShoulder')
+        local tr=target and livingRoot(target) or nil
+        local aimed=false
+        if tr and hand and hand:IsA('BasePart') and joint and joint:IsA('Motor6D') and joint.Part0 then
+         local origin=(joint.Part0.CFrame*joint.C0).Position
+         local av=hand.Position-origin;local tv=tr.Position-origin
+         aimed=av.Magnitude>.25 and tv.Magnitude>1 and av.Unit.Y>-.65 and av.Unit:Dot(tv.Unit)>=.92
+        end
+        local w=weaponEvidence[plr]
+        if w and w.character==char and w.kind=='equipped' then
+         if aimed then
+          if w.aimTarget==target and sampleTime-(w.aimAt or 0)<=1.3 then recordWeapon(plr,char,'aimed') else w.aimTarget=target;w.aimAt=sampleTime end
+         else w.aimTarget=nil;w.aimAt=nil end
+        end
        if notices.enabled and notices.guns[plr]~=char then
         notices.guns[plr]=char
-        local target=notices:aimTarget(plr,playerList,150)
         notices.serialGun=(notices.serialGun or 0)+1
         notices:push('equip:'..plr.UserId..':'..notices.serialGun,'WEAPON DRAWN',notices:name(plr)..' pulled out a gun'..(target and (' towards '..notices:name(target)..' (estimated aim)') or ''),factionColors.mafia)
        end
-      else notices.guns[plr]=nil end
+      else notices.guns[plr]=nil;local w=weaponEvidence[plr];if w and w.kind=='equipped' then w.aimTarget=nil;w.aimAt=nil end end
       local role,color,known=roleFor(plr,disguiseCounts,myRole);local parts={};local effectiveRole=known
       if notices.enabled then notices:veilMember(plr,role,known,color);notices:mafiaMember(plr,role,known,color);notices:roleToast(plr,known,color) end
       local weapon=weaponEvidence[plr]
@@ -3154,23 +3184,23 @@ local function setupOverlay()
       if hint and (hint.character~=char or (known and known~=hint.id and not (known=='veil' and factions[hint.id]=='veil'))) then inferred[plr]=nil;hint=nil end
       local deduction=notices.deduced[plr]
       local deductionSide=notices.deducedSides and notices.deducedSides[plr]
-      if deduction and deductionSide=='mafia' and (not known or known=='mafia') and (color==factionColors.mafia or channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]) then
+      if deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
-       table.insert(parts,deduction=='mafia' and 'MAFIA' or ('MAFIA | LIKELY '..string.upper(deduction)));color=factionColors.mafia
+       table.insert(parts,'MAFIA | LIKELY WITCH');color=factionColors.mafia
       elseif deduction and deductionSide=='veil' and (not known or known=='veil') and not hint then
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
-      elseif weapon and weapon.character==char and not known and not (hint and hint.direct) then
-       table.insert(parts,'MAFIA')
-       color=factionColors.mafia;effectiveRole='mafia'
+      elseif weapon and weapon.character==char and not known and not (hint and hint.direct) and not hint then
+       table.insert(parts,'MAFIA FACTION');color=factionColors.mafia
       elseif hint and (not known or known=='veil') and (not empEvidence[plr] or factions[hint.id]=='mafia') and (not channelEvidence[plr.UserId] or channelEvidence[plr.UserId]==factions[hint.id]) then
        local supported=(hint.id=='doctor' and hint.corroborated==true) or (hint.id=='saboteur' and (known=='veil' or channelEvidence[plr.UserId]=='veil')) or (hint.id=='witch' and (channelEvidence[plr.UserId]=='mafia' or empEvidence[plr]))
        local prefix=hint.direct and '' or ((hint.count>=2 or supported) and 'LIKELY ' or 'POSSIBLE ')
        table.insert(parts,(factions[hint.id]=='veil' and 'VEIL | ' or hint.id=='witch' and 'MAFIA | ' or '')..prefix..string.upper(hint.id))
        color=hint.id=='doctor' and doctorColor or hint.id=='vigilante' and vigilanteColor or factionColors[factions[hint.id]];effectiveRole=hint.id
       elseif role and (opts.players or (hint and known==hint.id)) then table.insert(parts,role)
+       if not known and color==factionColors.mafia and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then table.insert(parts,'POSSIBLE STAB') end
       elseif not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
-       table.insert(parts,'LIKELY MAFIA');color=factionColors.mafia;effectiveRole='mafia'
+       table.insert(parts,'POSSIBLE MAFIA');color=factionColors.mafia;effectiveRole='mafia'
       end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
@@ -3264,7 +3294,7 @@ local function setupOverlay()
   for _,o in ipairs(CS:GetTagged('MedkitPickup')) do medkits[o]=true end
   table.insert(hooks,CS:GetInstanceAddedSignal('MedkitPickup'):Connect(function(o) medkits[o]=true end))
   table.insert(hooks,CS:GetInstanceRemovedSignal('MedkitPickup'):Connect(function(o) medkits[o]=nil;clearMark(o) end))
-  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
+  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
   table.insert(hooks,workspace.ChildRemoved:Connect(function(o) if o.Name=='Map' then stopDoors();table.clear(recoveryStates);clearMarks();local ok,started=pcall(function() return svc.gameStarted:get() end);if not ok or started~=true then clearRoleData() end end end))
   lastResolve=-math.huge
   local elapsed=.5;local busy=false
