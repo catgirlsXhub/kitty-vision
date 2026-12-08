@@ -2129,11 +2129,15 @@ local function setupOverlay()
 
  end
  function voteState:label(plr)
-   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-   if look and look.stable then lines[#lines+1]=(look.held and 'VOTED ' or 'EYEING ')..look.name end
-   if n~=nil then
-    lines[#lines+1]=string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')
-   end
+  local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
+  if look and look.stable then lines[#lines+1]=(look.held and 'VOTED ' or 'EYEING ')..look.name end
+  local estimated=self.phase=='Voting' and (self.guesses[uid] or 0) or 0
+  if n~=nil then
+   lines[#lines+1]=string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')
+   if estimated>0 and estimated~=n then lines[#lines+1]=string.format('%d EST. %s',estimated,estimated==1 and 'VOTE' or 'VOTES') end
+  elseif estimated>0 then
+   lines[#lines+1]=string.format('%d %s (EST.)',estimated,estimated==1 and 'VOTE' or 'VOTES')
+  end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
  local function clearClues()
@@ -4278,7 +4282,7 @@ local function setupOverlay()
    local meetingVotes=nil
    local showMeetingVotes=opts.votes and (phase=='Discussion' or phase=='Voting')
    if showMeetingVotes then
-    if voteState.received then meetingVotes=voteState.public
+    if voteState.received and type(voteState.public)=='table' then meetingVotes=voteState.public
     else
      local ok,tally=pcall(function() return svc.talliedVotes:get() end)
      if ok and type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
@@ -4630,7 +4634,7 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — VOTED labels are pose estimates; totals are native.',96)
+ local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — native totals and marked pose estimates.',96)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
