@@ -4646,24 +4646,22 @@ local function setupOverlay()
   label(c,'Mafia (EXP) label; stab details in notifications.',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,17),'muted',10)
   configHooks.experimentalStab={get=function() return stab.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
  end
- -- Developer-only simulation: never accesses a live control session or sends remote input.
+ -- Local simulation: never accesses a live control session or sends remote input.
  do
   do
-   local studio=game:GetService('RunService'):IsStudio()
-   local c=card('ESP','Auto Puppeteer','Studio-only resistance test; no live auto-input.',138)
+   local c=card('ESP','Auto Puppeteer','Local resistance test; no live auto-input.',138)
    local running=false;local generation=0;local b
-   local result=label(c,studio and 'Ready — no live match actions' or 'Available in Studio playtests only',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,20),'muted',11)
+   local result=label(c,'Ready — no live match actions',UDim2.fromOffset(12,91),UDim2.new(1,-24,0,20),'muted',11)
    local detail=label(c,'Uses the shared grading module',UDim2.fromOffset(12,112),UDim2.new(1,-24,0,17),'muted',10)
    local function stop()
     generation+=1;running=false;b.Text='Run Auto Puppeteer Test'
    end
    b=button(c,'Run Auto Puppeteer Test',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function()
-    if not studio then result.Text='Start a Studio playtest to run this test';return end
     if running then stop();result.Text='Test stopped';return end
     local ok,grader,cfg=pcall(function()
      return require(RS.shared.modules.puppeteerStruggle),require(RS.shared.configurations.perksConfig).perks.iPuppeteer.configs
     end)
-    if not ok or type(grader)~='table' or type(cfg)~='table' then result.Text='Missing Studio grading module or config';return end
+    if not ok or type(grader)~='table' or type(cfg)~='table' then result.Text='Missing grading module or config';return end
     local success,score,reduction,rank=pcall(function()
      local accuracy,seconds=grader.grade(0,cfg)
      return accuracy,seconds,grader.rank(accuracy)
