@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.54: prioritize in-game role guidance, explicit version marker and scaled detail layout.
 -- V16.53: restore every registered configuration setting, retry EMP initialization and verify saved profiles.
 -- V16.52: native phase guidance for all roles; immediate local collision tracking and lifecycle cleanup.
 -- V16.51: role-compatible recovery and lock clues, round-scoped cooldown and duplicate-event rejection.
@@ -65,7 +66,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA EDITION',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.54',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3289,7 +3290,7 @@ do
  local function entryText(entry,classic)
   local desc=classic and entry.classic or entry.description
   local guide=guideText(entry)
-  return desc..(guide~='' and ('\n\n'..guide) or '')
+  return guide~='' and (guide..'\n\nROLE DESCRIPTION\n'..desc) or desc
  end
  local function plain(entry,classic)
   return entry.name..(classic and ' (Classic): ' or ': ')..entryText(entry,classic)
@@ -3302,7 +3303,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'Descriptions and in-game guidance for every phase.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.54 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
@@ -3318,7 +3319,7 @@ do
   local current=nil;local usingClassic=false;local manualCopy=false;local rows={}
   local classicButton
   local function layoutDetail()
-   local width=math.max(100,detail.AbsoluteSize.X)
+   local width=math.max(100,detail.AbsoluteSize.X/math.max(.1,scale.Scale))
    local height=math.max(35,math.ceil(ts:GetTextSize(detail.Text,13,Enum.Font.Gotham,Vector2.new(width,100000)).Y)+18)
    detail.Size=UDim2.new(1,-10,0,height);detailScroll.CanvasSize=UDim2.fromOffset(0,height+4)
   end
@@ -3345,6 +3346,7 @@ do
   button(right,'⧉',UDim2.new(1,-43,0,5),UDim2.fromOffset(34,28),function() if current then copy(current,usingClassic) end end).TextSize=19
   classicButton=button(c,'Classic',UDim2.new(1,-106,0,105),UDim2.fromOffset(94,22),function() if current and current.classic then show(current,not usingClassic) end end);classicButton.Visible=false
   bind(detailScroll:GetPropertyChangedSignal('AbsoluteSize'),layoutDetail)
+  bind(scale:GetPropertyChangedSignal('Scale'),layoutDetail)
   bind(detail.FocusLost,function() if manualCopy and current then show(current,usingClassic) end end)
   for index,e in ipairs(entries) do
    local entry=e
