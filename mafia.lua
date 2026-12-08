@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.57: distinguish knife impact from attacker inference; reject stale weapon evidence and unrelated targeted shots.
 -- V16.56: premium switches, notification cards, ESP styling and Doctor recovery evidence.
 -- V16.55: Janitor unlock/cleanup audio clues with shared cooldown and duplicate filtering.
 -- V16.54: prioritize in-game role guidance, explicit version marker and scaled detail layout.
@@ -103,7 +104,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.56',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.57',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1929,7 +1930,7 @@ local function setupOverlay()
   local observed=inferred[plr]
   if not id and observed and observed.direct and observed.character==plr.Character then id=observed.id end
   local weapon=weaponEvidence[plr]
-  if not id and weapon then id='mafia' end
+  if not id and weapon and weapon.character==plr.Character then id='mafia' end
   if not id and not redacted then
    local name=plr:GetAttribute('DisguiseName')
    if type(name)=='string' and revealedRoles[name] and disguiseCounts[name]==1 then id=revealedRoles[name] end
@@ -2150,7 +2151,7 @@ local function setupOverlay()
    end
    if explicit=='veil' then explicit=nil end
    local weapon=weaponEvidence[plr]
-   if not explicit and weapon and weapon.kind=='shot' then explicit='mafia' end
+   if not explicit and weapon and weapon.character==plr.Character and weapon.kind=='shot' then explicit='mafia' end
    if plr==player then explicit=own;known=own end
    if explicit=='bodyguard' then
     -- Count confirmed guards exactly once, including Town and unknown affiliation.
@@ -2355,7 +2356,7 @@ local function setupOverlay()
      for _,event in ipairs(self.events) do
       if event.time>=p.time-1.4 and event.time<=p.time+1.3 then
        local near=not event.position or math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=35
-       if event.kind=='shot' and (near or event.victim==victim) then shot=true
+       if event.kind=='shot' and (event.victim==victim or (not event.victim and near)) then shot=true
        elseif event.kind=='knife' and event.position and math.min((event.position-p.position).Magnitude,(event.position-p.previousPosition).Magnitude)<=9 then knife=true end
       end
      end
@@ -2365,7 +2366,9 @@ local function setupOverlay()
       -- An unknown actor needs corroborating knife impact; never write confirmed faction data.
       if not known and not side and knife then self.roles[p.actor]={character=p.character} end
       self.serial+=1
-      notices:push('stab-clue:'..self.serial,'LIKELY STAB',notices:name(p.actor)..' may have stabbed '..notices:name(victim)..(knife and ' (knife impact)' or ' (close-range incapacitation)'),appearance.roleRGB.mafia or factionColors.mafia)
+      local title=knife and 'STAB DETECTED' or 'CLOSE-RANGE ATTACK'
+      local detail=knife and ('Knife impact near '..notices:name(victim)..'; likely attacker: '..notices:name(p.actor)) or (notices:name(victim)..' went down near '..notices:name(p.actor)..'; no matching gunshot observed')
+      notices:push('stab-clue:'..self.serial,title,detail,appearance.roleRGB.mafia or factionColors.mafia)
      end
     end
    end
@@ -3414,7 +3417,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.56 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.57 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
