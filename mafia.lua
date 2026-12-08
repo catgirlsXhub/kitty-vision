@@ -1,4 +1,5 @@
 -- Kitty Vision | Mafia Edition - standalone Roblox LocalScript
+-- V16.55: Janitor unlock/cleanup audio clues with shared cooldown and duplicate filtering.
 -- V16.54: prioritize in-game role guidance, explicit version marker and scaled detail layout.
 -- V16.53: restore every registered configuration setting, retry EMP initialization and verify saved profiles.
 -- V16.52: native phase guidance for all roles; immediate local collision tracking and lifecycle cleanup.
@@ -66,7 +67,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'KITTY VISION',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.54',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.55',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1462,6 +1463,7 @@ local function setupOverlay()
  local function clearRoleData()
   table.clear(appearance.stab.samples);table.clear(appearance.stab.pending);table.clear(appearance.stab.events);table.clear(appearance.stab.roles)
   appearance.poisonEpoch=(appearance.poisonEpoch or 0)+1
+  if appearance.janitorActions then table.clear(appearance.janitorActions) end
   table.clear(teamRoles);teamFaction=nil;table.clear(ownTeamRoles);ownTeamRequest.revision+=1;ownTeamRequest.last=-math.huge;ownTeamRequest.busy=false;ownTeamRequest.role=nil;table.clear(nativeRoleState);table.clear(revealedRoles);table.clear(inferred);table.clear(weaponEvidence);table.clear(empEvidence);table.clear(channelEvidence);table.clear(doorPositions);notices:clear(true)
  end
  local function stopDoors()
@@ -2368,6 +2370,22 @@ local function setupOverlay()
   if second<=15 and not (first<=6 and second-first>=5) then return nil end
   return closest
  end
+ appearance.janitorActions=setmetatable({},{__mode='k'})
+ function appearance.recordJanitor(actor,position,counts,own,kind)
+  if not actor or actor==player or not roleCandidate(actor,'janitor',counts,own) then return end
+  local root,c=livingRoot(actor)
+  if not root or c:GetAttribute('Downed') or actor:GetAttribute('Downed') or c:GetAttribute('Detained') or actor:GetAttribute('Detained') then return end
+  local ready,_,phase=readRound();if not ready or phase~='Night' then return end
+  local now=os.clock();local old=appearance.janitorActions[actor]
+  -- State and audio may describe the same cleanup. Count at most once per cooldown.
+  if old and old.character==c and now-old.time<2.5 then return end
+  appearance.janitorActions[actor]={character=c,time=now,position=position}
+  evidence(actor,'janitor',counts,own)
+  local hint=inferred[actor]
+  if notices.enabled and hint and hint.id=='janitor' and hint.character==c then
+   notices:push('janitor-action:'..actor.UserId..':'..tostring(now),'POSSIBLE JANITOR CLEANUP',notices:name(actor)..' near '..kind..' (estimated actor)',appearance.roleRGB.janitor or factionColors.town)
+  end
+ end
  local function refreshDoors()
   local map=workspace:FindFirstChild('Map')
   if not opts.players then stopDoors();return end
@@ -2404,6 +2422,7 @@ local function setupOverlay()
     local list=Players:GetPlayers();local counts,own=roleContext(list)
     local id=current and 'saboteur' or 'janitor'
     local actor=doorActor(position,list,id,counts,own);if not actor then return end
+    if id=='janitor' then appearance.recordJanitor(actor,position,counts,own,'a lock being removed');return end
     local previousAction=actorLocks[actor]
     -- Config cooldown is 3s; allow a small replication tolerance.
     if previousAction and previousAction.id==id and previousAction.character==actor.Character and now-previousAction.time<2.5 then return end
@@ -2631,6 +2650,23 @@ local function setupOverlay()
    local sound,source=event.sound,event.source
    if typeof(sound)~='Instance' or not sound:IsA('Sound') or typeof(source)~='Instance' or typeof(event.position)~='Vector3' then return end
    local name=string.lower(sound.Name)
+   -- Exact identifiers and sound IDs from audioConfig. Do not count normal opening.
+   local cleanupKind=({janitorcleanup='a cleanup sound',doorunlocked='a door unlocking',closetunlocked='a closet unlocking',lockerunlocked='a locker unlocking'})[name]
+   if not cleanupKind then
+    local asset=tostring(sound.SoundId):match('(%d+)$')
+    cleanupKind=({['9120741236']='a cleanup sound',['6091973938']='a door unlocking',['4381793351']='a closet unlocking',['9116323566']='a locker unlocking'})[asset]
+   end
+   if cleanupKind then
+    if type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
+    local ready,_,phase=readRound();if not ready or phase~='Night' then return end
+    local camera=workspace.CurrentCamera
+    if not camera or type(event.maxDistance)~='number' or event.maxDistance<=0 or type(event.volume)~='number' or event.volume<=0 or (event.position-camera.CFrame.Position).Magnitude>=event.maxDistance then return end
+    local list=Players:GetPlayers();local counts,own=roleContext(list)
+    -- The emitting object can be the door or trap, not the actor. Treat it as proximity evidence.
+    local actor=doorActor(event.position,list,'janitor',counts,own)
+    if actor then appearance.recordJanitor(actor,event.position,counts,own,cleanupKind) end
+    return
+   end
    local isShot=name:match('^gunshot%d*$')~=nil or name=='silencergunshot'
    local clue=isShot and 'Gunshot sound' or name:match('^knifehit%d*$') and 'Knife impact sound' or nil
    if not clue or type(event.time)~='number' or math.abs(os.clock()-event.time)>.5 then return end
@@ -3303,7 +3339,7 @@ do
  local function make(tab)
   local entries=encyclopedia[tab]
   table.sort(entries,function(a,b) return a.name:lower()<b.name:lower() end)
-  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.54 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
+  local c=card(tab,tab..' encyclopedia',tab=='Roles' and 'V16.55 | In-game phase summaries and role descriptions.' or 'Search names, descriptions, factions and rarity.',440)
   local search=new('TextBox',{Position=UDim2.fromOffset(12,60),Size=UDim2.new(1,-24,0,31),Text='',PlaceholderText='Search '..tab:lower()..'...',ClearTextOnFocus=false,TextSize=14,Font=Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0},c);round(search,7);paint(search,'BackgroundColor3','raised');paint(search,'TextColor3','ink');paint(search,'PlaceholderColor3','muted')
   new('UIPadding',{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},search)
   local filters=tab=='Roles' and {'All','Town','Mafia','Veil','Neutral','Dynamic'} or {'All','Town','Mafia','Veil','Vaulted'}
