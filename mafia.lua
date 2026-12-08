@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.11: rename visible voting observations to Eyeing; detection unchanged.
 -- V17.10: isolate menu cursor fallback; hide pointer during P mouse release without overriding camera state.
 -- V17.09: hide overhead theme titles and reclaim banner spacing; retain all cosmetic presets.
 -- V17.08: ten selectable ESP cosmetic themes with preview, role palettes, banners, fonts and config persistence.
@@ -172,7 +173,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.10',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.11',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2108,12 +2109,12 @@ local function setupOverlay()
  end
  function voteState:label(plr)
   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-  if look and look.stable then lines[#lines+1]='Pointing at '..look.name end
+  if look and look.stable then lines[#lines+1]='Eyeing '..look.name end
   if n~=nil then
    local ch=self.changes[uid];local suffix=ch and string.format(' (%+d)',ch.delta) or ''
    lines[#lines+1]=string.format('%d %s',n,n==1 and 'vote' or 'votes')..suffix
   elseif self.guesses[uid] then
-   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d pointing',guess)
+   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d eyeing',guess)
   end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
@@ -4207,7 +4208,7 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — pointing estimates may be inaccurate.',96)
+ local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — eyeing estimates may be inaccurate.',96)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
