@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V16.76: explicit idempotent unload; isolate cleanup failures, remove orphan ESP and restore owned game settings.
 -- V16.75: walking noclip collision maintenance and bounded horizontal wall-crossing fallback, independent of flight.
 -- V16.74: remove native ballot popup entirely; retain overhead vote labels only.
 -- V16.73: compact overhead voting observations, separate approximate totals from actual ballots; no Prism graphics.
@@ -74,8 +75,18 @@ local themes={
 }
 local order={'Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
 local theme='Black';local overrides={};local p=table.clone(themes[theme]);local paints={};local strokes={};local connections={};local borderWidth=1;local zoom=1
-local function new(class,props,parent) local o=Instance.new(class);for k,v in pairs(props or {}) do o[k]=v end;o.Parent=parent;return o end
-local function bind(signal,fn) local c=signal:Connect(fn);table.insert(connections,c);return c end
+local lifecycle={closed=false,cleanups={},owned=setmetatable({},{__mode='k'})}
+local function onUnload(fn) table.insert(lifecycle.cleanups,fn) end
+local function new(class,props,parent)
+ assert(not lifecycle.closed,'Kitty Hub X is unloaded')
+ local o=Instance.new(class);lifecycle.owned[o]=true
+ for k,v in pairs(props or {}) do o[k]=v end;o.Parent=parent;return o
+end
+local function bind(signal,fn)
+ local c=signal:Connect(function(...) if not lifecycle.closed then return fn(...) end end)
+ if lifecycle.closed then c:Disconnect() else table.insert(connections,c) end
+ return c
+end
 local function paint(o,prop,role) o[prop]=p[role];table.insert(paints,{o,prop,role}) end
 local function round(o,n) new('UICorner',{CornerRadius=UDim.new(0,n)},o) end
 local function outline(o) local s=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=borderWidth},o);paint(s,'Color','line');table.insert(strokes,s) end
@@ -127,7 +138,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V16.75',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V16.76',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player and medkit overlays'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -136,6 +147,7 @@ local onDisguisesOpened
 local onDisguisesHidden
 local onMenuVisibility
 local alive=true
+local unloadHub
 local cursorOwner={teleport=false,sync=nil}
 local accountIdentityEnabled=false
 local actionToast
@@ -553,7 +565,7 @@ do
  bind(Players.PlayerAdded,function() if listOpen then rebuildList() end end)
  bind(Players.PlayerRemoving,function(plr) if selectedUserId==plr.UserId then selectedUserId=nil end;task.defer(function() if alive then if listOpen then rebuildList() else updateDropdown() end end end) end)
  bind(player.CharacterRemoving,function() if currentAction then clearTrip(currentAction) end end)
- bind(gui.Destroying,function() if currentAction then clearTrip(currentAction) end end)
+ onUnload(function() if currentAction then clearTrip(currentAction) end end)
  bind(UIS.InputBegan,function(input,processed)
   if stopped then return end
   local key=inputKey(input)
@@ -734,15 +746,16 @@ do
    for _,id in ipairs({'speed','fly','noclip','tp'}) do set(id,false) end
    if type(data.fov)=='boolean' then set('fov',data.fov) end
   end}
- gui.Destroying:Connect(function()
-  stopped=true;run:UnbindFromRenderStep(step);restoreFov();restoreSpeed();restoreFly();restoreCollision();sliderDrag=nil;capture=nil
+ onUnload(function()
+  stopped=true;run:UnbindFromRenderStep(step);sliderDrag=nil;capture=nil
+  for _,restore in ipairs({restoreFov,restoreSpeed,restoreFly,restoreCollision}) do pcall(restore) end
  end)
 end
 
 card('Interface','Menu controls','Right Shift opens or closes the menu. Drag the header to move it.',94)
 card('Interface','Scale','Use the permanent footer controls to resize or reset the menu.',86)
 local unloadCard=card('Interface','Unload','Disconnect menu listeners and restore its visual setting.',100)
-button(unloadCard,'Unload Kitty Hub X',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() gui:Destroy() end)
+button(unloadCard,'Unload Kitty Hub X',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,32),function() if unloadHub then unloadHub(true) else gui:Destroy() end end)
 -- Personal collection: use the same read-only observer as DisguisesProvider.
 local RS=game:GetService('ReplicatedStorage')
 -- Optional visual setting for this project's installed client interface.
@@ -898,7 +911,7 @@ do
     if isFlash(source,root) and source.Parent then
      seen[source]=true
      local light=v.boosts[source]
-     if not light or not light.Parent then light=Instance.new(source.ClassName);light.Name='KittyMafiaFlashlightBoost';light.Enabled=false;light.Parent=source.Parent;v.boosts[source]=light end
+     if not light or not light.Parent then light=Instance.new(source.ClassName);lifecycle.owned[light]=true;light.Name='KittyMafiaFlashlightBoost';light.Enabled=false;light.Parent=source.Parent;v.boosts[source]=light end
      if light.Parent~=source.Parent then light.Parent=source.Parent end
      write(light,'Color',source.Color);write(light,'Brightness',math.clamp(source.Brightness*2,0,10));write(light,'Range',math.clamp(source.Range*2,0,60));write(light,'Shadows',source.Shadows)
      if source:IsA('SpotLight') or source:IsA('SurfaceLight') then write(light,'Face',source.Face);write(light,'Angle',math.clamp(source.Angle*1.5,0,120)) end
@@ -936,9 +949,9 @@ do
  configHooks.visualLighting={get=function() return {full=v.full,flash=v.flash} end,apply=function(data)
   if type(data)=='table' then if type(data.full)=='boolean' then setFull(data.full) end;if type(data.flash)=='boolean' then setFlash(data.flash) end end
  end}
- gui.Destroying:Connect(function()
+ onUnload(function()
   if v.connection then v.connection:Disconnect();v.connection=nil end
-  restoreLighting();clearFlash();empAssist.fullbright=false
+  pcall(restoreLighting);pcall(clearFlash);empAssist.fullbright=false
  end)
 end
 local catalogDirty=true
@@ -1713,8 +1726,8 @@ local function setupOverlay()
   if not m.native then return end
   local h=m.native
   if h.Parent then
-   for k,v in pairs(m.nativeOriginal) do
-    if h[k]==m.nativeApplied[k] then h[k]=v end
+   for k,v in pairs(m.nativeOriginal or {}) do
+    pcall(function() if m.nativeApplied and h[k]==m.nativeApplied[k] then h[k]=v end end)
    end
   end
   m.native=nil;m.nativeOriginal=nil;m.nativeApplied=nil
@@ -1730,20 +1743,20 @@ local function setupOverlay()
  end
  local function clearMark(target)
   local m=marks[target];if not m then return end
-  releaseNative(m);if m.highlight then m.highlight:Destroy() end;if m.empMarker then m.empMarker:Destroy() end;m.bill:Destroy();marks[target]=nil
+  marks[target]=nil;pcall(releaseNative,m)
+  for _,key in ipairs({'highlight','empMarker','bill'}) do local obj=m[key];if obj then pcall(function() obj:Destroy() end) end;m[key]=nil end
  end
  local function clearMarks()
   for target in pairs(marks) do clearMark(target) end
  end
  local function stop()
   epoch+=1
-  stopClues();stopDoors();voteState:reset()
-  table.clear(recoveryStates)
-  stopRoleHooks()
-  if tickConnection then tickConnection:Disconnect();tickConnection=nil end
+  if tickConnection then disconnect(tickConnection);tickConnection=nil end
   for _,c in ipairs(hooks) do disconnect(c) end;table.clear(hooks);table.clear(medkits)
-  clearMarks();if overlay then overlay:Destroy();overlay=nil end
-  if worldOverlay then worldOverlay:Destroy();worldOverlay=nil end
+  pcall(stopClues);pcall(stopDoors);pcall(function() voteState:reset() end)
+  table.clear(recoveryStates);pcall(stopRoleHooks)
+  clearMarks();if overlay then pcall(function() overlay:Destroy() end);overlay=nil end
+  if worldOverlay then pcall(function() worldOverlay:Destroy() end);worldOverlay=nil end
   svc=nil;hl=nil;empBus=nil;roleCtrl=nil;ownRoleCache=nil;roleServiceCache=nil;table.clear(roleDiagnostics);resolvingCore=false;resolvingOptional=false;lastError=nil
  end
  local function any() return opts.players or opts.medkits end
@@ -2774,6 +2787,7 @@ local function setupOverlay()
   end
  end
  local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey,voteLabel)
+  if not alive or lifecycle.closed or not overlay or not worldOverlay then return end
   local baseColor=color
   if roleColorKey and appearance.roleRGB[roleColorKey] then color=appearance.roleRGB[roleColorKey] end
   local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
@@ -3228,6 +3242,7 @@ local function setupOverlay()
   for target in pairs(marks) do if not wanted[target] then clearMark(target) end end
  end
  local function sync()
+  if not alive or lifecycle.closed then return end
   if not opts.votes or not opts.players then voteState:reset() end
   if not opts.players and notices.enabled then notices.enabled=false;notices:clear(false);if notices.refreshSetting then notices.refreshSetting() end end
   if not any() then stop();statusText.Text='All overlays off';return end
@@ -3346,7 +3361,7 @@ local function setupOverlay()
     if not (chatBound and roundBound) then task.wait(2) end
    end
   end)
-  bind(gui.Destroying,function()
+  onUnload(function()
    notes.closed=true;table.clear(notes.marked)
    for _,conn in ipairs(notes.connections) do disconnect(conn) end
    table.clear(notes.connections)
@@ -3464,7 +3479,11 @@ local function setupOverlay()
   end
   sync();appearance.refresh()
  end}
- bind(gui.Destroying,function() stop();notices.enabled=false;notices:clear(false);if notices.layer then notices.layer:Destroy();notices.layer=nil;notices.holder=nil end end)
+ onUnload(function()
+  opts.players=false;opts.medkits=false;opts.votes=false;notices.enabled=false
+  pcall(stop);pcall(function() notices:clear(true) end)
+  if notices.layer then pcall(function() notices.layer:Destroy() end);notices.layer=nil;notices.holder=nil end
+ end)
  sync()
 end
 setupOverlay()
@@ -3833,17 +3852,47 @@ do
   if i.KeyCode~=Enum.KeyCode.RightShift or UIS:GetFocusedTextBox() then return end
   if gui.Enabled then gui.Enabled=false else openMenu();fit() end
  end)
- gui.Destroying:Connect(function()
-  cursorOwner.sync=nil;cursorOwner.teleport=false;releaseCursor();cursorLayer:Destroy()
+ onUnload(function()
+  cursorOwner.sync=nil;cursorOwner.teleport=false;pcall(releaseCursor);pcall(function() cursorLayer:Destroy() end)
  end)
  openMenu()
 end
 local cameraConnection
 local function watchCamera() if cameraConnection then cameraConnection:Disconnect() end;local camera=workspace.CurrentCamera;if camera then cameraConnection=camera:GetPropertyChangedSignal('ViewportSize'):Connect(fit) end;fit() end
 bind(workspace:GetPropertyChangedSignal('CurrentCamera'),watchCamera)
-gui.Destroying:Connect(function()
- alive=false;autoEnabled=false;generation+=1;releaseEmpSetting()
- if cameraConnection then disconnect(cameraConnection) end
- for _,group in ipairs({connections,shopSubscriptions,roundSubscriptions,rowConnections,pickerConnections,catalogConnections}) do for _,c in ipairs(group) do disconnect(c) end end
-end)
+unloadHub=function(destroyMenu)
+ if lifecycle.closed then return end
+ lifecycle.closed=true;alive=false;autoEnabled=false;generation+=1
+ -- Explicit teardown before menu destruction, even with deferred Roblox signals.
+ for _,group in ipairs({connections,shopSubscriptions,roundSubscriptions,rowConnections,pickerConnections,catalogConnections}) do
+  for _,c in pairs(group) do disconnect(c) end;table.clear(group)
+ end
+ if cameraConnection then disconnect(cameraConnection);cameraConnection=nil end
+ for _,cleanup in ipairs(lifecycle.cleanups) do
+  local ok,err=pcall(cleanup);if not ok then warn('[Kitty Hub X unload] '..tostring(err)) end
+ end
+ table.clear(lifecycle.cleanups)
+ pcall(releaseEmpSetting)
+ -- Destroy only our own objects, including any created before mark registration failed.
+ for obj in pairs(lifecycle.owned) do
+  if obj~=gui then pcall(function() obj:Destroy() end) end
+ end
+ table.clear(lifecycle.owned)
+ -- Exact-name fallback for orphaned objects from prior versions.
+ local guiNames={KittyOverlayLabel=true,KittyEMPMarker=true,KittySilenceLabel=true,KittyMafiaOverlay=true,KittyMafiaNotifications=true,KittyMafiaPublicVotes=true,KittyMafiaCursorLayer=true}
+ for _,obj in ipairs(pg:GetDescendants()) do
+  if guiNames[obj.Name] and (obj:IsA('BillboardGui') or obj:IsA('ScreenGui') or obj:IsA('Folder')) then pcall(function() obj:Destroy() end) end
+ end
+ for _,obj in ipairs(workspace:GetChildren()) do
+  if obj.Name=='KittyMafiaLocalHighlights' and obj:IsA('Folder') then pcall(function() obj:Destroy() end) end
+ end
+ for _,root in ipairs({player.Character or workspace.CurrentCamera,workspace.CurrentCamera}) do
+  if root then for _,obj in ipairs(root:GetDescendants()) do
+   if obj.Name=='KittyMafiaFlashlightBoost' and obj:IsA('Light') then pcall(function() obj:Destroy() end) end
+  end end
+ end
+ if destroyMenu then pcall(function() gui:Destroy() end) end
+ print('[Kitty Hub X] Unloaded.')
+end
+gui.Destroying:Connect(function() unloadHub(false) end)
 refreshPalette();selectTab('ESP');watchCamera()
