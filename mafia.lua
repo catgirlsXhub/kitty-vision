@@ -2029,11 +2029,11 @@ local function setupOverlay()
     local c=v.char
     local entry=self.pointPositions[uid]
     if entry and entry.character~=c then self.pointPositions[uid]=nil;entry=nil end
-    local target
+    local target,aimPoint
     if entry then
      -- Native pointingService.updateArmPointing is the same world position
      -- used by pointingController to animate the remote arm. 'r' means release.
-     if entry.position then target=pickEndpoint(uid,entry.position) end
+     if entry.position then target=pickEndpoint(uid,entry.position);aimPoint=entry.position end
     else
      -- Before the first native update, use a literal forward arm ray only.
      -- Do not substitute head direction or infer a target from nearby angles.
@@ -2046,7 +2046,7 @@ local function setupOverlay()
       if av.Magnitude>.25 and fore.Magnitude>.1 and angle>.25 and math.abs(av.Unit.Y)<.85 and av.Unit:Dot(fore.Unit)>.90 then
        local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude;ray.FilterDescendantsInstances={c};ray.IgnoreWater=true
        local hit=workspace:Raycast(hand.Position,fore.Unit*120,ray)
-       if hit then for tid,dest in pairs(roster) do if tid~=uid and hit.Instance:IsDescendantOf(dest.char) then target=tid;break end end end
+       if hit then for tid,dest in pairs(roster) do if tid~=uid and hit.Instance:IsDescendantOf(dest.char) then target=tid;aimPoint=hit.Position;break end end end
       end
      end
     end
@@ -2055,8 +2055,13 @@ local function setupOverlay()
      local continuous=old and old.target==target and old.char==c and old.targetChar==dest.char and now-old.last<=1.2
      local since=continuous and old.since or now
      local stable=now-since>=.35
-     local held=now-since>=1.5
-     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,last=now,stable=stable,held=held}
+     -- A steady visible point is an estimated lock, not a submitted ballot.
+      local relativeAim=aimPoint and dest.root.CFrame:PointToObjectSpace(aimPoint) or nil
+      local steady=continuous and relativeAim and old.aimAnchor and (relativeAim-old.aimAnchor).Magnitude<=.35
+      local aimSince=steady and old.aimSince or now
+      local aimAnchor=steady and old.aimAnchor or relativeAim
+      local held=relativeAim~=nil and now-aimSince>=1.5
+     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.name,since=since,last=now,stable=stable,held=held,aimAnchor=aimAnchor,aimSince=aimSince}
      if held then nextCounts[target]=(nextCounts[target] or 0)+1 end
     end
    end
@@ -2114,12 +2119,12 @@ local function setupOverlay()
  end
  function voteState:label(plr)
   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-  if look and look.stable then lines[#lines+1]='Eyeing '..look.name end
+  if look and look.stable then lines[#lines+1]=(look.held and 'Locked on (est.) ' or 'Eyeing ')..look.name end
   if n~=nil then
    local ch=self.changes[uid];local suffix=ch and string.format(' (%+d)',ch.delta) or ''
    lines[#lines+1]=string.format('%d %s',n,n==1 and 'vote' or 'votes')..suffix
   elseif self.guesses[uid] then
-   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d eyeing',guess)
+   local guess=self.guesses[uid];lines[#lines+1]=string.format('%d held aims',guess)
   end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
@@ -4579,7 +4584,7 @@ local function setupOverlay()
   end)
  end
 
- local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — eyeing estimates may be inaccurate.',96)
+ local votesCard=card('ESP','Voting ESP (Experimental)','IN TESTING — visible aim locks; not confirmed ballots.',96)
  do
   local b
   b=button(votesCard,'Show Votes: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,32),function()
