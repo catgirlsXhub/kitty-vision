@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.19: faster auto disguise readiness, retry scheduling and deferred UI refresh.
 -- V17.18: faster visible knife animation sampling and retryable wound correlation for highlighted Mafia.
 -- V17.17: stab confirmation built into Player ESP; remove separate toggle and saved setting.
 -- V17.16: last living Mafia highlight, stable survivor announcement and exact-role distinction.
@@ -180,7 +181,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.18',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.19',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1248,12 +1249,13 @@ local auto=card('Disguises','Auto Choose Disguise','',120)
 local autoButton=button(auto,'Auto Choose: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function()
  autoEnabled=not autoEnabled
  selectionStatus=autoEnabled and 'Waiting for selection phase' or 'Off'
- refreshPicker()
  if autoEnabled then
   startRoundObserver()
-  if allowed and not poolReady and requestPool then requestPool(generation) end
   maybeChoose()
+  if allowed and not attempted and not poolReady and requestPool then requestPool(generation)
+  elseif not allowed and roundConnected and refreshBrowsePool and os.clock()-browseVerifiedAt>5 then refreshBrowsePool(true) end
  end
+ refreshPicker()
 end)
 local prefButton=button(auto,'Preferred: None   v',UDim2.fromOffset(12,76),UDim2.new(1,-24,0,32),function()
  menuOpen=not menuOpen
@@ -1335,16 +1337,20 @@ maybeChoose=function()
  end
  if not candidate then selectionStatus='No matching available disguise; choose manually';refreshPicker();return end
  attempted=true -- at most one submission per allowed phase, including rejection
+ inFlight=true -- reserve before scheduling, preventing competing callbacks
  local phase=generation
  selectionStatus='Selecting '..candidate..'...'
  task.spawn(function()
-  if not alive or generation~=phase then return end
-  if not autoEnabled or not allowed then return end
-  inFlight=true
+  if not alive or generation~=phase or not autoEnabled or not allowed then
+   inFlight=false
+   if alive and generation==phase then attempted=false end
+   if alive and generation~=phase then maybeChoose() end
+   return
+  end
   local ok,accepted=pcall(gameService.pickDisguise,candidate)
   inFlight=false
   if not alive then return end
-  if generation~=phase and (allowed or not accepted) then return end
+  if generation~=phase and (allowed or not accepted) then if allowed then maybeChoose() end;return end
   selectionStatus=ok and accepted and ('Selected: '..candidate) or 'Selection rejected or unavailable; choose manually'
   if not ok or not accepted then warn('[Kitty V16.7 disguise] selection not accepted: '..tostring(accepted)) end
   refreshPicker()
@@ -1739,7 +1745,7 @@ refreshBrowsePool=function(force)
   if normalized then
    browsePool=normalized;browseReady=true;browseVerifiedAt=os.clock();browseState='Equippable list (not ownership)'
   else browseState='Round list not ready' end
-  refreshCatalog();rebuildCollection();refreshPicker()
+  maybeChoose();refreshCatalog();rebuildCollection();refreshPicker()
  end)
 end
 refreshInventory=function(force)
@@ -1792,23 +1798,25 @@ startRoundObserver=function()
   local ok,err=pcall(function()
    gameService=existingService('gameService')
    if not alive then return end
+   local poolFailures=0
    local function refreshPool(phase)
-    if not autoEnabled or poolRequestPhase==phase then return end
+    if not alive or not allowed or generation~=phase or not autoEnabled or attempted or poolRequestPhase==phase then return end
     poolRequestPhase=phase
     poolReady=false;eligible={}
     task.spawn(function()
      if not alive or not allowed or generation~=phase then return end
+     if not autoEnabled or attempted then if poolRequestPhase==phase then poolRequestPhase=nil end;return end
      local success,data=pcall(gameService.getEquippableDisguises)
      if not alive or generation~=phase or not allowed then return end
      local normalized=success and setOf(data) or nil
      eligible=normalized or {};poolReady=normalized~=nil
      serviceStatus=poolReady and 'Round pool ready' or 'Round pool unavailable'
      if poolReady then
-      browsePool=normalized;browseReady=true;browseVerifiedAt=os.clock()
+      poolFailures=0;browsePool=normalized;browseReady=true;browseVerifiedAt=os.clock()
      else
-      poolRequestPhase=nil
+      poolRequestPhase=nil;poolFailures+=1
       warn('[Kitty V16.7 disguise] equippable pool unavailable: '..tostring(success and type(data) or data))
-      task.delay(2,function() if alive and autoEnabled and allowed and generation==phase and not poolReady then refreshPool(phase) end end)
+      task.delay(math.min(2,.35*2^math.min(poolFailures-1,3)),function() if alive and autoEnabled and allowed and generation==phase and not poolReady and not attempted then refreshPool(phase) end end)
      end
      maybeChoose();refreshPicker()
     end)
@@ -1826,12 +1834,14 @@ startRoundObserver=function()
     allowed=nextAllowed;generation+=1;attempted=false;poolReady=false;eligible={}
     if allowed then
      selectionStatus=autoEnabled and 'Waiting for available pool' or 'Off'
-     -- Prioritize the preferred choice only if current taken state is known.
+     poolFailures=0;takenReady=false;taken={}
+     local phase=generation
+     if autoEnabled then task.defer(function() refreshPool(phase) end) end
      local ok,picked=pcall(function() return gameService.pickedDisguises:get() end)
-     if ok then local normalized=setOf(picked);taken=normalized or {};takenReady=normalized~=nil end
+     if not alive or generation~=phase then return end
+     if ok then local normalized=setOf(picked);if normalized then taken=normalized;takenReady=true end end
      maybeChoose()
-     if not attempted then refreshPool(generation) end
-     refreshPicker()
+     task.defer(function() if alive and generation==phase then refreshPicker() end end)
     else
      if not autoEnabled then selectionStatus='Off' end
      refreshPicker()
@@ -1842,7 +1852,9 @@ startRoundObserver=function()
    receivePicked(gameService.pickedDisguises:get())
    receiveAllowed(gameService.canPickDisguise:get())
    roundConnected=true
-   serviceStatus='Round observer connected';refreshPicker();maybeChoose()
+   serviceStatus='Round observer connected';maybeChoose()
+   if autoEnabled and not allowed and refreshBrowsePool and os.clock()-browseVerifiedAt>5 then refreshBrowsePool(true) end
+   refreshPicker()
   end)
   roundStarting=false
   if not ok and alive then
@@ -1912,8 +1924,13 @@ refreshPicker()
 configHooks.disguise={get=function() return {auto=autoEnabled,preferred=preferred} end,apply=function(data)
  if type(data)~='table' then return end
  preferred=type(data.preferred)=='string' and #data.preferred<=160 and data.preferred or nil
- autoEnabled=data.auto==true;selectionStatus=autoEnabled and 'Waiting for selection phase' or 'Off';refreshPicker()
- if autoEnabled then startRoundObserver();if allowed and not poolReady and requestPool then requestPool(generation) end;maybeChoose() end
+ autoEnabled=data.auto==true;selectionStatus=autoEnabled and 'Waiting for selection phase' or 'Off'
+ if autoEnabled then
+  startRoundObserver();maybeChoose()
+  if allowed and not attempted and not poolReady and requestPool then requestPool(generation)
+  elseif not allowed and roundConnected and refreshBrowsePool and os.clock()-browseVerifiedAt>5 then refreshBrowsePool(true) end
+ end
+ refreshPicker()
 end}
 configHooks.emp={get=function() return empEnabled end,apply=function(v)
  if type(v)~='boolean' then return false end
