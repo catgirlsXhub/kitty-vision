@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.18: faster visible knife animation sampling and retryable wound correlation for highlighted Mafia.
 -- V17.17: stab confirmation built into Player ESP; remove separate toggle and saved setting.
 -- V17.16: last living Mafia highlight, stable survivor announcement and exact-role distinction.
 -- V17.15: Witch departure and Mafia/Bodyguard slot reconciliation.
@@ -179,7 +180,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.17',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.18',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3541,66 +3542,65 @@ local function setupOverlay()
   table.clear(self.samples);table.clear(self.pending);table.clear(self.events)
   if self.swings then table.clear(self.swings) end
   if self.animationSeen then table.clear(self.animationSeen) end
+  self.nextScan=nil
  end
  function appearance.stab:sampleKnifeAnimation(list,now)
+  if now<(self.nextScan or 0) then return end
+  self.nextScan=now+.10
   self.swings=self.swings or {}
   self.animationSeen=self.animationSeen or setmetatable({},{__mode='k'})
   local cam=workspace.CurrentCamera
   if not cam then return end
   for _,p in ipairs(list) do
-   local root,c=livingRoot(p)
-   if root and c and Players:GetPlayerFromCharacter(c)==p and not c:GetAttribute('Downed') and not p:GetAttribute('Downed') then
+   local root,ch=livingRoot(p)
+   if p~=player and root and ch and Players:GetPlayerFromCharacter(ch)==p and not ch:GetAttribute('Downed') and not p:GetAttribute('Downed') then
     local _,visible=cam:WorldToViewportPoint(root.Position)
-    if visible or p==player then
-     local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
-     params.FilterDescendantsInstances=player.Character and {player.Character} or {}
-     local hit=workspace:Raycast(cam.CFrame.Position,root.Position-cam.CFrame.Position,params)
-     if p==player or not hit or hit.Instance:IsDescendantOf(c) then
-      local hum=c:FindFirstChildOfClass('Humanoid')
-      local animator=hum and hum:FindFirstChildOfClass('Animator')
-      if animator then
-       for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
-        local anim=track.Animation
-        if anim and anim.AnimationId:match('%d+')=='17433486403' then
-         local prior=self.animationSeen[track]
-         if not prior or track.TimePosition+.12<prior.position then
-          self.swings[p]={character=c,time=now,position=root.Position,used=false}
-         end
-         self.animationSeen[track]={position=track.TimePosition}
+    if visible then
+     local hum=ch:FindFirstChildOfClass('Humanoid')
+     local animator=hum and hum:FindFirstChildOfClass('Animator')
+     if animator then
+      for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
+       local anim=track.Animation
+       if anim and anim.AnimationId:match('%d+')=='17433486403' then
+        local prior=self.animationSeen[track]
+        if not prior or now-prior.seenAt>.25 or track.TimePosition+.12<prior.position then
+         self.swings[p]={character=ch,time=now,position=root.Position,used=false}
         end
+        self.animationSeen[track]={position=track.TimePosition,seenAt=now}
        end
       end
      end
     end
    end
   end
-  for p,s in pairs(self.swings) do if now-s.time>1.5 or p.Character~=s.character then self.swings[p]=nil end end
+  for p,s in pairs(self.swings) do if now-s.time>2.5 or p.Character~=s.character then self.swings[p]=nil end end
  end
  function appearance.stab:sample(list,now,phase,counts,own)
   if phase~='Night' then self:pause();return end
   self:sampleKnifeAnimation(list,now)
   for i=#self.events,1,-1 do
    local e=self.events[i]
-   if now-e.time>2 then table.remove(self.events,i)
-   elseif e.kind=='knifeEffect' and not e.processed and now-e.time>=.35 then
-    e.processed=true
+   if now-e.time>2.2 then table.remove(self.events,i)
+   elseif e.kind=='knifeEffect' and not e.processed and now-e.time>=.45 then
     if e.victim and e.victim.Character==e.victimCharacter and e.position then
      local found,swing,count=nil,nil,0
-     for p,s in pairs(self.swings or {}) do
-      if p~=e.victim and not s.used and p.Character==s.character and s.time>=e.time-1.0 and s.time<=e.time+.35 and (s.position-e.position).Magnitude<=9 then
-       count+=1;found=p;swing=s
-      end
-     end
      local shot=false
      for _,other in ipairs(self.events) do
       if other.kind=='shot' and math.abs(other.time-e.time)<=1 and (other.victim==e.victim or (not other.victim and other.position and (other.position-e.position).Magnitude<=15)) then shot=true;break end
      end
-     if count==1 and found~=player and not shot and (not e.actor or e.actor==found) then
-      local _,side=notices:identity(found,counts,own)
-      local _,color=roleFor(found,counts,own)
-      if side=='mafia' and color==factionColors.mafia and roleCandidate(found,'mafia',counts,own) then
-       swing.used=true
-       self:testConfirm(found,swing.character,e.victim)
+     if shot then e.processed=true
+     else
+      for p,s in pairs(self.swings or {}) do
+       if p~=player and p~=e.victim and not s.used and p.Character==s.character and s.time>=e.time-1.5 and s.time<=e.time+.85 and (s.position-e.position).Magnitude<=11 and (not e.actor or e.actor==p) then
+        local _,side=notices:identity(p,counts,own)
+        local _,color=roleFor(p,counts,own)
+        if side=='mafia' and color==factionColors.mafia and roleCandidate(p,'mafia',counts,own) then
+         count+=1;found=p;swing=s
+        end
+       end
+      end
+      if count==1 and self:testConfirm(found,swing.character,e.victim) then
+       swing.used=true;e.processed=true
       end
      end
     end
@@ -4692,6 +4692,10 @@ local function setupOverlay()
   local tickEpoch=epoch
   tickConnection=Run.Heartbeat:Connect(function(dt)
    if not alive or tickEpoch~=epoch then return end
+   if opts.players and activeNight and os.clock()>=(appearance.stab.nextScan or 0) then
+    local ok=pcall(function() appearance.stab:sampleKnifeAnimation(Players:GetPlayers(),os.clock()) end)
+    if not ok then appearance.stab.nextScan=os.clock()+.25 end
+   end
    elapsed+=dt;if elapsed<(lightweight and .65 or .4) or busy then return end;elapsed=0;busy=true
    local ok,err=pcall(update);busy=false
    if not ok and alive and tickEpoch==epoch then
