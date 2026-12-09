@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.17: stab confirmation built into Player ESP; remove separate toggle and saved setting.
 -- V17.16: last living Mafia highlight, stable survivor announcement and exact-role distinction.
 -- V17.15: Witch departure and Mafia/Bodyguard slot reconciliation.
 -- V17.14: same-night two-survivor Veil action reconciliation, fresh actor priority and poison-cloud evidence.
@@ -178,7 +179,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.16',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.17',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -1938,7 +1939,7 @@ local function setupOverlay()
  local appearance={playerSize=100,medkitSize=100,playerFill=45,medkitFill=45,sliders={},ranges={},drag=nil}
  local factions={mafia='mafia',witch='mafia',harbinger='veil',mirage='veil',poisoner='veil',saboteur='veil',civilian='town',detective='town',doctor='town',detainer='town',judge='town',suppressor='town',vigilante='town',janitor='town',jester='neutral',bodyguard='dynamic',veil='veil'}
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
- appearance.stab={samples={},pending={},events={},roles={},serial=0,experimental=false,testRoles={}}
+ appearance.stab={samples={},pending={},events={},roles={},serial=0,testRoles={}}
  appearance.roleColors={};appearance.roleRGB={};appearance.roleDefaults={mafia='FF3333',veil='FFDD00',vigilante='B66BFF',doctor='429DFF',janitor='44DD77'}
  -- Presentation only. Semantic role/faction evidence never reads the palette.
  appearance.theme='Basic'
@@ -3524,7 +3525,7 @@ local function setupOverlay()
  end
  -- Round-scoped stab observations: actual visible swing plus matching victim impact.
  function appearance.stab:testConfirm(actor,character,victim)
-  if not self.experimental or not actor or actor==player or actor.Character~=character or not victim or actor==victim then return false end
+  if not actor or actor==player or actor.Character~=character or not victim or actor==victim then return false end
   local now=os.clock();local prior=self.testRoles[actor]
   if prior and prior.character==character and prior.victim==victim and now-prior.time<2.5 then return true end
   self.testRoles[actor]={character=character,victim=victim,time=now}
@@ -3533,7 +3534,6 @@ local function setupOverlay()
   return true
  end
  function appearance.stab:signal(kind,position,victim,named,actor)
-  if not self.experimental then return end
   if #self.events>=48 then table.remove(self.events,1) end
   self.events[#self.events+1]={kind=kind,position=position,victim=victim,victimCharacter=victim and victim.Character or nil,time=os.clock(),actor=actor}
  end
@@ -3577,7 +3577,7 @@ local function setupOverlay()
   for p,s in pairs(self.swings) do if now-s.time>1.5 or p.Character~=s.character then self.swings[p]=nil end end
  end
  function appearance.stab:sample(list,now,phase,counts,own)
-  if not self.experimental or phase~='Night' then self:pause();return end
+  if phase~='Night' then self:pause();return end
   self:sampleKnifeAnimation(list,now)
   for i=#self.events,1,-1 do
    local e=self.events[i]
@@ -4579,7 +4579,7 @@ local function setupOverlay()
       elseif not notices:trustMafiaTeam(myRole) and not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
        color=factionColors.mafia;effectiveRole='mafia'
       end
-      local testStab=not notices:trustMafiaTeam(myRole) and appearance.stab.experimental and appearance.stab.testRoles[plr]
+      local testStab=not notices:trustMafiaTeam(myRole) and appearance.stab.testRoles[plr]
       if testStab then
        if testStab.character~=char or not roleCandidate(plr,'mafia',disguiseCounts,myRole) then appearance.stab.testRoles[plr]=nil;testStab=nil
        else
@@ -4760,18 +4760,6 @@ local function setupOverlay()
   end)
   if ok and conn then table.insert(notes.connections,conn) end
   configHooks.experimentalSilence={get=function() return notes.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
- end
- do
-  local stab=appearance.stab
-  local c=card('ESP','Stab Confirmation','',76)
-  local b
-  local function apply(value)
-   stab.experimental=value==true;stab:pause();table.clear(stab.roles);table.clear(stab.testRoles)
-   b.Text='Stab Confirmation: '..(stab.experimental and 'ON' or 'OFF')
-   if stab.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
-  end
-  b=button(c,'Stab Confirmation: OFF',UDim2.fromOffset(12,36),UDim2.new(1,-24,0,32),function() apply(not stab.experimental) end)
-  configHooks.experimentalStab={get=function() return stab.experimental end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
  end
  local notificationCard=card('ESP','Ingame Notifications','',112)
  do
@@ -5024,7 +5012,7 @@ local function setupOverlay()
   sync();appearance.refresh()
  end}
  onUnload(function()
-  opts.players=false;opts.medkits=false;opts.votes=false;notices.enabled=false;appearance.stab.experimental=false;table.clear(appearance.stab.testRoles)
+  opts.players=false;opts.medkits=false;opts.votes=false;notices.enabled=false;table.clear(appearance.stab.testRoles)
   pcall(stop);pcall(function() notices:clear(true) end)
   if notices.layer then pcall(function() notices.layer:Destroy() end);notices.layer=nil;notices.holder=nil end
  end)
