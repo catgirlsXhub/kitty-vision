@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.20: count confirmed stab observations as killer slots and resolve unambiguous Witch deductions.
 -- V17.19: faster auto disguise readiness, retry scheduling and deferred UI refresh.
 -- V17.18: faster visible knife animation sampling and retryable wound correlation for highlighted Mafia.
 -- V17.17: stab confirmation built into Player ESP; remove separate toggle and saved setting.
@@ -181,7 +182,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.19',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.20',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -3154,7 +3155,12 @@ local function setupOverlay()
    if type(name)=='string' and counts[name]==1 and revealedRoles[name] then return revealedRoles[name] end
   end
   local w=weaponEvidence[p]
-  if w and w.character==p.Character and w.kind=='shot' then return 'mafia' end
+  if w and w.character==p.Character and (w.kind=='shot' or w.kind=='aimed') then return 'mafia' end
+  local stab=appearance.stab.testRoles[p]
+  if stab and stab.character==p.Character then
+   local _,side=self:identity(p,counts,own)
+   if side=='mafia' and roleCandidate(p,'mafia',counts,own) then return 'mafia' end
+  end
  end
  function notices:rememberMafiaDeparture(p)
   if not lastRoundStarted then return end
@@ -3287,8 +3293,11 @@ local function setupOverlay()
     if type(name)=='string' and counts[name]==1 then explicit=revealedRoles[name] end
    end
    if explicit=='veil' then explicit=nil end
-   local weapon=weaponEvidence[plr]
-   if not explicit and known=='mafia' then explicit='mafia' end
+   if not explicit then
+    local exact=self:exactMafiaRole(plr,counts,own)
+    if exact=='mafia' or exact=='witch' or exact=='bodyguard' then explicit=exact
+    elseif known=='mafia' then explicit='mafia' end
+   end
    if plr==player then explicit=own;known=own end
    if explicit=='bodyguard' then
     -- Count confirmed guards exactly once, including Town and unknown affiliation.
@@ -3369,7 +3378,25 @@ local function setupOverlay()
     if unique~='witch' or size~=1 or g.caps.witch[1]~=1 or g.caps.witch[2]~=1 or (g.assigned.witch or 0)~=0 or (g.assigned.mafia or 0)~=g.caps.mafia[2] then return end
     -- An unresolved shared Bodyguard slot can make the last red player a Bodyguard,
     -- even if the known killer slots are filled. Do not force a Witch label.
-    if guardRoom>0 then return end
+    if self.witchLeft then return end
+    -- The other faction can also consume every remaining shared guard slot.
+    local guardResolved=guardRoom==0
+    if not guardResolved and next(vValid) then
+     guardResolved=true
+     for option in pairs(vValid) do if (option.bodyguard or 0)~=guardRoom then guardResolved=false;break end end
+    end
+    if not guardResolved then
+     -- If every original player has a resolved role or independent faction,
+     -- the mandatory Witch slot cannot be hidden among unclassified players.
+     guardResolved=true
+     for _,other in ipairs(list) do
+      if other~=g.unknown[1] and other~=player then
+       local id,side=self:identity(other,counts,own)
+       if not id and side~='mafia' and side~='veil' then guardResolved=false;break end
+      elseif other==player and not own then guardResolved=false;break end
+     end
+    end
+    if not guardResolved then return end
     if self.rosterChanged or not self.rosterUsers or #list~=n then return end
     local candidate=g.unknown[1]
     if not candidate or not livingRoot(candidate) or not self.rosterUsers[candidate.UserId] then return end
@@ -3377,7 +3404,9 @@ local function setupOverlay()
    for _,plr in ipairs(g.unknown) do
     if plr~=player and (side~='veil' or self:isVeilMember(plr,counts,own)) then
      self.deduced[plr]=unique;self.deducedSides[plr]=side
-     if unique~='mafia' then
+     if side=='mafia' and unique=='witch' then
+      self:push('deduce:mafia:'..plr.UserId..':witch','WITCH — SLOT DEDUCTION',self:name(plr)..' is the remaining Witch candidate: '..(g.assigned.mafia or 0)..'/'..g.caps.mafia[2]..' killer slots confirmed; Bodyguard ambiguity resolved.',appearance.roleRGB.witch or factionColors.mafia)
+     elseif unique~='mafia' then
       self:push('deduce:'..side..':'..plr.UserId..':'..unique,'ROLE DEDUCTION',self:name(plr)..' — likely '..string.upper(unique)..' ('..string.upper(side)..' remaining slot; '..n..' player roster)',appearance.roleRGB[side] or factionColors[side])
      end
     end
@@ -4579,7 +4608,7 @@ local function setupOverlay()
        table.insert(parts,deduction=='bodyguard' and 'MAFIA | LIKELY BODYGUARD' or 'LIKELY MAFIA');color=factionColors.mafia
       elseif not notices:trustMafiaTeam(myRole) and deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
-       table.insert(parts,'MAFIA | LIKELY WITCH');color=factionColors.mafia
+       table.insert(parts,'WITCH');color=factionColors.mafia
       elseif not notices:trustVeilTeam(myRole) and deduction and deductionSide=='veil' and notices:isVeilMember(plr,disguiseCounts,myRole) and (not known or known=='veil') and (not hint or (hint.id~=deduction and not hint.direct and hint.count<2 and not (hint.id=='mirage' and (hint.hauntCount or 0)>=1) and not (hint.id=='saboteur' and (hint.lockCount or 0)>=1))) then
        effectiveRole=deduction
        table.insert(parts,'VEIL | LIKELY '..string.upper(deduction));color=factionColors.veil
