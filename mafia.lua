@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.22: avoid Witch slot guesses for five highlighted Mafia members and use explicit silence status checks.
 -- V17.21: ground-safe Doctor Heal Return and latency-aware recovery confirmation.
 -- V17.20: count confirmed stab observations as killer slots and resolve unambiguous Witch deductions.
 -- V17.19: faster auto disguise readiness, retry scheduling and deferred UI refresh.
@@ -183,7 +184,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.21',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.22',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2037,7 +2038,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -3309,7 +3310,7 @@ local function setupOverlay()
   elseif n<=20 then mafiaCaps={mafia={3,3},witch={1,1}};veilCaps={harbinger={1,1},poisoner={1,1},saboteur={1,1},mirage={1,1}}
   else mafiaCaps={mafia={8,8},witch={2,2}};veilCaps={saboteur={0,4}} end
   local groups={mafia={assigned={},unknown={},caps=mafiaCaps},veil={assigned={},unknown={},caps=veilCaps}}
-  local confirmedGuards=0
+  local confirmedGuards,mafiaHighlighted,mafiaGuards=0,0,0
   for _,plr in ipairs(list) do
    local label,color,known=roleFor(plr,counts,own)
    local uid=plr.UserId
@@ -3329,6 +3330,8 @@ local function setupOverlay()
     elseif known=='mafia' then explicit='mafia' end
    end
    if plr==player then explicit=own;known=own end
+   local mafiaMember=(plr==player and (factions[own]=='mafia' or (own=='bodyguard' and teamFaction=='mafia'))) or (plr~=player and (color==factionColors.mafia or factions[explicit]=='mafia'))
+   if mafiaMember then mafiaHighlighted+=1;if explicit=='bodyguard' then mafiaGuards+=1 end end
    if explicit=='bodyguard' then
     -- Count confirmed guards exactly once, including Town and unknown affiliation.
     confirmedGuards+=1
@@ -3351,6 +3354,7 @@ local function setupOverlay()
     end
    end
   end
+  self.mafiaHighlightPeak=math.max(self.mafiaHighlightPeak or 0,mafiaHighlighted)
   if confirmedGuards>maxGuard then return end
   local guardRoom=maxGuard-confirmedGuards
   -- Enumerate role-count combinations, not player permutations. At most four
@@ -3406,27 +3410,9 @@ local function setupOverlay()
    if side=='mafia' then
     -- Never fill a killer slot by elimination. Only a single living Witch candidate is eligible.
     if unique~='witch' or size~=1 or g.caps.witch[1]~=1 or g.caps.witch[2]~=1 or (g.assigned.witch or 0)~=0 or (g.assigned.mafia or 0)~=g.caps.mafia[2] then return end
-    -- An unresolved shared Bodyguard slot can make the last red player a Bodyguard,
-    -- even if the known killer slots are filled. Do not force a Witch label.
-    if self.witchLeft then return end
-    -- The other faction can also consume every remaining shared guard slot.
-    local guardResolved=guardRoom==0
-    if not guardResolved and next(vValid) then
-     guardResolved=true
-     for option in pairs(vValid) do if (option.bodyguard or 0)~=guardRoom then guardResolved=false;break end end
-    end
-    if not guardResolved then
-     -- If every original player has a resolved role or independent faction,
-     -- the mandatory Witch slot cannot be hidden among unclassified players.
-     guardResolved=true
-     for _,other in ipairs(list) do
-      if other~=g.unknown[1] and other~=player then
-       local id,side=self:identity(other,counts,own)
-       if not id and side~='mafia' and side~='veil' then guardResolved=false;break end
-      elseif other==player and not own then guardResolved=false;break end
-     end
-    end
-    if not guardResolved then return end
+    -- Only deduce from the baseline-sized observed Mafia group.
+    if self.witchLeft or mafiaHighlighted>=5 or (self.mafiaHighlightPeak or 0)>=5 or mafiaGuards>0 then return end
+    if mafiaHighlighted~=g.caps.mafia[2]+g.caps.witch[2] then return end
     if self.rosterChanged or not self.rosterUsers or #list~=n then return end
     local candidate=g.unknown[1]
     if not candidate or not livingRoot(candidate) or not self.rosterUsers[candidate.UserId] then return end
@@ -3435,7 +3421,7 @@ local function setupOverlay()
     if plr~=player and (side~='veil' or self:isVeilMember(plr,counts,own)) then
      self.deduced[plr]=unique;self.deducedSides[plr]=side
      if side=='mafia' and unique=='witch' then
-      self:push('deduce:mafia:'..plr.UserId..':witch','WITCH — SLOT DEDUCTION',self:name(plr)..' is the remaining Witch candidate: '..(g.assigned.mafia or 0)..'/'..g.caps.mafia[2]..' killer slots confirmed; Bodyguard ambiguity resolved.',appearance.roleRGB.witch or factionColors.mafia)
+      self:push('deduce:mafia:'..plr.UserId..':witch','WITCH — SLOT DEDUCTION',self:name(plr)..' is the remaining Witch candidate: '..(g.assigned.mafia or 0)..'/'..g.caps.mafia[2]..' killer slots confirmed; baseline-sized observed Mafia group (deduction, not observed hex).',appearance.roleRGB.witch or factionColors.mafia)
      elseif unique~='mafia' then
       self:push('deduce:'..side..':'..plr.UserId..':'..unique,'ROLE DEDUCTION',self:name(plr)..' — likely '..string.upper(unique)..' ('..string.upper(side)..' remaining slot; '..n..' player roster)',appearance.roleRGB[side] or factionColors[side])
      end
@@ -4431,8 +4417,24 @@ local function setupOverlay()
      end
      return false
     end
+    local function explicitSilenceStatus(p,ch)
+     local function named(name) local k=name:lower():gsub('[%s_%-]','');return k=='witchsilenced' or k=='silenced' or k=='iswitchsilenced' or k=='issilenced' end
+     local function active(obj)
+      for key,value in pairs(obj:GetAttributes()) do if named(key) and value==true then return true end end
+      for _,tag in ipairs(CS:GetTags(obj)) do if named(tag) then return true end end
+      for _,child in ipairs(obj:GetChildren()) do
+       if child:IsA('BoolValue') and named(child.Name) and child.Value==true then return true end
+       if child:IsA('Folder') and (child.Name=='Status' or child.Name=='Statuses' or child.Name=='Effects') then
+        for _,value in ipairs(child:GetChildren()) do if value:IsA('BoolValue') and named(value.Name) and value.Value==true then return true end end
+       end
+      end
+      return false
+     end
+     local hum=ch:FindFirstChildOfClass('Humanoid')
+     return active(p) or active(ch) or (hum and active(hum)) or false
+    end
     local selected,kind=nil,nil
-    local status='Watching for visible silence...'
+    local status='Watching for explicit silence status...'
     -- Retain explicit visible observations across phases, not inactivity.
     if phase=='Night' or phase=='Day' or phase=='Discussion' or phase=='Voting' then
      for _,p in ipairs(playerList) do
@@ -4443,7 +4445,8 @@ local function setupOverlay()
        if not mark or not mark.checkedAt or now-mark.checkedAt>=.45 then
         mark=mark or {character=ch}
         mark.checkedAt=now
-        if visibleSilenceMarker(ch) then mark.confirmed=true;mark.source='visible' end
+        if explicitSilenceStatus(p,ch) then mark.confirmed=true;mark.source='status'
+        elseif visibleSilenceMarker(ch) then mark.confirmed=true;mark.source='visible' end
         notes.marked[uid]=mark
        end
       else notes.marked[uid]=nil end
@@ -4528,15 +4531,15 @@ local function setupOverlay()
       else status='Voting | no unique evidence' end
      else status='Voting | your own silence confirmed' end
     end
-    local retained,announcements=0,0
+    local retained,announcements,statusFlags=0,0,0
     for _,p in ipairs(playerList) do
      local mark=notes.marked[p.UserId]
      if p~=player and mark and mark.confirmed and mark.character==p.Character and eligible(p,p.Character) then
       experimental[p.UserId]='explicit';retained+=1
-      if mark.source=='announcement' then announcements+=1 end
+      if mark.source=='announcement' then announcements+=1 elseif mark.source=='status' then statusFlags+=1 end
      end
     end
-    if retained>0 then status=string.format('Public status %d | announcements %d',retained,announcements) end
+    if retained>0 then status=string.format('Silenced %d | status %d | messages %d',retained,statusFlags,announcements) end
     -- Local-only diagnostic: chat controls are not proof of another player's silence.
     if notes.localDiagnostic then
      local input=game:GetService('TextChatService').ChatInputBarConfiguration
@@ -4789,7 +4792,7 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — native overhead UI + chat message checks.',138)
+  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — explicit status + native overhead checks.',138)
   local b
   local function apply(value)
    notes.experimental=value==true;table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
