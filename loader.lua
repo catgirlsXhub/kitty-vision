@@ -1,17 +1,28 @@
 -- Kitty Hub X universal edition loader
--- Existing Orona script.lua is unchanged; Mafia is stored in mafia.lua.
--- Unknown/ambiguous experiences are deliberately not loaded.
+-- Violence District (Orona) = script.lua; Mafia = mafia.lua.
+-- Never default to an unrelated edition.
 local BASE = "https://raw.githubusercontent.com/catgirlsXhub/kitty-vision/main/"
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
 
--- Optional exact universe ID routing. Add verified numeric game.GameId values here
--- to support instant detection in lobbies with no active map.
-local universes = {
-    -- [123456789] = "mafia",
-    -- [987654321] = "orona",
-}
+-- Populate with verified IDs from your own experiences.
+local universes = {}
+local places = {}
 local files = {mafia = "mafia.lua", orona = "script.lua"}
+
+local function normalize(value)
+    if type(value) ~= "string" then return "" end
+    return value:lower():gsub("[^%w]", "")
+end
+
+local function configuredEdition(value)
+    local name = normalize(value)
+    if name == "mafia" then return "mafia" end
+    if name == "orona" or name == "violencedistrict" then return "orona" end
+    return nil
+end
 
 local function path(root, ...)
     for _, name in ipairs({...}) do
@@ -21,64 +32,123 @@ local function path(root, ...)
     return root
 end
 
+local function childAny(root, ...)
+    if not root then return nil end
+    for _, name in ipairs({...}) do
+        local item = root:FindFirstChild(name)
+        if item then return item end
+    end
+    return nil
+end
+
+local placeTitle = nil
+local titleLookupDone = false
 local function detect()
-    local exact = universes[game.GameId]
-    if exact and files[exact] then return exact end
+    local exact = places[game.PlaceId] or universes[game.GameId]
+    if files[exact] then return exact, "registered ID" end
+
+    -- Optional developer-owned marker, available even in an empty lobby.
+    local explicit = configuredEdition(ReplicatedStorage:GetAttribute("KittyHubEdition"))
+    if explicit then return explicit, "experience configuration" end
 
     local mafia = path(ReplicatedStorage, "client", "controllers", "roleController", "roles", "witch")
         and path(ReplicatedStorage, "client", "controllers", "chatController")
         and path(ReplicatedStorage, "shared", "configurations", "roles")
         and path(ReplicatedStorage, "shared", "configurations", "messagesConfig")
 
-    local map = Workspace:FindFirstChild("Map")
-    local generators = path(map, "newGenerators") or path(map, "resources", "Generators")
-    local pallets = path(map, "Pallets") or path(map, "resources", "Pallets")
-    local windows = path(map, "resources", "Windows")
-    local gates = path(map, "ESCAPEGATE")
+    local map = childAny(Workspace, "Map", "map")
+    local resources = childAny(map, "resources", "Resources")
+    local generators = childAny(map, "newGenerators", "NewGenerators", "Generators", "generators")
+        or childAny(resources, "Generators", "generators")
+    local pallets = childAny(map, "Pallets", "pallets")
+        or childAny(resources, "Pallets", "pallets")
+    local windows = childAny(resources, "Windows", "windows")
+        or childAny(map, "Windows", "windows")
+    local gates = childAny(map, "ESCAPEGATE", "EscapeGate", "ExitGates")
     local markers = 0
     if generators then markers += 1 end
     if pallets then markers += 1 end
     if windows then markers += 1 end
     if gates then markers += 1 end
-    local orona = markers >= 2
 
-    if mafia and not orona then return "mafia" end
-    if orona and not mafia then return "orona" end
-    return nil
+    local player = Players.LocalPlayer
+    local gui = player and player:FindFirstChild("PlayerGui")
+    local nativeAction = ReplicatedStorage:FindFirstChild("OronaSkillCheckAction")
+        or (gui and gui:FindFirstChild("OronaSkillCheckAction"))
+    local skillGui = gui and gui:FindFirstChild("SkillCheckPromptGui")
+    local orona = markers >= 2 or nativeAction ~= nil
+        or (skillGui ~= nil and markers >= 1)
+
+    if mafia and orona then return nil, "conflicting signatures" end
+    if mafia then return "mafia", "Mafia modules" end
+    if orona then return "orona", "Violence District signatures" end
+
+    -- Exact known Violence District titles can identify a lobby before the map exists.
+    -- Do not use broad substring matching or generic names such as Mafia.
+    local title = normalize(placeTitle)
+    if title == "violencedistrict" or title == "orona"
+        or title == "violencedistrictinspired" or title == "violencedistrictinspiredgame" then
+        return "orona", "experience title"
+    end
+    return nil, titleLookupDone and "waiting for game signatures" or "checking experience"
 end
 
 if not game:IsLoaded() then game.Loaded:Wait() end
-local edition
-local deadline = os.clock() + 10
-repeat
-    edition = detect()
-    if not edition then task.wait(0.25) end
-until edition or os.clock() >= deadline
-
-if not edition then
-    warn(("[Kitty Hub X] Unsupported or not-yet-identifiable experience. GameId=%s PlaceId=%s. No edition loaded."):format(tostring(game.GameId), tostring(game.PlaceId)))
-    return
-end
-
-local ok, source = pcall(function()
-    local url = BASE .. files[edition]
-    -- Mafia only: avoid stale cached source when a new release is available.
-    if edition == "mafia" then
-        url = url .. "?kv=" .. tostring(os.time())
-    end
-    return game:HttpGet(url)
+task.spawn(function()
+    local ok, info = pcall(function()
+        return MarketplaceService:GetProductInfo(game.PlaceId, Enum.InfoType.Asset)
+    end)
+    if ok and type(info) == "table" then placeTitle = info.Name end
+    titleLookupDone = true
 end)
-if not ok or type(source) ~= "string" or source == "" then
-    warn("[Kitty Hub X] Could not fetch " .. edition .. ": " .. tostring(source))
+
+print(("[Kitty Hub X] Checking GameId=%s PlaceId=%s"):format(tostring(game.GameId), tostring(game.PlaceId)))
+local edition, reason
+local nextNotice = os.clock() + 10
+-- Keep listening through lobby/intermission instead of silently abandoning startup.
+repeat
+    edition, reason = detect()
+    if not edition then
+        if os.clock() >= nextNotice then
+            warn(("[Kitty Hub X] %s. GameId=%s PlaceId=%s Title=%s; still waiting.")
+                :format(reason, tostring(game.GameId), tostring(game.PlaceId), tostring(placeTitle or "unknown")))
+            nextNotice = os.clock() + 60
+        end
+        task.wait(1)
+    end
+until edition
+
+local label = edition == "orona" and "Violence District" or "Mafia"
+print(("[Kitty Hub X] Detected %s edition (%s)."):format(label, reason))
+
+local source, lastError
+for attempt = 1, 3 do
+    local ok, result = pcall(function()
+        return game:HttpGet(BASE .. files[edition] .. "?kv=" .. tostring(os.time()) .. "-" .. tostring(attempt))
+    end)
+    if ok and type(result) == "string" and result:match("%S") then
+        source = result
+        break
+    end
+    lastError = result
+    if attempt < 3 then task.wait(attempt) end
+end
+if not source then
+    warn("[Kitty Hub X] Could not fetch " .. label .. ": " .. tostring(lastError))
     return
 end
-local chunk, err = loadstring(source)
-if not chunk then
-    warn("[Kitty Hub X] Could not compile " .. edition .. ": " .. tostring(err))
+
+local compiled, chunk, err = pcall(loadstring, source)
+if not compiled or type(chunk) ~= "function" then
+    warn("[Kitty Hub X] Could not compile " .. label .. ": " .. tostring(err or chunk))
     return
 end
-print("[Kitty Hub X] Detected " .. edition .. " edition.")
-local ran, runtimeError = pcall(chunk)
+
+local ran, runtimeError = xpcall(chunk, function(message)
+    return debug.traceback(tostring(message), 2)
+end)
 if not ran then
-    warn("[Kitty Hub X] " .. edition .. " failed: " .. tostring(runtimeError))
+    warn("[Kitty Hub X] " .. label .. " failed: " .. tostring(runtimeError))
+else
+    print("[Kitty Hub X] " .. label .. " edition initialized.")
 end
