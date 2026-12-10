@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.21: ground-safe Doctor Heal Return and latency-aware recovery confirmation.
 -- V17.20: count confirmed stab observations as killer slots and resolve unambiguous Witch deductions.
 -- V17.19: faster auto disguise readiness, retry scheduling and deferred UI refresh.
 -- V17.18: faster visible knife animation sampling and retryable wound correlation for highlighted Mafia.
@@ -182,7 +183,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.20',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.21',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -503,13 +504,40 @@ do
     if type(fn)~='function' or type(ctrl.setTargetCharacter)~='function' then return 'Native action unavailable.' end
     if stopped or not alive or currentAction~=trip or player.Character~=c then return 'Cancelled.' end
     local fresh,rootPart=getTarget(target,role=='doctor');if fresh~=tc then return 'Target changed.' end
-    local offset=role=='doctor' and Vector3.new(0,-3.4,0) or (-rootPart.CFrame.LookVector*2.5)
-    trip.moved=true;c:PivotTo(CFrame.new(rootPart.Position+offset)*(trip.origin-trip.origin.Position));r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
-    task.wait(role=='mafia' and .18 or .12)
+    local destination
+    if role=='doctor' then
+     local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude
+     params.FilterDescendantsInstances={c,tc};params.IgnoreWater=true;params.RespectCanCollide=true
+     local base=tc:GetPivot().Position
+     local delta=Vector3.new(r.Position.X-base.X,0,r.Position.Z-base.Z)
+     local side=delta.Magnitude>.1 and delta.Unit or Vector3.xAxis
+     local clearance=math.max(2.5,h.HipHeight+r.Size.Y/2)+.1
+     for _,dir in ipairs({side,Vector3.new(-side.Z,0,side.X),Vector3.new(side.Z,0,-side.X),-side}) do
+      local pos=base+dir*2.6
+      local floor=workspace:Raycast(pos+Vector3.yAxis*4,Vector3.new(0,-10,0),params)
+      if floor and floor.Normal.Y>.6 then
+       local stand=floor.Position+Vector3.yAxis*clearance
+       local obstruction=workspace:Raycast(base+Vector3.yAxis,stand-base-Vector3.yAxis,params)
+       if not obstruction and (stand-base).Magnitude<6.5 then destination=CFrame.lookAt(stand,Vector3.new(base.X,stand.Y,base.Z));break end
+      end
+     end
+     if not destination then return 'No safe position within heal range.' end
+    else
+     destination=CFrame.new(rootPart.Position-rootPart.CFrame.LookVector*2.5)*(trip.origin-trip.origin.Position)
+    end
+    trip.moved=true;c:PivotTo(destination);r.AssemblyLinearVelocity=Vector3.zero;r.AssemblyAngularVelocity=Vector3.zero
+    if role=='doctor' then
+     local ping=0;pcall(function() ping=player:GetNetworkPing() end)
+     notify('At patient; waiting for position to settle...')
+     task.wait(math.clamp(.28+ping*2,.35,.9))
+    else task.wait(.18) end
     if stopped or not alive or currentAction~=trip or not character() or getTarget(target,role=='doctor')~=tc then return 'Cancelled.' end
     local stillAllowed,why=nativeContext(role);if not stillAllowed then if actionToast then actionToast(role,why,true) end;return why end
     if stopped or not alive or currentAction~=trip or player.Character~=c then return 'Cancelled.' end
-    if role=='doctor' then ctrl.setTargetCharacter(tc) else
+    if role=='doctor' then
+     if (c:GetPivot().Position-tc:GetPivot().Position).Magnitude>=7 then return 'Patient out of native heal range; returned.' end
+     ctrl.setTargetCharacter(tc)
+    else
      if tc:GetAttribute('Ragdolled')==true then return 'Target is ragdolled.' end
      local config=require(rs.shared.configurations.roles).mafia
      if (c:GetPivot().Position-tc:GetPivot().Position).Magnitude>config.maxKnifeDistance then return 'Target moved out of knife range.' end
@@ -531,7 +559,7 @@ do
     if result~=Enum.ContextActionResult.Sink then return 'Native '..(role=='doctor' and 'heal' or 'stab')..' did not accept target.' end
     -- Return on the first replicated outcome rather than on a fixed delay.
     -- Allow extra time for replication under latency; never resubmit blindly.
-    local untilAt=os.clock()+2.5
+    local untilAt=os.clock()+(role=='doctor' and 3.5 or 2.5)
     repeat
      if stopped or not alive or currentAction~=trip or player.Character~=c or not character() then return 'Cancelled.' end
      if target.Character~=tc or target.Parent~=Players or targetHumanoid.Parent~=tc then return 'Target changed; action unconfirmed.' end
@@ -549,7 +577,9 @@ do
    -- A watchdog or character change may have already cancelled this trip.
    if currentAction~=trip then return end
    clearTrip(trip)
-   notify(ok and result or ('Action failed: '..tostring(result)))
+   local message=ok and result or ('Action failed: '..tostring(result))
+    notify(message)
+    if role=='doctor' and actionToast then actionToast(role,message,true) end
   end)
   task.delay(6,function() if currentAction==trip then clearTrip(trip);notify('Action timed out; returned unconfirmed.') end end)
  end
