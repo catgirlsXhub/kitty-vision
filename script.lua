@@ -1,3 +1,4 @@
+-- ORONA V93.9: moderate Twist of Fate aim-assist range, acquisition and tracking tuning.
 -- ORONA V93.8: recognize Twist of Fate by its normalized equipped item name.
 -- ORONA V93.7: bound attack observation lifetime, reject stale and generic triggers, log eligibility blocks.
 -- ORONA V93.6: register the verified Slasher swing animation.
@@ -3777,9 +3778,12 @@ function H.hasEquippedGun()
     end
     return false
 end
-H.GUN_RANGE=145
-H.GUN_ACQUIRE_ANGLE=7
-H.GUN_KEEP_ANGLE=11
+H.GUN_RANGE=180
+H.GUN_ACQUIRE_ANGLE=10
+H.GUN_KEEP_ANGLE=15
+H.GUN_ACQUIRE_SCREEN_RADIUS=0.32
+H.GUN_KEEP_SCREEN_RADIUS=0.44
+H.GUN_SMOOTH_SPEED=20
 H.gunLockedTorso=nil
 H.gunRayParams=RaycastParams.new()
 H.gunRayParams.FilterType=Enum.RaycastFilterType.Exclude
@@ -3803,7 +3807,8 @@ function H.validGunTorso(part,cam,acquiring)
     local pixel,onScreen=cam:WorldToViewportPoint(part.Position)
     if not onScreen or pixel.Z<=0 then return false end
     local center=cam.ViewportSize*.5
-    if (Vector2.new(pixel.X,pixel.Y)-center).Magnitude>math.min(center.X,center.Y)*.24 then
+    local screenRadius=acquiring and H.GUN_ACQUIRE_SCREEN_RADIUS or H.GUN_KEEP_SCREEN_RADIUS
+    if (Vector2.new(pixel.X,pixel.Y)-center).Magnitude>math.min(center.X,center.Y)*screenRadius then
         return false
     end
     local ignore={}
@@ -4430,7 +4435,7 @@ local function doMovementAndAim()
         if H.gunLockedTorso then
             local desired=CFrame.lookAt(camera.CFrame.Position,H.gunLockedTorso.Position)
             camera.CFrame=camera.CFrame:Lerp(desired,
-                math.clamp(1-math.exp(-11*dt),0,1))
+                math.clamp(1-math.exp(-H.GUN_SMOOTH_SPEED*dt),0,1))
             reapplySelectedFOV()
         end
     elseif rightMouseHeld and S.Aimlock and hasFlashlight() then
