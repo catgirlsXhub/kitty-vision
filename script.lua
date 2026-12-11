@@ -1,3 +1,4 @@
+-- ORONA V93.6: register the verified Slasher swing animation.
 -- ORONA V93.5: align local dagger cooldown bookkeeping with ParryClient results.
 -- ORONA V93.4: contrast-safe switches, live theme refresh and dagger lifecycle fixes.
 -- ORONA V93.3: low-overhead visual maintenance and unload guards; features unchanged.
@@ -3835,8 +3836,8 @@ H.parry = {
     trackWatches=setmetatable({},{__mode='k'}), active=false, clock=0,
     watchClock=0, lastParry=0, warnedInput=false, nextSequence=0,
     debug=true,
-    -- Add animation IDs from your own killer animations if their names are generic.
-    animationIds={},
+    -- Verified in the supplied Slasher Visuals configuration: swing animation.
+    animationIds={['113691709436161']=true},
     range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false
@@ -15105,7 +15106,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.6 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15218,7 +15219,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.5 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.5 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.6 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.6 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
