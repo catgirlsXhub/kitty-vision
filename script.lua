@@ -1,3 +1,4 @@
+-- ORONA V93.8: recognize Twist of Fate by its normalized equipped item name.
 -- ORONA V93.7: bound attack observation lifetime, reject stale and generic triggers, log eligibility blocks.
 -- ORONA V93.6: register the verified Slasher swing animation.
 -- ORONA V93.5: align local dagger cooldown bookkeeping with ParryClient results.
@@ -3760,7 +3761,7 @@ function H.hasEquippedGun()
         if obj:IsA('Tool') or obj:IsA('Model') then
             local name=obj.Name:lower():gsub('[%s_%-%(%)]','')
             if not name:find('flashlight',1,true) and not name:find('torch',1,true) then
-                local gunName=name:find('gun',1,true) or name:find('pistol',1,true)
+                local gunName=name=='twistoffate' or name:find('gun',1,true) or name:find('pistol',1,true)
                     or name:find('rifle',1,true) or name:find('revolver',1,true)
                     or name:find('shotgun',1,true) or name:find('smg',1,true)
                     or name:find('musket',1,true) or name:find('blaster',1,true)
