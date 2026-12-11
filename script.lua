@@ -1,3 +1,4 @@
+-- ORONA V93.7: bound attack observation lifetime, reject stale and generic triggers, log eligibility blocks.
 -- ORONA V93.6: register the verified Slasher swing animation.
 -- ORONA V93.5: align local dagger cooldown bookkeeping with ParryClient results.
 -- ORONA V93.4: contrast-safe switches, live theme refresh and dagger lifecycle fixes.
@@ -3839,6 +3840,8 @@ H.parry = {
     -- Verified in the supplied Slasher Visuals configuration: swing animation.
     animationIds={['113691709436161']=true},
     range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
+    -- Conservative observation freshness limits, NOT measured game parry windows.
+    normalFreshness=0.30, lungeFreshness=0.45,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false
 }
@@ -3866,7 +3869,7 @@ function H.parry.canAttempt()
     local q=H.parry
     local char=Me.Character
     local dagger=H.parry.dagger()
-    if not char or not dagger then return false end
+    if not char or not dagger then return false,'dagger not equipped' end
     if char~=q.cooldownCharacter then
         q.cooldownCharacter=char;q.cooldownWeapon=dagger
         q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false;q.chainReady=false
@@ -3875,18 +3878,20 @@ function H.parry.canAttempt()
         -- Re-equipping within one life does not erase a reported cooldown.
         q.cooldownWeapon=dagger
     end
-    if q.serverLocked or os.clock()<math.max(q.serverCooldownUntil,q.pendingUntil) then return false end
+    if q.serverLocked then return false,'server locked' end
+    if os.clock()<q.serverCooldownUntil then return false,'server cooldown' end
+    if os.clock()<q.pendingUntil then return false,'awaiting result' end
     local hum=char:FindFirstChildOfClass('Humanoid')
     local root=char:FindFirstChild('HumanoidRootPart')
-    if not hum or hum.Health<=0 or hum.Health<hum.MaxHealth*.5 or not root then return false end
-    if CollectionService:HasTag(char,'Silenced') or CollectionService:HasTag(root,'doing action') then return false end
+    if not hum or hum.Health<=0 or hum.Health<hum.MaxHealth*.5 or not root then return false,'health / character eligibility' end
+    if CollectionService:HasTag(char,'Silenced') or CollectionService:HasTag(root,'doing action') then return false,'silenced / busy' end
     if char:GetAttribute('Trapped') or Me:GetAttribute('IsDead') or char:GetAttribute('IsCarried')
-        or char:GetAttribute('IsHooked') or char:GetAttribute('Parry')==true then return false end
+        or char:GetAttribute('IsHooked') or char:GetAttribute('Parry')==true then return false,'disabled character state' end
     local inter=char:FindFirstChild('CheckInterractable')
     if inter then
         for _,key in ipairs({'isVaulting','isSliding','isDroppingPallet','isRepairing',
             'isHealing','isUnhooking','isExiting'}) do
-            if inter:GetAttribute(key) then return false end
+            if inter:GetAttribute(key) then return false,key end
         end
     end
     return true
@@ -3995,7 +4000,10 @@ function H.parry.attackName(track)
         or label:find('block',1,true) or label:find('idle',1,true)
         or label:find('walk',1,true) or label:find('recovery',1,true)
         or label:find('afterattack',1,true) or label:find('endlag',1,true)
-        or label:find('wipe',1,true) or label:find('stun',1,true) then
+        or label:find('wipe',1,true) or label:find('stun',1,true)
+        or label:find('windup',1,true) or label:find('hold',1,true)
+        or label:find('charge',1,true) or label:find('cancel',1,true)
+        or label:find('trap',1,true) or label:find('vault',1,true) then
         return false,false
     end
     local attackWords={'attack','swing','slash','stab','strike','lunge',
@@ -4012,15 +4020,7 @@ function H.parry.attackName(track)
     if trackName:match('^m1%d*$') or animName:match('^m1%d*$') then
         return true,false
     end
-    -- Some games replicate killer swings as generically named
-    -- "Animation" tracks. Action-priority tracks are a conservative
-    -- additional signal, but proximity/facing checks still apply.
-    local priority=track.Priority
-    if priority and priority.Value>=Enum.AnimationPriority.Action.Value
-        and (trackName=='animation' or animName=='animation'
-            or trackName=='anim') then
-        return true,false
-    end
+    -- Generic action-priority animations are not evidence of a melee swing.
     return false,false
 end
 
@@ -4028,7 +4028,7 @@ function H.parry.newAttack(p,lunging,source)
     H.parry.nextSequence+=1
     local now=os.clock()
     local item={sequence=H.parry.nextSequence,started=now,
-        expires=now+(lunging and 2.1 or 1.25),
+        expires=now+(lunging and H.parry.lungeFreshness or H.parry.normalFreshness),
         lunging=lunging==true,source=source,parried=false}
     H.parry.attacks[p]=item
     return item
@@ -4037,19 +4037,12 @@ end
 function H.parry.confirmMarker(p,lunge,observedAttack)
     if not H.parry.active or not H.parry.killer(p) then return end
     local prior=H.parry.attacks[p]
-    -- A delayed marker from an old animation cannot reopen a different swing.
-    if observedAttack and prior~=observedAttack then return end
-    if prior and prior.parried and os.clock()<prior.expires then return end
-    if prior and not prior.parried and os.clock()<prior.expires then
-        prior.expires=math.max(prior.expires,os.clock()+0.45)
-        prior.confirmed=true
-        prior.released=true
-        prior.lunging=prior.lunging or lunge
-    else
-        local attack=H.parry.newAttack(p,lunge,'marker')
-        attack.confirmed=true
-        attack.released=true
-    end
+    -- A marker may corroborate only a fresh, current swing. Never revive it.
+    if not prior or prior~=observedAttack or prior.parried
+        or os.clock()>=prior.expires or (prior.track and not prior.track.IsPlaying) then return end
+    prior.confirmed=true
+    prior.released=true
+    prior.lunging=prior.lunging or lunge
     H.parry.evaluate(p)
 end
 
@@ -4061,6 +4054,7 @@ function H.parry.onTrack(p,track)
         return
     end
     local attack=H.parry.newAttack(p,lunging,'animation')
+    attack.track=track
     attack.confirmed=true
     if H.parry.debug then
         print('[Orona Parry] Swing detected:',p.Name,track.Name)
@@ -4087,7 +4081,7 @@ function H.parry.onTrack(p,track)
     local stopped
     stopped=track.Stopped:Connect(function()
         if H.parry.attacks[p]==attack and not attack.parried then
-            attack.expires=math.min(attack.expires,os.clock()+0.20)
+            attack.expires=os.clock()
         end
         for _,con in ipairs(trackWatch.connections) do con:Disconnect() end
         H.parry.trackWatches[track]=nil
@@ -4113,10 +4107,9 @@ function H.parry.watch(p)
         info.connection=animator.AnimationPlayed:Connect(function(track)
             H.parry.onTrack(p,track)
         end)
-        -- Catch attacks already playing when enabled mid-round.
-        for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
-            H.parry.onTrack(p,track)
-        end
+        -- Only future playback edges count; an already playing track may be recovery.
+        local active,charging=H.parry.readAttackState(p)
+        H.parry.activeStates[p]=active and not charging
     end
 end
 
@@ -4178,10 +4171,19 @@ end
 function H.parry.evaluate(p)
     if not H.parry.active or unloaded or menuOpen or not S.AutoParry
         or not H.vaultRoundActive() then return end
-    if Me.Character==nil or H.isKiller(Me) or not H.parry.canAttempt() then return end
+    if Me.Character==nil or H.isKiller(Me) then return end
     local now=os.clock()
     local attack=H.parry.attacks[p]
-    if not attack or attack.parried or now>attack.expires then return end
+    if not attack or attack.parried or now>=attack.expires then return end
+    if attack.track and not attack.track.IsPlaying then return end
+    local allowed,reason=H.parry.canAttempt()
+    if not allowed then
+        if H.parry.debug and attack.lastBlock~=reason then
+            attack.lastBlock=reason
+            print('[Orona Parry] Blocked:',reason,p.Name)
+        end
+        return
+    end
     if not H.parry.chainReady and now-H.parry.lastParry<H.parry.cooldown then return end
     local own=Me.Character
     local target=p.Character
@@ -4219,9 +4221,8 @@ function H.parry.evaluate(p)
     -- If a named attack started during a charge, wait for charge to end.
     if attack.awaitingRelease and not attack.released then
         if charging then return end
-        -- The charging state ended. This is the best available client
-        -- release edge when the attacker has no animation marker.
-        if not active and now-attack.started<.06 then return end
+        -- Charge cancellation is not a confirmed release.
+        if not active then return end
         attack.released=true
     end
     if attack.chargeStarted and charging and not attack.released then return end
@@ -4267,14 +4268,14 @@ function H.parry.step(dt)
     end
     -- Evaluate on every Heartbeat, including high-refresh clients.
     H.parry.clock=0
-    if not H.parry.dagger() or menuOpen then return end
+    -- Track state edges even if the dagger is temporarily unavailable.
     for _,p in ipairs(Players:GetPlayers()) do
         if H.parry.killer(p) then
             local active,charging,lunging=H.parry.readAttackState(p)
             if active and not charging then
                 if not H.parry.activeStates[p] then
                     local atk=H.parry.attacks[p]
-                    if not atk or atk.parried or os.clock()>atk.expires then
+                    if not atk or os.clock()>=atk.expires then
                         H.parry.newAttack(p,lunging,'state')
                     else
                         atk.confirmed=true
@@ -4282,6 +4283,10 @@ function H.parry.step(dt)
                         if atk.chargeStarted and not charging then atk.released=true end
                     end
                 end
+            end
+            if not active or charging then
+                local atk=H.parry.attacks[p]
+                if atk and atk.source=='state' then atk.expires=os.clock() end
             end
             H.parry.activeStates[p]=active and not charging
             H.parry.evaluate(p)
