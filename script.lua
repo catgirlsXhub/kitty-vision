@@ -1,3 +1,4 @@
+-- ORONA V93.5: align local dagger cooldown bookkeeping with ParryClient results.
 -- ORONA V93.4: contrast-safe switches, live theme refresh and dagger lifecycle fixes.
 -- ORONA V93.3: low-overhead visual maintenance and unload guards; features unchanged.
 -- ORONA V93.2: independent Fullbright and Brighter Flashlight visual toggles.
@@ -3865,10 +3866,13 @@ function H.parry.canAttempt()
     local char=Me.Character
     local dagger=H.parry.dagger()
     if not char or not dagger then return false end
-    if dagger~=q.cooldownWeapon or char~=q.cooldownCharacter then
-        q.cooldownWeapon=dagger;q.cooldownCharacter=char
+    if char~=q.cooldownCharacter then
+        q.cooldownCharacter=char;q.cooldownWeapon=dagger
         q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false;q.chainReady=false
         q.lastParry=-math.huge
+    else
+        -- Re-equipping within one life does not erase a reported cooldown.
+        q.cooldownWeapon=dagger
     end
     if q.serverLocked or os.clock()<math.max(q.serverCooldownUntil,q.pendingUntil) then return false end
     local hum=char:FindFirstChildOfClass('Humanoid')
@@ -4294,15 +4298,23 @@ function H.parry.bindResult()
     local result=folder and folder:FindFirstChild('parryResult')
     if not result or not result:IsA('RemoteEvent') then return end
     q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
-        if char~=Me.Character then return end
+        if char~=Me.Character or not H.parry.dagger() then return end
+        if q.cooldownCharacter~=char then
+            q.cooldownCharacter=char;q.cooldownWeapon=H.parry.dagger()
+        end
         q.pendingUntil=0
-        if success==true and chain==true then
+        -- ParryClient clears cooldown on the explicit chain flag, independently
+        -- of the success argument. Do not infer hit success from this flag.
+        if chain==true then
             q.serverLocked=false;q.serverCooldownUntil=0;q.chainReady=true
         else
             q.chainReady=false
             q.serverLocked=permanent==true
             q.serverCooldownUntil=os.clock()+math.max(0,tonumber(cd) or 0)
         end
+        -- Native result supplies the cooldown; 0.8 is a rotation-lock duration,
+        -- not a measured hit window. Keep fallback delay only without a result.
+        q.lastParry=-math.huge
         if q.debug then print('[Orona Parry] Server result:',success,'cooldown:',cd,'locked:',q.serverLocked) end
     end)
 end
@@ -15093,7 +15105,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15206,7 +15218,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.4 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.4 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.5 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.5 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
