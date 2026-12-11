@@ -1,3 +1,4 @@
+-- ORONA V93.10: faster gun camera tracking, unchanged range and visibility checks.
 -- ORONA V93.9: moderate Twist of Fate aim-assist range, acquisition and tracking tuning.
 -- ORONA V93.8: recognize Twist of Fate by its normalized equipped item name.
 -- ORONA V93.7: bound attack observation lifetime, reject stale and generic triggers, log eligibility blocks.
@@ -3783,7 +3784,7 @@ H.GUN_ACQUIRE_ANGLE=10
 H.GUN_KEEP_ANGLE=15
 H.GUN_ACQUIRE_SCREEN_RADIUS=0.32
 H.GUN_KEEP_SCREEN_RADIUS=0.44
-H.GUN_SMOOTH_SPEED=20
+H.GUN_SMOOTH_SPEED=42
 H.gunLockedTorso=nil
 H.gunRayParams=RaycastParams.new()
 H.gunRayParams.FilterType=Enum.RaycastFilterType.Exclude
