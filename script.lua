@@ -1,3 +1,4 @@
+-- ORONA V93.4: contrast-safe switches, live theme refresh and dagger lifecycle fixes.
 -- ORONA V93.3: low-overhead visual maintenance and unload guards; features unchanged.
 -- ORONA V93.2: independent Fullbright and Brighter Flashlight visual toggles.
 -- ORONA V93.1: pure Black / AMOLED preset.
@@ -3837,7 +3838,7 @@ H.parry = {
     animationIds={},
     range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100,
-    serverCooldownUntil=0, pendingUntil=0, serverLocked=false
+    serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false
 }
 
 function H.parry.samplePing()
@@ -3866,7 +3867,8 @@ function H.parry.canAttempt()
     if not char or not dagger then return false end
     if dagger~=q.cooldownWeapon or char~=q.cooldownCharacter then
         q.cooldownWeapon=dagger;q.cooldownCharacter=char
-        q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false
+        q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false;q.chainReady=false
+        q.lastParry=-math.huge
     end
     if q.serverLocked or os.clock()<math.max(q.serverCooldownUntil,q.pendingUntil) then return false end
     local hum=char:FindFirstChildOfClass('Humanoid')
@@ -4027,9 +4029,11 @@ function H.parry.newAttack(p,lunging,source)
     return item
 end
 
-function H.parry.confirmMarker(p,lunge)
+function H.parry.confirmMarker(p,lunge,observedAttack)
     if not H.parry.active or not H.parry.killer(p) then return end
     local prior=H.parry.attacks[p]
+    -- A delayed marker from an old animation cannot reopen a different swing.
+    if observedAttack and prior~=observedAttack then return end
     if prior and prior.parried and os.clock()<prior.expires then return end
     if prior and not prior.parried and os.clock()<prior.expires then
         prior.expires=math.max(prior.expires,os.clock()+0.45)
@@ -4063,7 +4067,7 @@ function H.parry.onTrack(p,track)
         or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
     attack.awaitingRelease=attack.chargeStarted
     local markerCons={}
-    local trackWatch={connections=markerCons}
+    local trackWatch={connections=markerCons,player=p,character=p.Character}
     H.parry.trackWatches[track]=trackWatch
     for _,marker in ipairs({'Hit','Swing','Strike','Release','Damage'}) do
         local ok,signal=pcall(function()
@@ -4071,7 +4075,7 @@ function H.parry.onTrack(p,track)
         end)
         if ok and signal then
             markerCons[#markerCons+1]=signal:Connect(function()
-                H.parry.confirmMarker(p,lunging)
+                H.parry.confirmMarker(p,lunging,attack)
             end)
         end
     end
@@ -4173,7 +4177,7 @@ function H.parry.evaluate(p)
     local now=os.clock()
     local attack=H.parry.attacks[p]
     if not attack or attack.parried or now>attack.expires then return end
-    if now-H.parry.lastParry<H.parry.cooldown then return end
+    if not H.parry.chainReady and now-H.parry.lastParry<H.parry.cooldown then return end
     local own=Me.Character
     local target=p.Character
     if not target then return end
@@ -4224,6 +4228,7 @@ function H.parry.evaluate(p)
     if fired then
         attack.parried=true -- input was dispatched, not proof of successful parry
         H.parry.lastParry=now
+        H.parry.chainReady=false
         H.parry.pendingUntil=now+1.2
     elseif not H.parry.warnedInput then
         H.parry.warnedInput=true
@@ -4238,13 +4243,20 @@ function H.parry.step(dt)
     H.parry.watchClock+=math.min(dt,.1)
     if H.parry.watchClock>=.20 then
         H.parry.watchClock=0
+        if not H.parry.resultConnection then H.parry.bindResult() end
         for _,p in ipairs(Players:GetPlayers()) do H.parry.watch(p) end
         for p,info in pairs(H.parry.attackers) do
-            if not p.Parent or p.Character~=info.character then
+            if not p.Parent or p.Character~=info.character or not H.parry.killer(p) then
                 if info.connection then info.connection:Disconnect() end
                 H.parry.attackers[p]=nil
                 H.parry.attacks[p]=nil
                 H.parry.activeStates[p]=nil
+                for track,watch in pairs(H.parry.trackWatches) do
+                    if watch.player==p and (not p.Parent or watch.character~=p.Character or not H.parry.killer(p)) then
+                        for _,con in ipairs(watch.connections) do con:Disconnect() end
+                        H.parry.trackWatches[track]=nil;H.parry.seenTracks[track]=nil
+                    end
+                end
             end
         end
     end
@@ -4284,9 +4296,10 @@ function H.parry.bindResult()
     q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
         if char~=Me.Character then return end
         q.pendingUntil=0
-        if chain==true then
-            q.serverLocked=false;q.serverCooldownUntil=0
+        if success==true and chain==true then
+            q.serverLocked=false;q.serverCooldownUntil=0;q.chainReady=true
         else
+            q.chainReady=false
             q.serverLocked=permanent==true
             q.serverCooldownUntil=os.clock()+math.max(0,tonumber(cd) or 0)
         end
@@ -11456,10 +11469,13 @@ local value=not S[key]
 S[key]=value
 buttonGradient.Color=ColorSequence.new(value and C.pink or C.pale,
     value and C.hot or C.soft)
-local palette=H.dashboard and H.dashboard.ready and H.dashboard.palette
-H.tween(button,{BackgroundColor3=palette and palette[value and 'switchOn' or 'switchOff'] or (value and C.pink or C.soft)})
-H.tween(dot,{Position=value and UDim2.fromOffset(26,3)
-or UDim2.fromOffset(3,3)})
+local dashboard=H.dashboard
+if dashboard and dashboard.ready and dashboard.paintSwitch then
+    dashboard.paintSwitch(key,true)
+else
+    H.tween(button,{BackgroundColor3=value and C.pink or C.soft})
+    H.tween(dot,{Position=value and UDim2.fromOffset(26,3) or UDim2.fromOffset(3,3)})
+end
 if key=='AutoGen' then
 setAutoGen(value)
 elseif key=='AutoParry' then
@@ -11542,7 +11558,13 @@ do
         local ms=H.parry.samplePing()
         heading.Text='Ping: '..(ms and tostring(math.floor(ms+.5)) or '--')..' ms'
         auto.Text=q.autoPing and 'AUTO ON' or 'MANUAL'
-        auto.BackgroundColor3=q.autoPing and C.soft or C.pale
+        local d=H.dashboard
+        if d and d.ready and d.palette then
+            auto.BackgroundColor3=d.palette[q.autoPing and 'selected' or 'raised']
+            auto.TextColor3=d.palette.ink
+        else
+            auto.BackgroundColor3=q.autoPing and C.soft or C.pale
+        end
         trim.Text=string.format('Trim: %+d ms  |  reset',q.pingOffsetMs)
     end
     H.con(auto.Activated,function() q.autoPing=not q.autoPing;q.updatePingUI() end)
@@ -14602,6 +14624,7 @@ function H.installDashboard()
     local function basePalette(name)
         local p=table.clone(themes[name])
         p.switchOn=p.accent;p.switchOff=p.raised;p.switchKnob=p.ink;p.textEdge=p.shell
+        if name=='Black' then p.switchOff=Color3.fromRGB(48,48,48) end
         return p
     end
     d.palette=basePalette('Eclipse')
@@ -15016,6 +15039,35 @@ function H.installDashboard()
             for _,o in ipairs(root:GetDescendants()) do captureLegacy(o) end
         end
     end
+    -- A readable thumb on both tracks, including custom near-identical colors.
+    local function luminance(color)
+        local function linear(v) return v<=0.04045 and v/12.92 or ((v+0.055)/1.055)^2.4 end
+        return 0.2126*linear(color.R)+0.7152*linear(color.G)+0.0722*linear(color.B)
+    end
+    function d.paintSwitch(key,animate)
+        local b=d.switches[key]
+        if not b or not b.Parent then return end
+        local enabled=S[key]==true
+        local track=d.palette[enabled and 'switchOn' or 'switchOff']
+        local knob=d.palette.switchKnob
+        local a,c=luminance(track),luminance(knob)
+        if (math.max(a,c)+0.05)/(math.min(a,c)+0.05)<3 then
+            knob=(a>0.179) and Color3.fromRGB(12,12,12) or Color3.fromRGB(255,255,255)
+        end
+        local dot=b:FindFirstChildWhichIsA('Frame')
+        local pos=enabled and UDim2.fromOffset(26,3) or UDim2.fromOffset(3,3)
+        local gradient=b:FindFirstChildWhichIsA('UIGradient')
+        if gradient then gradient.Enabled=false end
+        local stroke=b:FindFirstChildWhichIsA('UIStroke')
+        if stroke then stroke.Color=d.palette.line;stroke.Transparency=0 end
+        -- Track and thumb colors change together so rapid clicks or a theme
+        -- change cannot leave stale white-on-white colors from an old tween.
+        b.BackgroundColor3=track
+        if dot then
+            dot.BackgroundColor3=knob
+            if animate then H.tween(dot,{Position=pos}) else dot.Position=pos end
+        end
+    end
     function d.applyPalette()
         local name=d.theme
         d.palette=basePalette(name)
@@ -15025,11 +15077,7 @@ function H.installDashboard()
         end
         for _,entry in ipairs(d.paints) do if entry.obj.Parent then entry.obj[entry.prop]=d.palette[entry.role] end end
         for _,entry in ipairs(d.legacyStyles) do if entry.obj.Parent then entry.obj[entry.prop]=d.palette[entry.role] end end
-        for key,b in pairs(d.switches) do
-            b.BackgroundColor3=d.palette[S[key] and 'switchOn' or 'switchOff']
-            local dot=b:FindFirstChildWhichIsA('Frame')
-            if dot then dot.BackgroundColor3=d.palette.switchKnob end
-        end
+        for key in pairs(d.switches) do d.paintSwitch(key,false) end
         for _,stroke in ipairs(d.borderStrokes) do
             if stroke.Parent then stroke.Thickness=d.borderWidth;stroke.Enabled=d.borderWidth>0 end
         end
@@ -15045,7 +15093,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15158,7 +15206,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.3 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.3 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.4 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.4 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
