@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.24: deduce remaining Mafia killers after Witch identification only for a complete baseline-sized Mafia roster without Bodyguard evidence.
 -- V17.23: correlate explicit new silence with a unique nearby facing Mafia highlight; preserve silence detection.
 -- V17.22: avoid Witch slot guesses for five highlighted Mafia members and use explicit silence status checks.
 -- V17.21: ground-safe Doctor Heal Return and latency-aware recovery confirmation.
@@ -185,7 +186,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.23',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.24',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2039,7 +2040,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -3354,6 +3355,7 @@ local function setupOverlay()
   end
  end
  function notices:deduce(list,counts,own)
+  self.witchRosterKillers={}
   table.clear(self.deduced)
   self.deducedSides=self.deducedSides or {};table.clear(self.deducedSides)
   if RS:GetAttribute('GangWarFamilies') then return end
@@ -3502,6 +3504,47 @@ local function setupOverlay()
    end
   end
   publish('mafia',groups.mafia,mValid)
+  -- The Witch label may come from native identity, an explicit silence correlation,
+  -- or the existing exact-slot deduction. Never count a killer deduction as Witch.
+  -- A larger observed Mafia roster can contain a Bodyguard, even after a member dies.
+  do
+   local killerSlots,witchSlots=mafiaCaps.mafia[2],mafiaCaps.witch[2]
+   local baseline=killerSlots+witchSlots
+   if not self:trustMafiaTeam(own) and not self.witchLeft and witchSlots>0 and mafiaGuards==0
+    and mafiaHighlighted==baseline and self.mafiaHighlightPeak==baseline
+    and self.rosterUsers and not self.rosterChanged and #list==n then
+    local witches,killers,unknown,conflict=0,0,{},false
+    local observed=0
+    for _,p in ipairs(list) do
+     if p~=player then
+      local _,color,known=roleFor(p,counts,own)
+      if color==factionColors.mafia then
+       observed+=1
+       local exact=self:exactMafiaRole(p,counts,own)
+       local role=exact or known
+       local actor=self.witchActors and self.witchActors[p]
+       local w=weaponEvidence[p]
+       local stab=appearance.stab.testRoles[p]
+       local weaponConflict=(w and w.character==p.Character and (w.kind=='equipped' or w.kind=='aimed' or w.kind=='shot')) or (stab and stab.character==p.Character)
+       local correlated=actor and actor.character==p.Character and not weaponConflict and (not role or role=='witch')
+       local slotWitch=self.deduced[p]=='witch' and self.deducedSides[p]=='mafia' and not weaponConflict and not role
+       if role=='witch' or correlated or slotWitch then witches+=1
+       elseif role=='mafia' then killers+=1
+       elseif role then conflict=true
+       else unknown[#unknown+1]=p end
+       if not livingRoot(p) or not self.rosterUsers[p.UserId] then conflict=true end
+      end
+     end
+    end
+    if not conflict and observed==baseline and witches==witchSlots and killers+#unknown==killerSlots then
+     for _,p in ipairs(unknown) do
+      self.witchRosterKillers[p]=p.Character
+      self.deduced[p]='mafia';self.deducedSides[p]='mafia'
+      self:push('deduce:witch-roster:'..p.UserId,'MAFIA — ROSTER DEDUCTION',self:name(p)..' fills a remaining Mafia killer slot: '..witches..' Witch, '..baseline..' Mafia highlights in a '..n..'-player roster; no extra Bodyguard slot in the observed group.',factionColors.mafia)
+     end
+    end
+   end
+  end
   self:deduceAfterWitch(list,counts,own,mafiaCaps,maxGuard)
    if self:trustVeilTeam(own) then return end
   -- Starting roster slots stop being authoritative after a Veil loss or Omen.
@@ -4712,7 +4755,7 @@ local function setupOverlay()
       local deductionSide=notices.deducedSides and notices.deducedSides[plr]
       if not notices:trustMafiaTeam(myRole) and (deduction=='mafia' or deduction=='bodyguard') and deductionSide=='mafia' and color==factionColors.mafia and (not known or (known=='mafia' and not notices:exactMafiaRole(plr,disguiseCounts,myRole))) then
        effectiveRole=deduction
-       table.insert(parts,deduction=='bodyguard' and 'MAFIA | LIKELY BODYGUARD' or 'LIKELY MAFIA');color=factionColors.mafia
+       table.insert(parts,deduction=='bodyguard' and 'MAFIA | LIKELY BODYGUARD' or (notices.witchRosterKillers and notices.witchRosterKillers[plr]==char and 'MAFIA' or 'LIKELY MAFIA'));color=factionColors.mafia
       elseif not notices:trustMafiaTeam(myRole) and deduction=='witch' and deductionSide=='mafia' and not known and color==factionColors.mafia then
        effectiveRole=deduction
        table.insert(parts,'WITCH');color=factionColors.mafia
