@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.29: remove experimental wording from Witch Silence UI; preserve detection and saved setting.
 -- V17.28: single surviving Veil Omen supersedes historical mantle labels; retain existing two-survivor handling.
 -- V17.27: simplify final living Mafia ESP to MAFIA; retain distinct Witch/Bodyguard labels and notifications.
 -- V17.26: solid bright-red downed and corpse outlines, independent of theme; restore normal outlines on revival.
@@ -190,7 +191,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.28',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.29',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -4736,8 +4737,8 @@ local function setupOverlay()
     end
     if notes.diagnostic and notes.diagnostic.Text~=status then notes.diagnostic.Text=status end
    else
-    if notes.diagnostic then notes.diagnostic.Text='Experiment off' end
-    if notes.localDiagnostic then notes.localDiagnostic.Text='Local chat test off' end
+    if notes.diagnostic then notes.diagnostic.Text='Detection off' end
+    if notes.localDiagnostic then notes.localDiagnostic.Text='Local chat detection off' end
    end
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
    -- Use only the public tally or visible native vote counters.
@@ -5013,18 +5014,18 @@ local function setupOverlay()
  end
  do
   local notes=silenceNotes
-  local c=card('ESP','Witch Silence (Experimental)','IN TESTING — explicit status + native overhead checks.',138)
+  local c=card('ESP','Witch Silence','Detect silenced players and identify the Witch.',138)
   local b
   local function apply(value)
    notes.experimental=value==true;notices.witchFrame=nil;notices.witchObserved={};table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
    b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
-   notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Experiment off'
-   if notes.localDiagnostic then notes.localDiagnostic.Text=notes.experimental and 'Waiting for local chat sample...' or 'Local chat test off' end
+   notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Detection off'
+   if notes.localDiagnostic then notes.localDiagnostic.Text=notes.experimental and 'Waiting for local chat sample...' or 'Local chat detection off' end
    if notes.experimental and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
   end
   b=button(c,'Witch Silence: OFF',UDim2.fromOffset(12,55),UDim2.new(1,-24,0,30),function() apply(not notes.experimental) end)
-  notes.diagnostic=label(c,'Experiment off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
-  notes.localDiagnostic=label(c,'Local chat test off',UDim2.fromOffset(12,109),UDim2.new(1,-24,0,19),'muted',11)
+  notes.diagnostic=label(c,'Detection off',UDim2.fromOffset(12,87),UDim2.new(1,-24,0,19),'muted',11)
+  notes.localDiagnostic=label(c,'Local chat detection off',UDim2.fromOffset(12,109),UDim2.new(1,-24,0,19),'muted',11)
   function notes:observeSelfHex(message)
    if type(message)~='string' then return false end
    local plain=message:gsub('<[^>]->',''):gsub('’',"'"):lower():gsub('%s+',' ')
