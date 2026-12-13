@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.28: single surviving Veil Omen supersedes historical mantle labels; retain existing two-survivor handling.
 -- V17.27: simplify final living Mafia ESP to MAFIA; retain distinct Witch/Bodyguard labels and notifications.
 -- V17.26: solid bright-red downed and corpse outlines, independent of theme; restore normal outlines on revival.
 -- V17.25: Witch attribution history, Identity Fraud override, downed and persistent corpse ESP.
@@ -189,7 +190,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.27',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.28',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2043,7 +2044,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2640,6 +2641,14 @@ local function setupOverlay()
    if type(name)=='string' and revealedRoles[name] and disguiseCounts[name]==1 then id=revealedRoles[name] end
   end
   if not id and weapon and (weapon.kind=='shot' or weapon.kind=='aimed') then id='mafia' end
+  local omen=notices.soloOmen
+  if omen and omen.player==plr and omen.character==plr.Character then
+   -- Require independent Veil membership; a fresh Omen outranks the prior mantle.
+   if factions[id]=='veil' or (not id and channelEvidence[plr.UserId]=='veil' and not weapon and not empEvidence[plr]) then
+    if not id or id=='veil' or id=='harbinger' or id==omen.previous then return 'HARBINGER',factionColors.veil,'harbinger' end
+    notices.soloOmen=nil -- A different newly exposed exact mantle supersedes the Omen.
+   end
+  end
   if id then
    local faction=factions[id]
    if faction=='dynamic' and (teamId=='bodyguard' or nativeId=='bodyguard') then
@@ -2853,6 +2862,7 @@ local function setupOverlay()
    local h=c and c:FindFirstChildOfClass('Humanoid')
    if p.Parent~=Players or p:GetAttribute('Dead') or (c and c:GetAttribute('Dead')) or (h and h.Health<=0) then loss=true;self.veilLiving[p]=nil end
   end
+  if self.soloOmen and current[self.soloOmen.player]~=self.soloOmen.character then self.soloOmen=nil end
   if loss then
    self.veilLoss=true;self.omenPair=nil;self.veilActions={};self.nightVeil=nil
    for p in pairs(current) do self:forgetVeilGuess(p) end
@@ -2871,16 +2881,29 @@ local function setupOverlay()
    for _,p in ipairs(list) do
     local c=p.Character;local reason=p:GetAttribute('DeathReason') or (c and c:GetAttribute('DeathReason'))
     if not livingRoot(p) and (reason=='Omen' or reason=='OmenGuarded') and self.omenReasons[p]~=c and c then
-     self.omenReasons[p]=c;self:observeOmen(list,counts,own)
+     self.omenReasons[p]=c;self:observeOmen(list,counts,own,not loss and not self:isVeilMember(p,counts,own))
     end
    end
   end
  end
- function notices:observeOmen(list,counts,own)
+ function notices:observeOmen(list,counts,own,allowSolo)
    if self:trustVeilTeam(own) then return end
   if not opts.players or RS:GetAttribute('GangWarFamilies') then return end
   local pair={}
   for _,p in ipairs(list) do if livingRoot(p) and self:isVeilMember(p,counts,own) then pair[#pair+1]=p end end
+  if #pair==1 then
+   local p=pair[1]
+   if not allowSolo or p==player then return end
+   local current=self.soloOmen
+   if current and current.player==p and current.character==p.Character then return end
+   local previous=self:identity(p,counts,own)
+   self:forgetVeilGuess(p)
+   local hint=inferred[p];if hint and factions[hint.id]=='veil' then inferred[p]=nil end
+   self.omenPair=nil;self.nightVeil=nil;self.veilLoss=true;self.veilActions={}
+   self.soloOmen={player=p,character=p.Character,previous=previous}
+   self:push('solo-omen:'..p.UserId,'HARBINGER',self:name(p)..' is the only identified living Veil member and a discussion Omen was observed.',appearance.roleRGB.veil or factionColors.veil)
+   return
+  end
   if #pair~=2 then return end
   local a,b=pair[1],pair[2]
   if self.omenPair and ((self.omenPair.a==a and self.omenPair.b==b) or (self.omenPair.a==b and self.omenPair.b==a)) then return end
@@ -3834,7 +3857,7 @@ local function setupOverlay()
     -- Exact Omen-specific compatibility aliases only; no generic lightning or death.
     if phase=='Discussion' and (name=='omen' or name=='omenStrike' or name=='harbingerStrike' or name=='harbingerOmen') then
      local list=Players:GetPlayers();local counts,own=roleContext(list)
-     notices:observeOmen(list,counts,own);return
+     notices:observeOmen(list,counts,own,true);return
     end
     local hauntNames={hauntBreath='Breath',hauntQuake='Quake',hauntStalker='Stalker'}
     if hauntNames[name] then
