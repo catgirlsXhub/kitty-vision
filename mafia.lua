@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.26: solid bright-red downed and corpse outlines, independent of theme; restore normal outlines on revival.
 -- V17.25: Witch attribution history, Identity Fraud override, downed and persistent corpse ESP.
 -- V17.24: deduce remaining Mafia killers after Witch identification only for a complete baseline-sized Mafia roster without Bodyguard evidence.
 -- V17.23: correlate explicit new silence with a unique nearby facing Mafia highlight; preserve silence detection.
@@ -187,7 +188,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.25',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.26',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2309,9 +2310,9 @@ local function setupOverlay()
   end
   m.native=nil;m.nativeOriginal=nil;m.nativeApplied=nil
  end
- local function styleNative(m,h,color)
+ local function styleNative(m,h,color,outlineColor,outlineTransparency)
   if m.native~=h then releaseNative(m);m.native=h;m.nativeOriginal={};m.nativeApplied={} end
-  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=appearance.getTheme().outline,OutlineColor=color,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
+  local desired={FillColor=color,FillTransparency=appearance.playerFill/100,OutlineTransparency=outlineTransparency,OutlineColor=outlineColor,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop}
   for k,v in pairs(desired) do
    if m.nativeApplied[k]==nil or h[k]~=m.nativeApplied[k] then m.nativeOriginal[k]=h[k] end
    if h[k]~=v then h[k]=v end
@@ -4212,12 +4213,14 @@ local function setupOverlay()
    if m.bill.Parent then appearance.apply(target,m) end
   end
  end
- local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey,voteLabel)
+ local function mark(target,adornee,anchor,color,text,showFill,knownRole,silence,roleColorKey,voteLabel,bodyState)
   if not alive or lifecycle.closed or not overlay or not worldOverlay then return end
   local baseColor=color
   local theme=appearance.getTheme()
   local key=roleColorKey or (target:IsA('Player') and 'unknown' or 'medkit')
   color=appearance.themeColor(key,color)
+  local outlineColor=bodyState and rgb('FF0000') or color
+  local outlineTransparency=bodyState and 0 or theme.outline
   local headerHeight=0
   local fillTransparency=((target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target])) and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
@@ -4289,17 +4292,18 @@ local function setupOverlay()
   if native and (not native:IsA('Highlight') or not native.Enabled) then native=nil end
   if showFill and native and knownRole then
    if m.highlight then m.highlight:Destroy();m.highlight=nil end
-   styleNative(m,native,color)
+   styleNative(m,native,color,outlineColor,outlineTransparency)
   elseif showFill then
    releaseNative(m)
    if not m.highlight or not m.highlight.Parent then
-    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=theme.outline,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=color},worldOverlay)
+    local ok,h=pcall(new,'Highlight',{Name='KittyOverlayHighlight',Adornee=adornee,Enabled=true,OutlineTransparency=outlineTransparency,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillTransparency=fillTransparency,FillColor=color,OutlineColor=outlineColor},worldOverlay)
     if ok then m.highlight=h;m.highlightColor=color;m.highlightFill=fillTransparency end
    else
     local h=m.highlight
-    if h.OutlineTransparency~=theme.outline then h.OutlineTransparency=theme.outline end
+    if h.OutlineTransparency~=outlineTransparency then h.OutlineTransparency=outlineTransparency end
+    if h.OutlineColor~=outlineColor then h.OutlineColor=outlineColor end
     if m.highlightFill~=fillTransparency then h.FillTransparency=fillTransparency;m.highlightFill=fillTransparency end
-    if m.highlightColor~=color then h.FillColor=color;h.OutlineColor=color;m.highlightColor=color end
+    if m.highlightColor~=color then h.FillColor=color;m.highlightColor=color end
    end
   else
    releaseNative(m);if m.highlight then m.highlight:Destroy();m.highlight=nil end
@@ -4319,7 +4323,8 @@ local function setupOverlay()
    if m.empMarker.Adornee~=root then m.empMarker.Adornee=root end
    if not m.empMarker.Enabled then m.empMarker.Enabled=true end
    if m.empFill.BackgroundTransparency~=fillTransparency then m.empFill.BackgroundTransparency=fillTransparency end
-   if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color;m.empStroke.Color=color end
+   if m.empFill.BackgroundColor3~=color then m.empFill.BackgroundColor3=color end
+   m.empStroke.Color=outlineColor;m.empStroke.Transparency=bodyState and 0 or .15
   elseif m.empMarker then m.empMarker:Destroy();m.empMarker=nil;m.empFill=nil;m.empStroke=nil end
   if m.lastColor~=color or m.lastTheme~=appearance.theme then
    m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color
@@ -4879,7 +4884,7 @@ local function setupOverlay()
       if effectiveRole=='bodyguard' and (color==factionColors.mafia or color==factionColors.veil) then colorKey=color==factionColors.mafia and 'mafia' or 'veil' end
       local shade=opts.players and (downed or factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
-      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey,voteLabel=voteLabel})
+      table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey,voteLabel=voteLabel,bodyState=downed and 'downed' or nil})
      end
      end)
      if not targetOk and os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP player] '..tostring(targetErr)) end
@@ -4893,7 +4898,7 @@ local function setupOverlay()
      local a=model:FindFirstChild('Head') or model:FindFirstChild('HumanoidRootPart') or anchorFor(model)
      if a and a:IsA('BasePart') then
       highlightCount+=1
-      table.insert(candidates,{target=model,model=model,anchor=a,color=body.color or playerColor,text=body.name..'\nDEAD | CORPSE',shade=true,distance=(a.Position-camera.CFrame.Position).Magnitude,roleColorKey=body.role or 'unknown',teamPriority=true})
+      table.insert(candidates,{target=model,model=model,anchor=a,color=body.color or playerColor,text=body.name..'\nDEAD | CORPSE',shade=true,distance=(a.Position-camera.CFrame.Position).Magnitude,roleColorKey=body.role or 'unknown',teamPriority=true,bodyState='dead'})
      end
     end
    end
@@ -4919,7 +4924,7 @@ local function setupOverlay()
     local previous=marks[v.target]
     v.score=v.distance-(v.knownRole and 100 or 0)-(previous and previous.highlight and 60 or 0)
    end
-   table.sort(candidates,function(a,b) if (a.teamPriority==true)~=(b.teamPriority==true) then return a.teamPriority==true end;return a.score<b.score end)
+   table.sort(candidates,function(a,b) if (a.bodyState~=nil)~=(b.bodyState~=nil) then return a.bodyState~=nil end;if (a.teamPriority==true)~=(b.teamPriority==true) then return a.teamPriority==true end;return a.score<b.score end)
   end
   local n=0
   for _,v in ipairs(candidates) do
@@ -4927,7 +4932,7 @@ local function setupOverlay()
    local shade=v.shade and n<maxHighlights
    if shade then n+=1 end
    if shade or v.text~='' then
-    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence,v.roleColorKey,v.voteLabel)
+    local ok,err=pcall(mark,v.target,v.model,v.anchor,v.color,v.text,shade,v.knownRole,v.silence,v.roleColorKey,v.voteLabel,v.bodyState)
     if ok then wanted[v.target]=true elseif os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP mark] '..tostring(err)) end
    end
   end
