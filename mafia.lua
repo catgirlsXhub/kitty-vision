@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.25: Witch attribution history, Identity Fraud override, downed and persistent corpse ESP.
 -- V17.24: deduce remaining Mafia killers after Witch identification only for a complete baseline-sized Mafia roster without Bodyguard evidence.
 -- V17.23: correlate explicit new silence with a unique nearby facing Mafia highlight; preserve silence detection.
 -- V17.22: avoid Witch slot guesses for five highlighted Mafia members and use explicit silence status checks.
@@ -186,7 +187,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.24',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.25',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2040,7 +2041,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2614,6 +2615,7 @@ local function setupOverlay()
  local function roleFor(plr,disguiseCounts,myRole)
   if not opts.players then return nil,nil end
   local ownFaction=factions[myRole]
+  if plr.Character and notices.witchConverted and notices.witchConverted[plr]==plr.Character then return 'MAFIA',factionColors.mafia,'mafia' end
   local nativeId=nativeRoleState[plr.UserId]
   if hl then
    for _,d in ipairs(roleTypes) do
@@ -2726,7 +2728,7 @@ local function setupOverlay()
  end
  local function roleCandidate(plr,id,counts,own)
   local known,side=notices:identity(plr,counts,own)
-  if known and known~='veil' and known~=id then return false end
+  if known and known~='veil' and known~=id and not (known=='witch' and id=='mafia' and side=='mafia') then return false end
   if factions[id]=='veil' and side~='veil' then return false end
   if side and side~=factions[id] then return false end
   return true,known==id
@@ -3178,6 +3180,8 @@ local function setupOverlay()
  end
  function notices:exactMafiaRole(p,counts,own)
   if p==player then return own end
+  if p.Character and self.witchConverted and self.witchConverted[p]==p.Character then return 'mafia' end
+  if self.witchActors and self.witchActors[p] and self.witchActors[p].character==p.Character then return 'witch' end
   local uid=p.UserId
   local explicit=ownTeamRoles[uid] or teamRoles[uid]
   if explicit and explicit~='veil' then return explicit end
@@ -3199,11 +3203,12 @@ local function setupOverlay()
  function notices:witchSilenceTick(list,counts,own,phase,now,explicit,notes)
   self.witchActors=self.witchActors or {}
   self.witchObserved=self.witchObserved or {}
+  self.witchHistory=self.witchHistory or {}
   if not notes.experimental or not opts.players then
-   self.witchFrame=nil;table.clear(self.witchObserved);return
+   self.witchFrame=nil;table.clear(self.witchObserved);table.clear(self.witchHistory);return
   end
   if self.witchSerial~=notes.serial then
-   self.witchSerial=notes.serial;self.witchFrame=nil;table.clear(self.witchObserved)
+   self.witchSerial=notes.serial;self.witchFrame=nil;table.clear(self.witchObserved);table.clear(self.witchHistory)
   end
   local previous=self.witchFrame
   local frame={at=now,phase=phase,targets={}}
@@ -3225,7 +3230,7 @@ local function setupOverlay()
    for actor in pairs(red) do
     if actor~=victim then
      local a=roots[actor]
-     if (a.pos-v.pos).Magnitude<=12 then
+     if (a.pos-v.pos).Magnitude<=18 then
       obs.count+=1
       if obs.count==1 then
        local delta=v.head-a.head
@@ -3239,6 +3244,13 @@ local function setupOverlay()
     end
    end
    frame.targets[victim]=obs
+   local history=self.witchHistory[victim]
+   if not history or history.character~=v.char or history.phase~=phase then history={character=v.char,phase=phase,samples={}};self.witchHistory[victim]=history end
+   for i=#history.samples,1,-1 do if now-history.samples[i].at>2.5 then table.remove(history.samples,i) end end
+   if obs.count>0 then
+    history.samples[#history.samples+1]={at=now,count=obs.count,actor=obs.actor,actorCharacter=obs.actorCharacter,facing=obs.facing}
+    if #history.samples>40 then table.remove(history.samples,1) end
+   end
    if explicit[victim.UserId]=='explicit' and self.witchObserved[victim]~=v.char then
     self.witchObserved[victim]=v.char
     local prior=previous and now-previous.at<=1.5 and previous.targets[victim] or nil
@@ -3247,8 +3259,16 @@ local function setupOverlay()
      local chosen=nil
      if obs.count==1 and obs.facing and (prior.count==0 or (prior.count==1 and prior.actor==obs.actor)) then chosen=obs
      elseif obs.count==0 and prior.count==1 and prior.facing then chosen=prior end
+     if not chosen and obs.count<=1 then
+      local candidate,conflict,hits=nil,false,0
+      for _,h in ipairs(history.samples) do
+       if h.count>1 or (h.actor and candidate and h.actor~=candidate.actor) then conflict=true;break end
+       if h.actor then candidate=candidate or h;if h.facing then hits+=1 end end
+      end
+      if not conflict and candidate and hits>=2 and (not obs.actor or obs.actor==candidate.actor) and (not prior.actor or prior.actor==candidate.actor) then chosen=candidate end
+     end
      local actor=chosen and chosen.actor
-     if actor and red[actor] and roots[actor].char==chosen.actorCharacter then
+     if actor and red[actor] and roots[actor].char==chosen.actorCharacter and not (self.witchConverted and self.witchConverted[actor]==actor.Character) and not actor:GetAttribute('Downed') and not actor.Character:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actor.Character:GetAttribute('Detained') then
       local known=red[actor].known
       local exact=self:exactMafiaRole(actor,counts,own)
       local stab=appearance.stab.testRoles[actor]
@@ -3390,6 +3410,7 @@ local function setupOverlay()
    local label,color,known=roleFor(plr,counts,own)
    local uid=plr.UserId
    local explicit=ownTeamRoles[uid] or teamRoles[uid]
+   if plr.Character and self.witchConverted and self.witchConverted[plr]==plr.Character then explicit='mafia' end
    if explicit=='veil' then explicit=nil end
    local native=nativeRoleState[uid]
    if not explicit and native and native~='mafia' and native~='veil' then explicit=native end
@@ -3684,8 +3705,22 @@ local function setupOverlay()
  end
  -- Per the game rule supplied by the user, a visible equipped gun during Night identifies Mafia.
  -- The gunShot effect explicitly takes the shooter character as its first argument.
+ function notices:confirmMafiaAttack(plr,char)
+  if not plr or plr==player or not char or plr.Character~=char then return end
+  self.witchConverted=self.witchConverted or {};self.witchLabels=self.witchLabels or {}
+  if self.witchConverted[plr]==char then return end
+  local counts,own=roleContext(Players:GetPlayers())
+  local _,color,known=roleFor(plr,counts,own)
+  local actor=self.witchActors and self.witchActors[plr]
+  if not (known=='witch' or self.witchLabels[plr]==char or (actor and actor.character==char) or (color==factionColors.mafia and self.deduced[plr]=='witch')) then return end
+  self.witchConverted[plr]=char;self.witchLabels[plr]=nil
+  if self.witchActors then self.witchActors[plr]=nil end
+  self.deduced[plr]=nil;if self.deducedSides then self.deducedSides[plr]=nil end
+  self:push('role:identity-fraud:'..plr.UserId,'MAFIA CONFIRMED',self:name(plr)..' performed a confirmed Mafia attack. Witch label replaced (possible Identity Fraud).',factionColors.mafia)
+ end
  local function recordWeapon(plr,char,kind)
   if not plr or plr==player or plr.Character~=char then return end
+  if kind=='shot' then notices:confirmMafiaAttack(plr,char) end
   local old=weaponEvidence[plr]
   if old and old.character==char and (old.kind=='shot' or kind=='equipped') then return end
   weaponEvidence[plr]={character=char,kind=kind}
@@ -3707,6 +3742,7 @@ local function setupOverlay()
   if not actor or actor==player or actor.Character~=character or not victim or actor==victim then return false end
   local now=os.clock();local prior=self.testRoles[actor]
   if prior and prior.character==character and prior.victim==victim and now-prior.time<2.5 then return true end
+  notices:confirmMafiaAttack(actor,character)
   self.testRoles[actor]={character=character,victim=victim,time=now}
   self.serial+=1
   notices:push('stab:'..self.serial,'STAB CONFIRMED',notices:name(actor)..' stabbed '..notices:name(victim)..'. Confirmed Mafia.',appearance.roleRGB.mafia or factionColors.mafia)
@@ -4135,7 +4171,7 @@ local function setupOverlay()
   table.insert(doorFolderHooks,map.DescendantRemoving:Connect(function(o) if doorHooks[o] then disconnect(doorHooks[o]);doorHooks[o]=nil end;recentLocks[o]=nil end))
  end
  function appearance.apply(target,m)
-  local percent=target:IsA('Player') and appearance.playerSize or appearance.medkitSize
+  local percent=(target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target])) and appearance.playerSize or appearance.medkitSize
   local scaleFactor=percent/100
   local width=m.accountRow and (m.accountWidth or 156) or 156
   local height=m.baseHeight+(m.accountRow and 36 or 0)
@@ -4183,7 +4219,7 @@ local function setupOverlay()
   local key=roleColorKey or (target:IsA('Player') and 'unknown' or 'medkit')
   color=appearance.themeColor(key,color)
   local headerHeight=0
-  local fillTransparency=(target:IsA('Player') and appearance.playerFill or appearance.medkitFill)/100
+  local fillTransparency=((target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target])) and appearance.playerFill or appearance.medkitFill)/100
   local m=marks[target]
   if m and not m.bill.Parent then clearMark(target);m=nil end
   if m and (m.adornee~=adornee or m.anchor~=anchor) then
@@ -4455,8 +4491,8 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then notices.witchFrame=nil;notices.witchObserved={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
-  if not opts.players then notices.witchFrame=nil;notices.witchObserved={};appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
+  if not ready then notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
+  if not opts.players then notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
   if opts.players then
@@ -4713,10 +4749,23 @@ local function setupOverlay()
    for _,plr in ipairs(playerList) do
     if plr~=player then
      local targetOk,targetErr=pcall(function()
-     local char=plr.Character;local hum=char and char:FindFirstChildOfClass('Humanoid');local rootPart=char and (char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart)
+     local char=plr.Character;local hum=char and char:FindFirstChildOfClass('Humanoid');local rootPart=char and (char:FindFirstChild('HumanoidRootPart') or char.PrimaryPart or char:FindFirstChild('Head') or anchorFor(char))
+     notices.bodyWatch=notices.bodyWatch or {};notices.corpseModels=notices.corpseModels or {}
+     local previous=notices.bodyWatch[plr]
+     if previous and previous.model~=char and previous.model:IsDescendantOf(workspace) then
+      local oldHum=previous.model:FindFirstChildOfClass('Humanoid')
+      if previous.dead or previous.model:GetAttribute('Dead')==true or (oldHum and oldHum.Health<=0 and not previous.model:GetAttribute('Downed')) then notices.corpseModels[previous.model]=previous end
+     end
+     local downed=char and (plr:GetAttribute('Downed')==true or char:GetAttribute('Downed')==true)
+     local dead=char and (char:GetAttribute('Dead')==true or plr:GetAttribute('Dead')==true or (hum and hum.Health<=0 and not downed))
+     if char and char:IsDescendantOf(workspace) then
+      local body=previous and previous.model==char and previous or {model=char,name=notices:name(plr),owner=plr}
+      body.dead=dead==true;body.name=notices:name(plr);notices.bodyWatch[plr]=body
+      if dead then notices.corpseModels[char]=body else notices.corpseModels[char]=nil end
+     end
      local recovery=recoveryStates[plr]
      local recovered=recovery and recovery.character==char and not recovery.downed and recovery.untilTime>sampleTime
-     if char and rootPart and rootPart:IsA('BasePart') and hum and hum.Health>0 and not char:GetAttribute('Dead') and not plr:GetAttribute('Dead') and char:IsDescendantOf(workspace) then
+     if char and rootPart and rootPart:IsA('BasePart') and hum and (hum.Health>0 or downed) and not dead and char:IsDescendantOf(workspace) then
       local gunOut=phase=='Night' and visibleGun(char) and roleCandidate(plr,'mafia',disguiseCounts,myRole)
       if gunOut then
        recordWeapon(plr,char,'equipped')
@@ -4797,12 +4846,14 @@ local function setupOverlay()
       end
       local witchActor=notices.witchActors and notices.witchActors[plr]
       if witchActor then
-       if witchActor.character~=char or color~=factionColors.mafia or (known and known~='witch') or testStab or (weapon and weapon.character==char and (weapon.kind=='equipped' or weapon.kind=='aimed' or weapon.kind=='shot')) then
+       if witchActor.character~=char or (known and known~='witch' and known~='mafia') or testStab or (weapon and weapon.character==char and weapon.kind=='shot') then
         notices.witchActors[plr]=nil
        else
-        table.clear(parts);table.insert(parts,'WITCH');effectiveRole='witch'
+        table.clear(parts);table.insert(parts,'WITCH');effectiveRole='witch';color=factionColors.mafia
        end
       end
+      if notices.witchConverted and notices.witchConverted[plr]==char then table.clear(parts);table.insert(parts,'MAFIA');effectiveRole='mafia';color=factionColors.mafia end
+      if effectiveRole=='witch' then notices.witchLabels=notices.witchLabels or {};notices.witchLabels[plr]=char end
       if opts.players then
        local display=plr:GetAttribute('DisguiseName')
        if type(display)~='string' or display=='' then display=char:GetAttribute('DisguiseName') end
@@ -4816,21 +4867,34 @@ local function setupOverlay()
       local voteLabel=showMeetingVotes and voteState:label(plr) or nil
       local clue=opts.players and clues[plr]
       if clue then table.insert(parts,clue.text) end
-      if recovered then table.insert(parts,'Recovered from downed') end
+      if downed then table.insert(parts,'DOWNED') elseif recovered then table.insert(parts,'Recovered from downed') end
       if opts.players and #parts==0 then table.insert(parts,'•') end
       local native=char:FindFirstChild('managedHighlight')
       local hasNative=native and native:IsA('Highlight') and native.Enabled
       local anchor=char:FindFirstChild('Head') or rootPart
       if not anchor:IsA('BasePart') then anchor=rootPart end
       local factionPriority=color==factionColors.mafia or color==factionColors.veil
+      local body=notices.bodyWatch[plr];if body then body.color=color;body.role=effectiveRole end
       local colorKey=effectiveRole or (color==factionColors.mafia and 'mafia' or color==factionColors.veil and 'veil' or color==factionColors.town and 'town' or nil)
       if effectiveRole=='bodyguard' and (color==factionColors.mafia or color==factionColors.veil) then colorKey=color==factionColors.mafia and 'mafia' or 'veil' end
-      local shade=opts.players and (factionPriority or not lightweight)
+      local shade=opts.players and (downed or factionPriority or not lightweight)
       if shade then highlightCount=highlightCount+1 end
       table.insert(candidates,{target=plr,model=char,anchor=anchor,color=color or playerColor,text=table.concat(parts,'\n'),shade=shade,distance=distance,knownRole=known~=nil,teamPriority=factionPriority,silence=silence,roleColorKey=colorKey,voteLabel=voteLabel})
      end
      end)
      if not targetOk and os.clock()-lastErrorAt>=3 then lastErrorAt=os.clock();warn('[Kitty Mafia ESP player] '..tostring(targetErr)) end
+    end
+   end
+  end
+  if opts.players then
+   for model,body in pairs(notices.corpseModels or {}) do
+    if not model:IsDescendantOf(workspace) then notices.corpseModels[model]=nil
+    else
+     local a=model:FindFirstChild('Head') or model:FindFirstChild('HumanoidRootPart') or anchorFor(model)
+     if a and a:IsA('BasePart') then
+      highlightCount+=1
+      table.insert(candidates,{target=model,model=model,anchor=a,color=body.color or playerColor,text=body.name..'\nDEAD | CORPSE',shade=true,distance=(a.Position-camera.CFrame.Position).Magnitude,roleColorKey=body.role or 'unknown',teamPriority=true})
+     end
     end
    end
   end
@@ -4880,7 +4944,8 @@ local function setupOverlay()
   end
   -- Remove switched-off categories immediately without affecting the other ESP.
   for target in pairs(marks) do
-   if (target:IsA('Player') and not opts.players) or (not target:IsA('Player') and not opts.medkits) then clearMark(target) end
+   local isPlayer=target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target]~=nil)
+   if (isPlayer and not opts.players) or (not isPlayer and not opts.medkits) then clearMark(target) end
   end
   lastResolve=-math.huge;lastClueResolve=-math.huge
   if tickConnection then return end
@@ -4889,7 +4954,7 @@ local function setupOverlay()
   for _,o in ipairs(CS:GetTagged('MedkitPickup')) do medkits[o]=true end
   table.insert(hooks,CS:GetInstanceAddedSignal('MedkitPickup'):Connect(function(o) medkits[o]=true end))
   table.insert(hooks,CS:GetInstanceRemovedSignal('MedkitPickup'):Connect(function(o) medkits[o]=nil;clearMark(o) end))
-  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) notices:rememberMafiaDeparture(plr);if notices.witchActors then notices.witchActors[plr]=nil end;if notices.witchObserved then notices.witchObserved[plr]=nil end;if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;appearance.stab.testRoles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.haunts[plr]=nil;notices.hauntFacing[plr]=nil;if notices.lastHauntActor==plr then notices.lastHauntActor=nil;notices.lastHauntText=nil end;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
+  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) notices:rememberMafiaDeparture(plr);if notices.witchHistory then notices.witchHistory[plr]=nil end;if notices.witchLabels then notices.witchLabels[plr]=nil end;if notices.witchConverted then notices.witchConverted[plr]=nil end;if notices.bodyWatch then notices.bodyWatch[plr]=nil end;if notices.witchActors then notices.witchActors[plr]=nil end;if notices.witchObserved then notices.witchObserved[plr]=nil end;if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;appearance.stab.testRoles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.haunts[plr]=nil;notices.hauntFacing[plr]=nil;if notices.lastHauntActor==plr then notices.lastHauntActor=nil;notices.lastHauntText=nil end;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
   table.insert(hooks,workspace.ChildRemoved:Connect(function(o) if o.Name=='Map' then stopDoors();table.clear(recoveryStates);clearMarks();local ok,started=pcall(function() return svc.gameStarted:get() end);if not ok or started~=true then clearRoleData() end end end))
   lastResolve=-math.huge
   local elapsed=.5;local busy=false
