@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.30: resolve remaining Mafia killer labels after a confirmed Bodyguard elimination and Witch identification.
 -- V17.29: remove experimental wording from Witch Silence UI; preserve detection and saved setting.
 -- V17.28: single surviving Veil Omen supersedes historical mantle labels; retain existing two-survivor handling.
 -- V17.27: simplify final living Mafia ESP to MAFIA; retain distinct Witch/Bodyguard labels and notifications.
@@ -191,7 +192,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.29',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.30',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2045,7 +2046,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.guardHistory={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -3317,6 +3318,8 @@ local function setupOverlay()
   if not lastRoundStarted then return end
   local counts,own=roleContext(Players:GetPlayers())
   local id=self:exactMafiaRole(p,counts,own)
+  local guard=self.guardHistory and self.guardHistory[p.UserId]
+  if guard and not id then id='bodyguard' end
   if id=='mafia' or id=='witch' or id=='bodyguard' then
    self.mafiaDeparted=self.mafiaDeparted or {};self.mafiaDeparted[p.UserId]=id
   end
@@ -3398,6 +3401,57 @@ local function setupOverlay()
   for _,p in ipairs(unknown) do
    self.deduced[p]=id;self.deducedSides[p]='mafia'
    self:push('deduce:mafia:'..p.UserId..':'..id,'ROLE DEDUCTION',self:name(p)..' — likely '..string.upper(id)..' (Witch departed; '..killers..'/'..mafiaCaps.mafia[2]..' verified killer slots, '..guards..'/'..maxGuard..' known Bodyguards).',factionColors.mafia)
+  end
+ end
+ -- Bodyguard slots are round-wide. A dead or departed confirmed guard still consumes a slot.
+ function notices:deduceAfterGuard(list,counts,own,mafiaCaps,maxGuard)
+  if self:trustMafiaTeam(own) or maxGuard<1 or mafiaCaps.witch[2]<1 then return end
+  self.guardHistory=self.guardHistory or {}
+  local guards,removed,seen=0,0,{}
+  local witches,killers=0,0
+  local unknown,rememberedWitches={},{}
+  for _,p in ipairs(list) do
+   local uid,c=p.UserId,p.Character
+   seen[uid]=true
+   local exact=self:exactMafiaRole(p,counts,own)
+   local _,color,known=roleFor(p,counts,own)
+   local h=c and c:FindFirstChildOfClass('Humanoid')
+   local downed=p:GetAttribute('Downed') or (c and c:GetAttribute('Downed'))
+   local dead=p:GetAttribute('Dead')==true or (c and c:GetAttribute('Dead')==true) or (h and h.Health<=0 and not downed)
+   local guard=self.guardHistory[uid]
+   if exact=='bodyguard' or known=='bodyguard' then
+    guard=guard or {};self.guardHistory[uid]=guard
+    if c then guard.character=c end
+   elseif exact or (known and known~='mafia' and known~='veil') then
+    self.guardHistory[uid]=nil;guard=nil
+   end
+   if guard then
+    local old=guard.character
+    local oldHum=old and old:FindFirstChildOfClass('Humanoid')
+    if dead or (old and old~=c and (old:GetAttribute('Dead')==true or (oldHum and oldHum.Health<=0 and not old:GetAttribute('Downed')))) then guard.removed=true end
+    if livingRoot(p) and not downed then guard.removed=false end
+    guards+=1;if guard.removed then removed+=1 end
+   elseif p~=player and livingRoot(p) and color==factionColors.mafia then
+    local w=weaponEvidence[p]
+    local stab=appearance.stab.testRoles[p]
+    local weaponConflict=(w and w.character==c and (w.kind=='equipped' or w.kind=='aimed' or w.kind=='shot')) or (stab and stab.character==c)
+    local remembered=not exact and not known and not weaponConflict and ((self.witchLabels and self.witchLabels[p]==c) or (self.deduced[p]=='witch' and self.deducedSides[p]=='mafia'))
+    if exact=='witch' or known=='witch' or remembered then
+     witches+=1
+     if remembered then rememberedWitches[#rememberedWitches+1]=p end
+    elseif exact=='mafia' then killers+=1
+    elseif not exact and (not known or known=='mafia') then unknown[#unknown+1]=p end
+   end
+  end
+  for uid,id in pairs(self.mafiaDeparted or {}) do
+   if not seen[uid] and id=='bodyguard' then guards+=1;removed+=1 end
+  end
+  if removed<1 or guards~=maxGuard or witches~=mafiaCaps.witch[2] or killers+#unknown>mafiaCaps.mafia[2] then return end
+  for _,p in ipairs(rememberedWitches) do self.deduced[p]='witch';self.deducedSides[p]='mafia' end
+  for _,p in ipairs(unknown) do
+   self.witchRosterKillers[p]=p.Character
+   self.deduced[p]='mafia';self.deducedSides[p]='mafia'
+   self:push('deduce:guard-removed:'..p.UserId,'MAFIA CONFIRMED',self:name(p)..' — Witch identified and Bodyguard slots accounted for after elimination.',factionColors.mafia)
   end
  end
  function notices:deduce(list,counts,own)
@@ -3593,6 +3647,7 @@ local function setupOverlay()
    end
   end
   self:deduceAfterWitch(list,counts,own,mafiaCaps,maxGuard)
+  self:deduceAfterGuard(list,counts,own,mafiaCaps,maxGuard)
    if self:trustVeilTeam(own) then return end
   -- Starting roster slots stop being authoritative after a Veil loss or Omen.
   if not self.veilLoss and not self.omenPair then publish('veil',groups.veil,vValid) end
