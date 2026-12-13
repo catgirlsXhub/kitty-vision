@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.27: simplify final living Mafia ESP to MAFIA; retain distinct Witch/Bodyguard labels and notifications.
 -- V17.26: solid bright-red downed and corpse outlines, independent of theme; restore normal outlines on revival.
 -- V17.25: Witch attribution history, Identity Fraud override, downed and persistent corpse ESP.
 -- V17.24: deduce remaining Mafia killers after Witch identification only for a complete baseline-sized Mafia roster without Bodyguard evidence.
@@ -188,7 +189,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.26',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.27',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -4845,9 +4846,11 @@ local function setupOverlay()
       end
       local last=notices.lastMafia
       if last and last.player==plr and last.character==char and color==factionColors.mafia then
-       if last.grade=='confirmed' then table.clear(parts);table.insert(parts,'CONFIRMED MAFIA');effectiveRole='mafia'
-       elseif last.grade=='faction' then table.clear(parts);table.insert(parts,'MAFIA FACTION');effectiveRole=nil end
-       table.insert(parts,'LAST KNOWN MEMBER')
+       -- Short final-member display; faction evidence alone does not change confirmed role evidence.
+       if last.grade=='confirmed' or last.grade=='faction' or last.grade=='likely-mafia' then
+        table.clear(parts);table.insert(parts,'MAFIA')
+        if last.grade=='confirmed' then effectiveRole='mafia' elseif last.grade=='faction' then effectiveRole=nil end
+       end
       end
       local witchActor=notices.witchActors and notices.witchActors[plr]
       if witchActor then
