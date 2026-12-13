@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.32: experimental Harbinger dwell scoring, repeat attention, and optional role-selection head dip.
 -- V17.31: opt-in experimental discussion head-gaze correlation with explicit Omen targets.
 -- V17.30: resolve remaining Mafia killer labels after a confirmed Bodyguard elimination and Witch identification.
 -- V17.29: remove experimental wording from Witch Silence UI; preserve detection and saved setting.
@@ -193,7 +194,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.31',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.32',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2859,22 +2860,37 @@ local function setupOverlay()
    if p~=player and side=='veil' and (not known or known=='veil') and not inferred[p] and not self.deduced[p] then
     local rec=self.harbGaze[p]
     if not rec or rec.character~=v.char then rec={character=v.char,targets={}};self.harbGaze[p]=rec end
-    for t,e in pairs(rec.targets) do if now-e.last>4 or t.Character~=e.character then rec.targets[t]=nil end end
-    local best,first,second=nil,.94,-1
+    local dt=rec.sampleAt and math.clamp(now-rec.sampleAt,0,.3) or 0
+    rec.sampleAt=now
+    for t,e in pairs(rec.targets) do
+     if now-e.last>7 or t.Character~=e.character then rec.targets[t]=nil
+     else
+      while e.samples[1] and now-e.samples[1].at>7 do table.remove(e.samples,1) end
+     end
+    end
+    local look=v.head.CFrame.LookVector
+    local best,first,second=nil,.88,-1
     for t,w in pairs(roster) do
      if t~=p then
       local delta=w.head.Position-v.head.Position
       if delta.Magnitude>.1 and delta.Magnitude<=100 then
-       local dot=v.head.CFrame.LookVector:Dot(delta.Unit)
+       local dot=look:Dot(delta.Unit)
        if dot>first then second=first;first=dot;best=t elseif dot>second then second=dot end
       end
      end
     end
-    if best and first-second>=.015 then
+    if best and first-second>=.012 then
      local e=rec.targets[best]
-     if not e or e.character~=roster[best].char or now-e.last>1.1 then e={character=roster[best].char,first=now,count=0};rec.targets[best]=e end
-     e.last=now;e.count+=1
-    end
+     if not e or e.character~=roster[best].char then e={character=roster[best].char,samples={}};rec.targets[best]=e end
+     local prior=e.last
+     e.last=now;e.pitch=look.Y
+     -- Credit observed dwell only, not time spent looking away or an unsampled gap.
+     table.insert(e.samples,{at=now,dt=(rec.lastTarget==best and prior and now-prior<=.5) and dt or 0,quality=math.clamp((first-.88)/.12,0,1)})
+     rec.lastTarget=best;rec.lastFocus=best
+    else rec.lastTarget=nil end
+    -- A downward glance after attention may be role selection, but is never required.
+    local recent=rec.lastFocus and rec.targets[rec.lastFocus]
+    if recent and now-recent.last<=2.2 and recent.pitch and look.Y<recent.pitch-.14 then recent.dipAt=now end
    else self.harbGaze[p]=nil end
   end
   for p in pairs(self.harbGaze) do if not roster[p] then self.harbGaze[p]=nil end end
@@ -2883,14 +2899,34 @@ local function setupOverlay()
  function notices:matchHarbGaze(victim,counts,own)
   if not self.harbEnabled or not opts.players or self.harbPhase~='Discussion' or self:trustVeilTeam(own) or not victim or self:isVeilMember(victim,counts,own) then return end
   if RS:GetAttribute('GangWarFamilies') then return end
-  local now=os.clock();local candidate,count=nil,0
+  local now=os.clock();local candidate,bestScore,runner=nil,0,0
   for p,rec in pairs(self.harbGaze or {}) do
    local e=rec.targets[victim];local known,side=self:identity(p,counts,own)
-   if p~=victim and p~=player and livingRoot(p) and rec.character==p.Character and side=='veil' and (not known or known=='veil') and not inferred[p] and not self.deduced[p] and e and e.character==victim.Character and e.count>=2 and e.last-e.first>=.25 and now-e.last<=2.5 then candidate=p;count+=1 end
+   if p~=victim and p~=player and livingRoot(p) and rec.character==p.Character and side=='veil' and (not known or known=='veil') and not inferred[p] and not self.deduced[p] and e and e.character==victim.Character and now-e.last<=4.5 then
+    local dwell,weighted,longest,run,count,returns,previous=0,0,0,0,0,0,nil
+    for _,sample in ipairs(e.samples) do
+     local age=now-sample.at
+     if age>=0 and age<=7 then
+      count+=1
+      if not previous or sample.at-previous>.5 or sample.dt==0 then
+       if previous then returns+=1 end
+       run=0
+      end
+      dwell+=sample.dt
+      weighted+=sample.dt*(.65+.35*sample.quality)*(1-.35*age/7)
+      run+=sample.dt;longest=math.max(longest,run);previous=sample.at
+     end
+    end
+    if count>=3 and dwell>=.45 then
+     local score=weighted+.35*longest+math.min(returns,3)*.08+.30*math.max(0,1-(now-e.last)/4.5)
+     if e.dipAt and e.dipAt>=e.last and now-e.dipAt<=3 then score+=.12 end
+     if score>bestScore then runner=bestScore;bestScore=score;candidate=p elseif score>runner then runner=score end
+    end
+   end
   end
-  if count~=1 then return end
+  if not candidate or bestScore-runner<math.max(.18,bestScore*.15) then return end
   self.harbLabels=self.harbLabels or {}
-  for p,c in pairs(self.harbLabels) do if p~=candidate and c==p.Character then self.harbLabels={};return end end
+  for p in pairs(self.harbLabels) do if p~=candidate then self.harbLabels[p]=nil end end
   self.harbLabels[candidate]=candidate.Character
  end
  function notices:forgetVeilGuess(p)
@@ -5281,7 +5317,7 @@ local function setupOverlay()
  end
 
  do
-  local c=card('ESP','Harbinger Detection (Experimental)','Testing: discussion head direction + Omen target.',100)
+  local c=card('ESP','Harbinger Detection (Experimental)','Testing: sustained discussion gaze + Omen target.',100)
   local b
   local function apply(value)
    notices.harbEnabled=value==true;notices.harbGaze={};notices.harbLabels={};notices.harbPhase=nil
