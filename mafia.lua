@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V17.31: opt-in experimental discussion head-gaze correlation with explicit Omen targets.
 -- V17.30: resolve remaining Mafia killer labels after a confirmed Bodyguard elimination and Witch identification.
 -- V17.29: remove experimental wording from Witch Silence UI; preserve detection and saved setting.
 -- V17.28: single surviving Veil Omen supersedes historical mantle labels; retain existing two-survivor handling.
@@ -192,7 +193,7 @@ local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
 frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
 label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.30',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
+label(nav,'MAFIA V17.31',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
 label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
@@ -2046,7 +2047,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.guardHistory={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.harbGaze={};self.harbLabels={};self.harbPhase=nil;self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.guardHistory={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2841,6 +2842,57 @@ local function setupOverlay()
  end
  -- Pallbearer can abandon a mantle for a dead teammate's role. Keep exact native
  -- roles authoritative; historical inferred roles are not immutable.
+ function notices:sampleHarbGaze(list,phase,counts,own,now)
+  if not self.harbEnabled or not opts.players or self:trustVeilTeam(own) or RS:GetAttribute('GangWarFamilies') then
+   self.harbGaze={};self.harbLabels={};self.harbPhase=nil;return
+  end
+  self.harbGaze=self.harbGaze or {};self.harbLabels=self.harbLabels or {}
+  if phase~='Discussion' then self.harbGaze={};self.harbPhase=nil;return end
+  if self.harbPhase~='Discussion' then self.harbGaze={};self.harbPhase=phase end
+  local roster={}
+  for _,p in ipairs(list) do
+   local root,c=livingRoot(p);local h=c and c:FindFirstChild('Head')
+   if root and h and h:IsA('BasePart') and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then roster[p]={char=c,head=h} end
+  end
+  for p,v in pairs(roster) do
+   local known,side=self:identity(p,counts,own)
+   if p~=player and side=='veil' and (not known or known=='veil') and not inferred[p] and not self.deduced[p] then
+    local rec=self.harbGaze[p]
+    if not rec or rec.character~=v.char then rec={character=v.char,targets={}};self.harbGaze[p]=rec end
+    for t,e in pairs(rec.targets) do if now-e.last>4 or t.Character~=e.character then rec.targets[t]=nil end end
+    local best,first,second=nil,.94,-1
+    for t,w in pairs(roster) do
+     if t~=p then
+      local delta=w.head.Position-v.head.Position
+      if delta.Magnitude>.1 and delta.Magnitude<=100 then
+       local dot=v.head.CFrame.LookVector:Dot(delta.Unit)
+       if dot>first then second=first;first=dot;best=t elseif dot>second then second=dot end
+      end
+     end
+    end
+    if best and first-second>=.015 then
+     local e=rec.targets[best]
+     if not e or e.character~=roster[best].char or now-e.last>1.1 then e={character=roster[best].char,first=now,count=0};rec.targets[best]=e end
+     e.last=now;e.count+=1
+    end
+   else self.harbGaze[p]=nil end
+  end
+  for p in pairs(self.harbGaze) do if not roster[p] then self.harbGaze[p]=nil end end
+ end
+ -- Display-only evidence; never feeds role deduction or role capacity.
+ function notices:matchHarbGaze(victim,counts,own)
+  if not self.harbEnabled or not opts.players or self.harbPhase~='Discussion' or self:trustVeilTeam(own) or not victim or self:isVeilMember(victim,counts,own) then return end
+  if RS:GetAttribute('GangWarFamilies') then return end
+  local now=os.clock();local candidate,count=nil,0
+  for p,rec in pairs(self.harbGaze or {}) do
+   local e=rec.targets[victim];local known,side=self:identity(p,counts,own)
+   if p~=victim and p~=player and livingRoot(p) and rec.character==p.Character and side=='veil' and (not known or known=='veil') and not inferred[p] and not self.deduced[p] and e and e.character==victim.Character and e.count>=2 and e.last-e.first>=.25 and now-e.last<=2.5 then candidate=p;count+=1 end
+  end
+  if count~=1 then return end
+  self.harbLabels=self.harbLabels or {}
+  for p,c in pairs(self.harbLabels) do if p~=candidate and c==p.Character then self.harbLabels={};return end end
+  self.harbLabels[candidate]=candidate.Character
+ end
  function notices:forgetVeilGuess(p)
   local hint=inferred[p]
   if hint and factions[hint.id]=='veil' and not hint.direct then inferred[p]=nil end
@@ -2866,6 +2918,7 @@ local function setupOverlay()
   end
   if self.soloOmen and current[self.soloOmen.player]~=self.soloOmen.character then self.soloOmen=nil end
   if loss then
+   self.harbLabels={}
    self.veilLoss=true;self.omenPair=nil;self.veilActions={};self.nightVeil=nil
    for p in pairs(current) do self:forgetVeilGuess(p) end
   end
@@ -2883,7 +2936,7 @@ local function setupOverlay()
    for _,p in ipairs(list) do
     local c=p.Character;local reason=p:GetAttribute('DeathReason') or (c and c:GetAttribute('DeathReason'))
     if not livingRoot(p) and (reason=='Omen' or reason=='OmenGuarded') and self.omenReasons[p]~=c and c then
-     self.omenReasons[p]=c;self:observeOmen(list,counts,own,not loss and not self:isVeilMember(p,counts,own))
+     self.omenReasons[p]=c;self:observeOmen(list,counts,own,not loss and not self:isVeilMember(p,counts,own));if not loss then self:matchHarbGaze(p,counts,own) end
     end
    end
   end
@@ -2994,6 +3047,7 @@ local function setupOverlay()
  function notices:recordVeilActor(actor,id,counts,own)
    if self:trustVeilTeam(own) then return end
   if not actor or actor==player or not livingRoot(actor) or not roleCandidate(actor,id,counts,own) then return end
+  if self.harbLabels then self.harbLabels[actor]=nil end
   local pair=self.omenPair
   if pair then
    local ready,_,phase=readRound()
@@ -3913,7 +3967,13 @@ local function setupOverlay()
     -- Exact Omen-specific compatibility aliases only; no generic lightning or death.
     if phase=='Discussion' and (name=='omen' or name=='omenStrike' or name=='harbingerStrike' or name=='harbingerOmen') then
      local list=Players:GetPlayers();local counts,own=roleContext(list)
-     notices:observeOmen(list,counts,own,true);return
+     notices:observeOmen(list,counts,own,true)
+     local victim
+     if typeof(target)=='Instance' then
+      if target:IsA('Player') then victim=target elseif target:IsA('Model') then victim=Players:GetPlayerFromCharacter(target) end
+     end
+     if victim then notices:matchHarbGaze(victim,counts,own) end
+     return
     end
     local hauntNames={hauntBreath='Breath',hauntQuake='Quake',hauntStalker='Stalker'}
     if hauntNames[name] then
@@ -4576,7 +4636,7 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
+  if not ready then notices.harbGaze={};notices.harbLabels={};notices.harbPhase=nil;notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
   if not opts.players then notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
@@ -4826,6 +4886,7 @@ local function setupOverlay()
    else table.clear(doorPositions) end
    sampleRecoveries(playerList,sampleTime,phase,disguiseCounts,myRole)
    appearance.stab:sample(playerList,sampleTime,phase,disguiseCounts,myRole)
+   notices:sampleHarbGaze(playerList,phase,disguiseCounts,myRole,sampleTime)
    notices:veilPhase(playerList,phase,disguiseCounts,myRole)
     notices:sampleHauntFacing(playerList,phase,disguiseCounts,myRole)
    notices:sampleMirage(playerList,phase,disguiseCounts,myRole)
@@ -4908,6 +4969,14 @@ local function setupOverlay()
        if role~='MAFIA FACTION' then table.insert(parts,role) end
       elseif not notices:trustMafiaTeam(myRole) and not known and not channelEvidence[plr.UserId] and not empEvidence[plr] and appearance.stab.roles[plr] and appearance.stab.roles[plr].character==char then
        color=factionColors.mafia;effectiveRole='mafia'
+      end
+      local gazeLabel=notices.harbLabels and notices.harbLabels[plr]
+      if gazeLabel then
+       if not notices.harbEnabled or gazeLabel~=char or color~=factionColors.veil or downed or (known and known~='veil') or hint or deduction or not notices:isVeilMember(plr,disguiseCounts,myRole) then
+        notices.harbLabels[plr]=nil
+       else
+        table.clear(parts);table.insert(parts,'LIKELY HARBINGER')
+       end
       end
       local testStab=not notices:trustMafiaTeam(myRole) and appearance.stab.testRoles[plr]
       if testStab then
@@ -5211,6 +5280,17 @@ local function setupOverlay()
   end)
  end
 
+ do
+  local c=card('ESP','Harbinger Detection (Experimental)','Testing: discussion head direction + Omen target.',100)
+  local b
+  local function apply(value)
+   notices.harbEnabled=value==true;notices.harbGaze={};notices.harbLabels={};notices.harbPhase=nil
+   b.Text='Harbinger Detection: '..(notices.harbEnabled and 'ON' or 'OFF')
+   if notices.harbEnabled and not opts.players then opts.players=true;buttons.players[1].Text='Player ESP: ON';sync() end
+  end
+  b=button(c,'Harbinger Detection: OFF',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,30),function() apply(not notices.harbEnabled) end)
+  configHooks.experimentalHarbinger={get=function() return notices.harbEnabled==true end,apply=function(value) if type(value)=='boolean' then apply(value) end end}
+ end
  local votesCard=card('ESP','Voting','',76)
  do
   local b
