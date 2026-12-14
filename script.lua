@@ -1,3 +1,4 @@
+-- ORONA V93.13: automatic network-ping sampling, stale-sample handling, and dagger lifecycle reliability.
 -- ORONA V93.12: dagger attack lifecycle, native item keybind guard and fresh-state handling.
 -- ORONA V93.11: Studio-only place compatibility panel, accurate version labels, and dashboard UI resilience.
 -- ORONA V93.10: faster gun camera tracking, unchanged range and visibility checks.
@@ -3851,7 +3852,7 @@ H.parry = {
     range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
     -- Conservative observation freshness limits, NOT measured game parry windows.
     normalFreshness=0.30, lungeFreshness=0.45,
-    autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100,
+    autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100, pingValidAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false
 }
 
@@ -3863,15 +3864,22 @@ function H.parry.samplePing()
         local ok,seconds=pcall(Me.GetNetworkPing,Me)
         if ok and type(seconds)=='number' and seconds>=0 and seconds<10 then
             local sample=seconds*1000
-            q.pingMs=q.pingMs and (q.pingMs*.65+sample*.35) or sample
+            if not q.pingMs or now-q.pingValidAt>3 then
+                q.pingMs=sample
+            else
+                q.pingMs=q.pingMs*.65+sample*.35
+            end
+            q.pingValidAt=now
+        elseif now-q.pingValidAt>3 then
+            q.pingMs=nil
         end
     end
     return q.pingMs
 end
 function H.parry.pingLead()
-    local q=H.parry
-    local ms=(q.autoPing and (H.parry.samplePing() or 0)*.5 or 0)+q.pingOffsetMs
-    return math.clamp(ms/1000,-.1,.18)
+    -- Roblox reports round-trip latency in seconds; half is an estimate only.
+    local ms=(H.parry.samplePing() or 0)*.5
+    return math.clamp(ms/1000,0,.18)
 end
 -- Use the same normal eligibility conditions as the dagger controller.
 function H.parry.canAttempt()
@@ -4056,7 +4064,7 @@ function H.parry.confirmMarker(p,lunge,observedAttack)
 end
 
 function H.parry.onTrack(p,track)
-    if not H.parry.active or not track or H.parry.seenTracks[track] then return end
+    if not H.parry.active or not track or H.parry.seenTracks[track] or not H.parry.killer(p) then return end
     H.parry.seenTracks[track]=true
     local isAttack,lunging=H.parry.attackName(track)
     if not isAttack then
@@ -4136,6 +4144,7 @@ function H.parry.watch(p)
     H.parry.attackers[p]=info
     if animator and animator:IsA('Animator') then
         info.connection=animator.AnimationPlayed:Connect(function(track)
+            if H.parry.attackers[p]~=info or p.Character~=char then return end
             H.parry.onTrack(p,track)
         end)
         -- Only future playback edges count; an already playing track may be recovery.
@@ -4287,6 +4296,7 @@ end
 
 function H.parry.step(dt)
     if not H.parry.active or unloaded or not S.AutoParry then return end
+    H.parry.samplePing() -- throttled internally; also runs with menu closed and no attacks
     if not H.vaultRoundActive() then return end
     H.parry.clock+=math.min(dt,.1)
     H.parry.watchClock+=math.min(dt,.1)
@@ -4347,7 +4357,8 @@ function H.parry.bindResult()
     local result=folder and folder:FindFirstChild('parryResult')
     if not result or not result:IsA('RemoteEvent') then return end
     q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
-        if char~=Me.Character or not H.parry.dagger() then return end
+        if not char or char~=Me.Character then return end
+        -- A valid result may arrive after the dagger is put away.
         if q.cooldownCharacter~=char then
             q.cooldownCharacter=char;q.cooldownWeapon=H.parry.dagger()
         end
@@ -4385,6 +4396,8 @@ function H.parry.setEnabled(value)
         return
     end
     H.parry.clock=0;H.parry.watchClock=.5
+    H.parry.pingSampleAt=-100
+    H.parry.samplePing()
     H.parry.bindResult()
     H.parry.warnedInput=false;H.parry.warnedBinding=false
     H.parry.lastAttackDiagnostic=0
@@ -11618,7 +11631,7 @@ do
     function q.updatePingUI()
         local ms=H.parry.samplePing()
         heading.Text='Ping: '..(ms and tostring(math.floor(ms+.5)) or '--')..' ms'
-        auto.Text=q.autoPing and 'AUTO ON' or 'MANUAL'
+        auto.Text=ms and 'AUTO ON' or 'SAMPLING'
         local d=H.dashboard
         if d and d.ready and d.palette then
             auto.BackgroundColor3=d.palette[q.autoPing and 'selected' or 'raised']
@@ -11626,12 +11639,13 @@ do
         else
             auto.BackgroundColor3=q.autoPing and C.soft or C.pale
         end
-        trim.Text=string.format('Trim: %+d ms  |  reset',q.pingOffsetMs)
+        trim.Text=ms and 'Auto-adjusting' or 'Waiting for ping'
     end
-    H.con(auto.Activated,function() q.autoPing=not q.autoPing;q.updatePingUI() end)
-    H.con(minus.Activated,function() q.pingOffsetMs=math.max(-100,q.pingOffsetMs-10);q.updatePingUI() end)
-    H.con(plus.Activated,function() q.pingOffsetMs=math.min(100,q.pingOffsetMs+10);q.updatePingUI() end)
-    H.con(trim.Activated,function() q.pingOffsetMs=0;q.updatePingUI() end)
+    -- Retain the existing dashboard card but remove manual adjustment controls.
+    minus.Visible=false;plus.Visible=false
+    trim.Position=UDim2.fromOffset(9,31);trim.Size=UDim2.new(1,-18,0,27)
+    auto.Active=false;auto.Selectable=false
+    trim.Active=false;trim.Selectable=false;trim.AutoButtonColor=false
     q.updatePingUI()
     task.spawn(function()
         while not unloaded do
@@ -13202,7 +13216,7 @@ do
             version=1,switches=switches,espColors=table.clone(H.espColors.values),
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
-            parryPing={auto=H.parry.autoPing,trim=H.parry.pingOffsetMs},
+            parryPing={auto=true,trim=0},
             mouseUnlockKey=H.freeMouse.key.Name,
             dashboard=H.dashboard and H.dashboard.ready and {theme=H.dashboard.theme,zoom=H.dashboard.zoom,custom=table.clone(H.dashboard.custom),borderWidth=H.dashboard.borderWidth,textOutline=H.dashboard.textOutline} or nil,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
@@ -13236,13 +13250,9 @@ do
             local t=moonKey and (moonKey==Enum.UserInputType.MouseButton3 and 'Mouse 3' or moonKey.Name) or 'Unbound'
             bindButton.Text=t
         end
-        if type(data.parryPing)=='table' then
-            if type(data.parryPing.auto)=='boolean' then H.parry.autoPing=data.parryPing.auto end
-            if type(data.parryPing.trim)=='number' then
-                H.parry.pingOffsetMs=math.clamp(math.floor(data.parryPing.trim/10+.5)*10,-100,100)
-            end
-            if H.parry.updatePingUI then H.parry.updatePingUI() end
-        end
+        -- Migrate legacy profiles without restoring manual latency overrides.
+        H.parry.autoPing=true;H.parry.pingOffsetMs=0
+        if H.parry.updatePingUI then H.parry.updatePingUI() end
         if type(data.tpKey)=='string' then
             local ok,key=pcall(function() return Enum.KeyCode[data.tpKey] end)
             if ok and H.movement.validTPKey(key) then
@@ -14941,7 +14951,7 @@ function H.installDashboard()
     d.refreshColors()
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
-    controlCard('Combat','Ping adjustment','Automatic compensation and manual trim.',refs.ping,67)
+    controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
     toggleCard('Combat','Aimlock','Flashlight Aimlock','Existing flashlight control.')
     toggleCard('Combat','GunAimlock','Gun Aimlock','Existing gun control.')
     toggleCard('Movement','Moonwalk','Moonwalk','Existing movement toggle.')
@@ -15168,7 +15178,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.12 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.13 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15282,7 +15292,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.12 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.12 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.13 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.13 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
