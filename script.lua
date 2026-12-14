@@ -1,3 +1,4 @@
+-- ORONA V94.8: restore immediate RMB for ordinary swings; native action is fallback only.
 -- ORONA V94.7: native M1 lifecycle diagnostics and crouch integration status.
 -- ORONA V94.6: support native fast melee cues and authored attack animation metadata.
 -- ORONA V94.5: expose Abyss Walker Auto Crouch at the top of Combat.
@@ -3978,7 +3979,9 @@ function H.parry.nativeBridge()
 end
 
 function H.parry.nativeTiming()
+    local char=Me.Character
     return RS:IsStudio() or H.parry.nativeBridge()~=nil
+        or (char~=nil and char:FindFirstChild('KittyNativeCombatAssist')~=nil)
 end
 
 function H.parry.killer(p)
@@ -4172,18 +4175,25 @@ function H.parry.onTrack(p,track)
     attack.chargeStarted=charging or name:find('charge',1,true)~=nil
         or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
     attack.awaitingRelease=attack.chargeStarted
-    -- Evaluate an ordinary, uncharged swing synchronously at playback onset.
-    -- Set up marker/stop observers afterwards; lunges retain their old path.
-    -- Native invocation may yield; attach marker/stop observers first.
-    if not H.parry.nativeTiming() and not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
-        H.parry.evaluate(p,active,charging,stateLunge)
-    end
-    if H.parry.debug then
-        print('[Orona Parry] Swing detected:',p.Name,track.Name)
-    end
     local markerCons={}
     local trackWatch={connections=markerCons,player=p,character=p.Character}
     H.parry.trackWatches[track]=trackWatch
+    -- Attach the stop observer before dispatch in case a native fallback yields.
+    local stopped=track.Stopped:Connect(function()
+        if H.parry.attacks[p]==attack and not attack.parried then
+            attack.expires=os.clock()
+        end
+        for _,con in ipairs(trackWatch.connections) do con:Disconnect() end
+        H.parry.trackWatches[track]=nil
+        H.parry.seenTracks[track]=nil
+    end)
+    markerCons[#markerCons+1]=stopped
+    -- Fast ordinary swings must not wait for marker wiring, another Heartbeat,
+    -- or optional native cue integration. Use the normal input path immediately.
+    if not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
+        H.parry.evaluate(p,active,charging,stateLunge)
+    end
+    if H.parry.trackWatches[track]~=trackWatch or attack.parried then return end
     for _,marker in ipairs({'Hit','Swing','Strike','Release','Damage'}) do
         local ok,signal=pcall(function()
             return track:GetMarkerReachedSignal(marker)
@@ -4194,17 +4204,9 @@ function H.parry.onTrack(p,track)
             end)
         end
     end
-    local stopped
-    stopped=track.Stopped:Connect(function()
-        if H.parry.attacks[p]==attack and not attack.parried then
-            attack.expires=os.clock()
-        end
-        for _,con in ipairs(trackWatch.connections) do con:Disconnect() end
-        H.parry.trackWatches[track]=nil
-        -- Reused AnimationTracks may represent a later new LMB swing.
-        H.parry.seenTracks[track]=nil
-    end)
-    trackWatch.connections[#trackWatch.connections+1]=stopped
+    if H.parry.debug then
+        print('[Orona Parry] Swing detected:',p.Name,track.Name)
+    end
     H.parry.evaluate(p,active,charging,stateLunge)
 end
 
@@ -4465,29 +4467,29 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if attack.chargeStarted and charging and not attack.released then return end
     if attack.dispatching then return end
     attack.dispatching=true
-    local fired
-    local nativeResultArrived=false
-    if native then
+    local q=H.parry
+    local token={character=own,results=q.diagnostics.results}
+    q.nativeRequest=token
+    -- Normal RMB is the primary activation path, even with an installed bridge.
+    -- A native request is only a fallback for a dispatch failure, never a second
+    -- attempt after RMB was sent. Actual game results remain authoritative.
+    local fired=H.parry.rightClick()
+    if not fired and q.diagnostics.results==token.results and native
+        and robloxHasFocus and not UIS:GetFocusedTextBox() and not q.rmbHeld then
         local bridge=H.parry.nativeBridge()
         if bridge then
-            local q=H.parry
-            local token={character=own,results=q.diagnostics.results}
-            q.nativeRequest=token
             local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
-            if q.nativeRequest==token then q.nativeRequest=nil end
-            if Me.Character~=own then attack.dispatching=false;return end
-            nativeResultArrived=q.diagnostics.results~=token.results
             fired=ok and accepted==true
-            H.parry.lastInputMethod='Native dagger'
-            if not fired and not nativeResultArrived then H.parry.status('Native dagger rejected: '..tostring(ok and reason or accepted)) end
-        else
-            H.parry.status('Native dagger bridge not installed')
-            fired=false
+            H.parry.lastInputMethod='Native dagger fallback'
+            if not fired and q.diagnostics.results==token.results then
+                H.parry.status('Native fallback rejected: '..tostring(ok and reason or accepted))
+            end
         end
-    else
-        fired=H.parry.rightClick()
     end
+    if q.nativeRequest==token then q.nativeRequest=nil end
     attack.dispatching=false
+    if Me.Character~=own then return end
+    local nativeResultArrived=q.diagnostics.results~=token.results
     if H.parry.debug then
         print('[Orona Parry] Attempted right-click:',p.Name,
             'distance:',math.floor(dist*10)/10,'dispatched:',fired)
@@ -4702,7 +4704,8 @@ function H.combatAssist.step()
         local event=folder:FindFirstChild('IncomingLunge')
         if event and event:IsA('BindableEvent') then
             q.cue=event.Event:Connect(function(killer,id,kind)
-                if unloaded or not S.AutoParry or not H.parry.nativeBridge()
+                if unloaded or not S.AutoParry or not H.parry.active
+                    or not Me.Character or q.folder~=Me.Character:FindFirstChild('KittyNativeCombatAssist')
                     or not H.vaultRoundActive()
                     or typeof(killer)~='Instance' or not killer:IsA('Player')
                     or not H.parry.killer(killer) or type(id)~='string' then return end
@@ -15567,7 +15570,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.7 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.8 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15692,7 +15695,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.7 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.7 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.8 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.8 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
