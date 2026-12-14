@@ -1,3 +1,4 @@
+-- ORONA V95: local-only emote lounge with isolated avatar, original dance presets and editable Roblox audio/animation IDs.
 -- ORONA V94.10: separate Dark Severance (RMB) from Abyssal Burst (Q); use explicit native overhead cue only.
 -- ORONA V94.9: hold crouch and independent parry timing; incorrect wave cue superseded.
 -- ORONA V94.8: restore immediate RMB for ordinary swings; native action is fallback only.
@@ -14626,8 +14627,161 @@ if input.UserInputType==Enum.UserInputType.MouseButton1 then
 dragging=false
 end
 end)
+-- ===== V95: LOCAL EMOTES =====
+do
+    local q={volume=.55,status='Choose an emote',entries={
+        {name='Griddy',song='Griddy / Right Foot Creep',audio='117617220419742',animation='',style=1,bpm=100},
+        {name='Scenario',song='Scenario / LOVE SCENARIO',audio='3025695595',animation='',style=2,bpm=118},
+        {name='Nutcracker',song='Crackdown (Fortnite) - add permitted audio ID',audio='',animation='',style=3,bpm=120},
+        {name='Electro Shuffle',song='Stadium Rave (A) - APM Music',audio='1846368080',animation='',style=4,bpm=125},
+    }}
+    H.emotes=q
+    local function status(message)
+        q.status=message
+        if q.statusLabel and q.statusLabel.Parent then q.statusLabel.Text=message end
+    end
+    local function asset(value)
+        local id=tostring(value or ''):match('^%s*(%d+)%s*$') or tostring(value or ''):match('^rbxassetid://(%d+)$')
+        return id and id~='0' and 'rbxassetid://'..id or nil
+    end
+    function q.stop(message)
+        if q.render then q.render:Disconnect();q.render=nil end
+        if q.track then pcall(function() q.track:Stop(0);q.track:Destroy() end);q.track=nil end
+        if q.sound then q.sound:Destroy();q.sound=nil end
+        if q.clone then q.clone:Destroy();q.clone=nil end
+        for part,old in pairs(q.hidden or {}) do
+            if part.Parent and part.LocalTransparencyModifier==1 then part.LocalTransparencyModifier=old end
+        end
+        q.hidden=nil;q.active=nil
+        status(message or 'Stopped / choose an emote')
+    end
+    function q.setVolume(v)
+        q.volume=math.clamp(v,0,1)
+        if q.sound then q.sound.Volume=q.volume end
+    end
+    local function pose(style,t)
+        local a,b,c=math.sin(t),math.cos(t),math.sin(t*2)
+        local x,y,z,rx,ry,rz,lk,rk,le,re
+        if style==1 then
+            x,y,z=34*a,-34*a,6*c;rx,ry,rz=-12+23*b,-12-23*b,12
+            lk,rk=math.max(0,35*b),math.max(0,-35*b);le,re=-65-18*a,-65+18*a
+        elseif style==2 then
+            x,y,z=17*a,-17*a,14*b;rx,ry,rz=-40+42*b,-40-42*b,28+13*c
+            lk,rk=12+12*math.max(0,a),12+12*math.max(0,-a);le,re=-75+25*c,-75-25*c
+        elseif style==3 then
+            x,y,z=40*a,-40*a,12*c;rx,ry,rz=-20+48*a,-20-48*a,55
+            lk,rk=25+22*b,25-22*b;le,re=-48+30*b,-48-30*b
+        else
+            x,y,z=48*a,-48*a,16*b;rx,ry,rz=28*b,-28*b,18+12*c
+            lk,rk=math.max(0,55*b),math.max(0,-55*b);le,re=-35-18*a,-35+18*a
+        end
+        return {root={-5+4*c,7*a,5*b},waist={5*c,12*a,8*b},neck={-4*c,-7*a,-5*b},
+            leftshoulder={rx,0,-rz},rightshoulder={ry,0,rz},leftelbow={le,0,0},rightelbow={re,0,0},
+            lefthip={x,0,z},righthip={y,0,-z},leftknee={lk,0,0},rightknee={rk,0,0},
+            leftankle={-lk*.35,0,0},rightankle={-rk*.35,0,0}}
+    end
+    function q.play(e)
+        if unloaded then return end
+        if q.active==e then q.stop();return end
+        q.stop()
+        local char=Me.Character
+        local hum=char and char:FindFirstChildOfClass('Humanoid')
+        local root=char and char:FindFirstChild('HumanoidRootPart')
+        if not hum or hum.Health<=0 or not root then status('No living character');return end
+        if hum.MoveDirection.Magnitude>.1 then status('Stand still to dance');return end
+        local arch=char.Archivable
+        local ok,copy=pcall(function() char.Archivable=true;return char:Clone() end)
+        char.Archivable=arch
+        if not ok or not copy then status('Avatar could not be copied');return end
+        q.clone=copy;q.hidden={};q.active=e
+        local cr=copy:FindFirstChild('HumanoidRootPart')
+        if not cr then q.stop('Avatar root missing');return end
+        copy.Name='KittyLocalEmotePreview'
+        local prepared,err=pcall(function()
+            for _,o in ipairs(copy:GetDescendants()) do
+                if o.Parent then
+                    if o:IsA('LuaSourceContainer') or o:IsA('Animator') or o:IsA('Sound') or o:IsA('Tool')
+                        or o:IsA('ProximityPrompt') or o:IsA('ClickDetector') or o:IsA('ParticleEmitter')
+                        or o:IsA('Trail') or o:IsA('Beam') or o:IsA('Highlight') or o:IsA('BillboardGui')
+                        or o:IsA('SurfaceGui') or o:IsA('ForceField') or o:IsA('BodyMover') then o:Destroy()
+                    elseif o:IsA('BasePart') then
+                        o.CanCollide=false;o.CanTouch=false;o.CanQuery=false;o.Anchored=(o==cr);o.Massless=true
+                        o.LocalTransparencyModifier=0
+                    elseif o:IsA('Humanoid') then
+                        o.DisplayDistanceType=Enum.HumanoidDisplayDistanceType.None;o.AutoRotate=false
+                        o.BreakJointsOnDeath=false;o.EvaluateStateMachine=false
+                    end
+                end
+            end
+            copy.PrimaryPart=cr;copy:PivotTo(root.CFrame);copy.Parent=workspace.CurrentCamera or workspace
+            for _,o in ipairs(char:GetDescendants()) do
+                if o:IsA('BasePart') then q.hidden[o]=o.LocalTransparencyModifier;o.LocalTransparencyModifier=1 end
+            end
+        end)
+        if not prepared then q.stop('Avatar preview unavailable: '..tostring(err));return end
+        local joints={}
+        for _,o in ipairs(copy:GetDescendants()) do
+            if o:IsA('Motor6D') then
+                local key=o.Name:lower():gsub('[^%a]','')
+                if key=='rootjoint' then key='root' end
+                joints[#joints+1]={motor=o,base=o.C0,key=key};o.Transform=CFrame.identity
+            end
+        end
+        local exact=false
+        local animId=asset(e.animation)
+        if animId then
+            local h=copy:FindFirstChildOfClass('Humanoid')
+            if h then
+                local animator=Instance.new('Animator');animator.Parent=h
+                local anim=Instance.new('Animation');anim.AnimationId=animId;anim.Parent=copy
+                local loaded,track=pcall(function() return animator:LoadAnimation(anim) end)
+                if loaded and track then
+                    q.track=track
+                    exact=pcall(function() track.Looped=true;track.Priority=Enum.AnimationPriority.Action4;track:Play(.1) end)
+                end
+            end
+        end
+        local audio=asset(e.audio)
+        if audio then
+            local sound=Instance.new('Sound');sound.Name='KittyLocalEmoteMusic';sound.SoundId=audio
+            sound.Looped=true;sound.Volume=q.volume;sound.Parent=game:GetService('SoundService');q.sound=sound
+            pcall(function() sound:Play() end)
+        end
+        local start,initial,health=os.clock(),root.Position,hum.Health
+        local checked=false
+        status(e.name..' / '..(exact and 'custom animation' or 'dance approximation')..(audio and ' / loading audio' or ' / add music ID'))
+        q.render=RS.RenderStepped:Connect(function()
+            if unloaded or Me.Character~=char or not root.Parent or hum.Health<=0 or hum.Health<health
+                or hum.MoveDirection.Magnitude>.1 or (root.Position-initial).Magnitude>1.25 or not copy.Parent then
+                q.stop('Emote ended / movement or character change');return
+            end
+            for part in pairs(q.hidden) do if part.Parent then part.LocalTransparencyModifier=1 end end
+            local elapsed=os.clock()-start
+            if exact and elapsed>3 and (not q.track or q.track.Length<=0) then
+                if q.track then q.track:Stop(0);q.track:Destroy();q.track=nil end
+                exact=false
+            end
+            local phase=elapsed*e.bpm/60*math.pi
+            if exact then copy:PivotTo(root.CFrame) else
+                copy:PivotTo(root.CFrame*CFrame.new(0,.11*(1-math.cos(phase*2)),0))
+                local angles=pose(e.style,phase)
+                for _,j in ipairs(joints) do
+                    local v=angles[j.key]
+                    if v and j.motor.Parent then j.motor.C0=j.base*CFrame.Angles(math.rad(v[1]),math.rad(v[2]),math.rad(v[3])) end
+                end
+            end
+            if elapsed>4 and not checked then
+                checked=true
+                status(e.name..' / '..(exact and 'custom animation' or 'dance approximation')
+                    ..(not audio and ' / add music ID' or (q.sound and q.sound.IsLoaded and ' / music loaded' or ' / audio unavailable: check permissions')))
+            end
+        end)
+    end
+end
+
 local function unload()
 if unloaded then return end
+if H.emotes then H.emotes.stop() end
 if H.freeMouse then H.freeMouse.stop(true) end
 if H.visualLighting then H.visualLighting.stop() end
 restoreMouse()
@@ -15185,7 +15339,7 @@ function H.installDashboard()
     label(nav,'  /  WORKSPACE',10,UDim2.fromOffset(14,86),UDim2.fromOffset(154,19),'muted',true)
     local defs={{'Overview','01','Your session at a glance'},{'Visuals','02','Visual settings and objective display'},
         {'Combat','03','Combat settings and dagger controls'},{'Movement','04','Camera and movement settings'},
-        {'Interface','05','Personalize your interface'},{'Customize','06','Curate your own visual identity'},{'Profiles','07','Your configuration library'}}
+        {'Interface','05','Personalize your interface'},{'Emotes','06','Private dance and music lounge'},{'Customize','07','Curate your own visual identity'},{'Profiles','08','Your configuration library'}}
     local top=frame(shell,'TitleBar',UDim2.fromOffset(208,12),UDim2.new(1,-220,0,78),'surface',15,7)
     outline(top,'line');shade(top,25,.72);top.Active=true
     frame(top,'TitleAccent',UDim2.fromOffset(12,17),UDim2.fromOffset(3,44),'accent',2,8)
@@ -15414,6 +15568,36 @@ function H.installDashboard()
     toggleCard('Interface','Rain','Kitty Rain & Sparkles','Decorative particles in the sidebar.')
     controlCard('Interface','Perk Viewer','Compact translucent roster and hover descriptions.',refs.perks,34)
     pairCard('Interface','Mouse Unlock','Choose a key to release and restore the cursor.',refs.cursor)
+    do
+        local q=H.emotes
+        local player=section('Emotes','EMOTE LOUNGE','CLIENT ONLY / Private avatar choreography and audio',136)
+        q.statusLabel=label(player,q.status,12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,30),'accent',true)
+        q.statusLabel.TextWrapped=true
+        local vol=label(player,'55%',12,UDim2.new(1,-144,0,93),UDim2.fromOffset(48,30),'ink',true)
+        vol.TextXAlignment=Enum.TextXAlignment.Center
+        button(player,'Stop emote',UDim2.fromOffset(12,93),UDim2.fromOffset(106,30),'raised',function() q.stop() end)
+        button(player,'-',UDim2.new(1,-175,0,93),UDim2.fromOffset(28,30),'raised',function() q.setVolume(q.volume-.1);vol.Text=math.floor(q.volume*100+.5)..'%' end)
+        button(player,'+',UDim2.new(1,-91,0,93),UDim2.fromOffset(28,30),'raised',function() q.setVolume(q.volume+.1);vol.Text=math.floor(q.volume*100+.5)..'%' end)
+        button(player,'Mute',UDim2.new(1,-59,0,93),UDim2.fromOffset(47,30),'raised',function() q.setVolume(q.volume>0 and 0 or .55);vol.Text=math.floor(q.volume*100+.5)..'%' end)
+        for _,spec in ipairs(q.entries) do
+            local e=spec
+            local card=section('Emotes',e.name,e.song,148)
+            local function field(value,hint,y)
+                local box=H.new('TextBox',{Position=UDim2.fromOffset(12,y),Size=UDim2.new(1,-124,0,29),
+                    Text=value,PlaceholderText=hint,ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,
+                    TextColor3=d.palette.ink,PlaceholderColor3=d.palette.muted,BackgroundColor3=d.palette.raised,
+                    BorderSizePixel=0,ZIndex=10},card)
+                H.round(box,7);paint(box,'TextColor3','ink');paint(box,'PlaceholderColor3','muted');paint(box,'BackgroundColor3','raised')
+                return box
+            end
+            local anim=field(e.animation,'Animation ID (optional)',54)
+            local music=field(e.audio,'Permitted music asset ID',89)
+            button(card,'Play / stop',UDim2.new(1,-106,0,54),UDim2.fromOffset(94,64),'raised',function()
+                e.animation=anim.Text;e.audio=music.Text;q.play(e)
+            end)
+            label(card,'Dance approximation unless accessible animation ID supplied.',10,UDim2.fromOffset(12,122),UDim2.new(1,-24,0,18),'muted')
+        end
+    end
     local appearance=section('Customize','Theme gallery','18 curated palettes. Select any theme to apply instantly.',314)
     for i,name in ipairs(themeOrder) do
         local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
@@ -15530,12 +15714,12 @@ function H.installDashboard()
     end
     for i,spec in ipairs(defs) do
         local name=spec[1]
-        local tab=button(nav,'',UDim2.fromOffset(11,112+(i-1)*46),UDim2.fromOffset(160,40),'nav',function() d.select(name) end)
+        local tab=button(nav,'',UDim2.fromOffset(11,112+(i-1)*40),UDim2.fromOffset(160,36),'nav',function() d.select(name) end)
         local marker=frame(tab,'Selected',UDim2.fromOffset(0,6),UDim2.fromOffset(3,28),'accent',2,10)
         local iconTile=frame(tab,'IndexTile',UDim2.fromOffset(10,7),UDim2.fromOffset(26,26),'raised',7,10)
         local indexLabel=label(iconTile,spec[2],10,UDim2.fromScale(0,0),UDim2.fromScale(1,1),'accent',true,11)
         indexLabel.TextXAlignment=Enum.TextXAlignment.Center
-        local text=label(tab,name,13,UDim2.fromOffset(44,0),UDim2.fromOffset(106,40),'muted',true,10)
+        local text=label(tab,name,13,UDim2.fromOffset(44,0),UDim2.fromOffset(106,36),'muted',true,10)
         d.nav[name]={button=tab,bar=marker,label=text}
         link(tab.MouseEnter,function()
             if not marker.Visible then tab.BackgroundColor3=d.palette.raised end
@@ -15638,7 +15822,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.10 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15763,7 +15947,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.10 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.10 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
