@@ -1,3 +1,4 @@
+-- ORONA V94.3: immediate close-range swing evaluation, attack-state edge listeners and unchanged lunge path.
 -- ORONA V94.2: explicit focused RMB press/release and truthful input diagnostics.
 -- ORONA V94.1: dagger diagnostics and optional native Studio action integration.
 -- ORONA V94: OBSIDIAN signature collection - premium dashboard redesign; UI only, all existing mechanics unchanged.
@@ -4095,7 +4096,7 @@ function H.parry.onTrack(p,track)
     local previous=H.parry.attacks[p]
     local attack
     if previous and previous.source=='state' and not previous.track
-        and now-previous.started<=.12 then
+        and now<previous.expires and now-previous.started<=.12 then
         attack=previous
         attack.source='animation'
         attack.lunging=attack.lunging or lunging
@@ -4106,15 +4107,20 @@ function H.parry.onTrack(p,track)
     attack.confirmed=true
     H.parry.diagnostics.swings+=1
     H.parry.status('Swing observed: '..p.Name)
-    if H.parry.debug then
-        print('[Orona Parry] Swing detected:',p.Name,track.Name)
-    end
     -- On a held/charged attack, wait for its release/strike state or marker.
-    local _,charging=H.parry.readAttackState(p)
+    local active,charging,stateLunge=H.parry.readAttackState(p)
     local name=(track.Name..' '..(track.Animation and track.Animation.Name or '')):lower()
     attack.chargeStarted=charging or name:find('charge',1,true)~=nil
         or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
     attack.awaitingRelease=attack.chargeStarted
+    -- Evaluate an ordinary, uncharged swing synchronously at playback onset.
+    -- Set up marker/stop observers afterwards; lunges retain their old path.
+    if not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
+        H.parry.evaluate(p,active,charging,stateLunge)
+    end
+    if H.parry.debug then
+        print('[Orona Parry] Swing detected:',p.Name,track.Name)
+    end
     local markerCons={}
     local trackWatch={connections=markerCons,player=p,character=p.Character}
     H.parry.trackWatches[track]=trackWatch
@@ -4151,6 +4157,9 @@ function H.parry.watch(p)
     local previous=H.parry.attackers[p]
     if previous and previous.character==char and previous.animator==animator then return end
     if previous and previous.connection then previous.connection:Disconnect() end
+    if previous then
+        for _,con in ipairs(previous.edgeConnections or {}) do con:Disconnect() end
+    end
     -- Do not retain an attack or a state edge from a different character/animator.
     H.parry.attacks[p]=nil
     H.parry.activeStates[p]=nil
@@ -4162,7 +4171,7 @@ function H.parry.watch(p)
             end
         end
     end
-    local info={character=char,animator=animator}
+    local info={character=char,animator=animator,edgeConnections={}}
     H.parry.attackers[p]=info
     if animator and animator:IsA('Animator') then
         info.connection=animator.AnimationPlayed:Connect(function(track)
@@ -4173,6 +4182,40 @@ function H.parry.watch(p)
         local active,charging=H.parry.readAttackState(p)
         H.parry.activeStates[p]=active and not charging
     end
+    -- React to an explicit normal attack-state edge without waiting for Heartbeat.
+    -- Charge/lunge state remains handled by the existing Heartbeat path.
+    local function normalEdge()
+        if H.parry.attackers[p]~=info or p.Character~=char
+            or not H.parry.active or not H.vaultRoundActive() then return end
+        local active,charging,lunging=H.parry.readAttackState(p)
+        if charging or lunging then return end
+        if not active then
+            local old=H.parry.attacks[p]
+            if old and old.source=='state' then old.expires=os.clock() end
+            H.parry.activeStates[p]=false
+            return
+        end
+        if H.parry.activeStates[p] then return end
+        H.parry.activeStates[p]=true
+        local atk=H.parry.attacks[p]
+        if not atk or os.clock()>=atk.expires then
+            atk=H.parry.newAttack(p,false,'state')
+            atk.confirmed=true
+            H.parry.diagnostics.swings+=1
+        end
+        H.parry.evaluate(p,active,false,false)
+    end
+    local function connectSource(node)
+        for _,key in ipairs({'Swinging','IsSwinging','AttackActive','IsAttacking',
+            'Attacking','HitActive','IsHitting','AttackReleased','AttackState','CombatState'}) do
+            info.edgeConnections[#info.edgeConnections+1]=node:GetAttributeChangedSignal(key):Connect(normalEdge)
+            local value=node:FindFirstChild(key)
+            if value and value:IsA('ValueBase') then
+                info.edgeConnections[#info.edgeConnections+1]=value.Changed:Connect(normalEdge)
+            end
+        end
+    end
+    connectSource(p);connectSource(char)
 end
 
 function H.parry.rightClick()
@@ -4323,6 +4366,7 @@ function H.parry.clearObservations()
     local q=H.parry
     for _,entry in pairs(q.attackers) do
         if entry.connection then entry.connection:Disconnect() end
+        for _,con in ipairs(entry.edgeConnections or {}) do con:Disconnect() end
     end
     for _,entry in pairs(q.trackWatches) do
         for _,con in ipairs(entry.connections) do con:Disconnect() end
@@ -4353,6 +4397,7 @@ function H.parry.step(dt)
         for p,info in pairs(H.parry.attackers) do
             if not p.Parent or p.Character~=info.character or not H.parry.killer(p) then
                 if info.connection then info.connection:Disconnect() end
+                for _,con in ipairs(info.edgeConnections or {}) do con:Disconnect() end
                 H.parry.attackers[p]=nil
                 H.parry.attacks[p]=nil
                 H.parry.activeStates[p]=nil
@@ -15274,7 +15319,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15393,7 +15438,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.2 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.2 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.3 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.3 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
