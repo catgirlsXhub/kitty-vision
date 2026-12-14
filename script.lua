@@ -1,3 +1,4 @@
+-- ORONA V94.9: game-export verified Abyss wave cue, hold crouch, and independent parry timing.
 -- ORONA V94.8: restore immediate RMB for ordinary swings; native action is fallback only.
 -- ORONA V94.7: native M1 lifecycle diagnostics and crouch integration status.
 -- ORONA V94.6: support native fast melee cues and authored attack animation metadata.
@@ -3979,14 +3980,23 @@ function H.parry.nativeBridge()
 end
 
 function H.parry.nativeTiming()
-    local char=Me.Character
-    return RS:IsStudio() or H.parry.nativeBridge()~=nil
-        or (char~=nil and char:FindFirstChild('KittyNativeCombatAssist')~=nil)
+    -- Observation timing does not depend on how the normal item action is
+    -- dispatched. The optional native bridge is checked separately.
+    return true
 end
 
+function H.parry.killerCharacter(char)
+    if not char then return false end
+    -- Verified in the exported KillerVisualsLoader: named killer attributes
+    -- are present on the character, independently of the generic Role flag.
+    for _,name in ipairs({'Abysswalker','Slasher','Butcher','Veil','Cure'}) do
+        if char:GetAttribute(name) then return true end
+    end
+    return false
+end
 function H.parry.killer(p)
     if p==Me or not p.Character then return false end
-    if H.isKiller(p) then return true end
+    if H.isKiller(p) or H.parry.killerCharacter(p.Character) then return true end
     if p.Team and p.Team.Name=='Survivors' then return false end
     local char=p.Character
     local role=char:GetAttribute('Role')
@@ -4172,9 +4182,14 @@ function H.parry.onTrack(p,track)
         attack.expires=math.max(attack.expires,attack.started+H.parry.lungeFreshness)
     end
     local name=(track.Name..' '..(track.Animation and track.Animation.Name or '')):lower()
-    attack.chargeStarted=charging or name:find('charge',1,true)~=nil
+    local heldTrack=name:find('charge',1,true)~=nil
         or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
+    -- The exported KillerActionController stops the hold animation and plays
+    -- the actual swing on commit. A stale charging attribute must not block
+    -- an independently recognized ordinary attack playback.
+    attack.chargeStarted=heldTrack or ((lunging or stateLunge) and charging)
     attack.awaitingRelease=attack.chargeStarted
+    if not attack.awaitingRelease then attack.released=true end
     local markerCons={}
     local trackWatch={connections=markerCons,player=p,character=p.Character}
     H.parry.trackWatches[track]=trackWatch
@@ -4190,8 +4205,8 @@ function H.parry.onTrack(p,track)
     markerCons[#markerCons+1]=stopped
     -- Fast ordinary swings must not wait for marker wiring, another Heartbeat,
     -- or optional native cue integration. Use the normal input path immediately.
-    if not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
-        H.parry.evaluate(p,active,charging,stateLunge)
+    if not attack.lunging and not stateLunge and not attack.awaitingRelease then
+        H.parry.evaluate(p,true,false,stateLunge)
     end
     if H.parry.trackWatches[track]~=trackWatch or attack.parried then return end
     for _,marker in ipairs({'Hit','Swing','Strike','Release','Damage'}) do
@@ -4349,7 +4364,7 @@ end
 function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if not H.parry.active or unloaded or menuOpen or not S.AutoParry
         or not H.vaultRoundActive() then return end
-    if Me.Character==nil or H.isKiller(Me) then return end
+    if Me.Character==nil or H.isKiller(Me) or H.parry.killerCharacter(Me.Character) then return end
     local now=os.clock()
     local attack=H.parry.attacks[p]
     if not attack or attack.parried then return end
@@ -4388,7 +4403,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
         or not ourRoot or not theirRoot then return end
     local active,charging,lunging=observedActive,observedCharging,observedLunging
     if active==nil then active,charging,lunging=H.parry.readAttackState(p) end
-    if charging and not active then return end
+    if charging and not active and not attack.released then return end
     local delta=ourRoot.Position-theirRoot.Position
     if math.abs(delta.Y)>7.5 then return end
     local flat=Vector3.new(delta.X,0,delta.Z)
@@ -4679,28 +4694,95 @@ end)
 -- ===== END V74 AUTO PARRY =====
 
 -- Native combat cues from the game's installed controller integration.
-H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled'}
+H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',waves={},waveCharacter=nil}
+function H.combatAssist.releaseKey()
+    local q=H.combatAssist
+    if q.releaseCtrl then
+        local ok,result=pcall(q.releaseCtrl)
+        if not ok or result==false then q.status='Crouch: Ctrl release failed';return false end
+        q.releaseCtrl=nil
+    end
+    return true
+end
+function H.combatAssist.holdKey()
+    local q=H.combatAssist
+    if q.releaseCtrl then return true end
+    if not robloxHasFocus or UIS:GetFocusedTextBox() then return false end
+    -- The exported KeybindsConfig defaults crouch to LeftControl, and
+    -- SurvivorAnimationsController uses InputBegan/InputEnded in hold mode.
+    local binding=Me:GetAttribute('kb_crouch')
+    if binding and binding~='' and binding~='LeftControl' then
+        q.status='Crouch: set crouch key to Left Ctrl';return false
+    end
+    if Me:GetAttribute('crouchtoggle') then
+        q.status='Crouch: turn off crouch toggle for hold mode';return false
+    end
+    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then return true end
+    local press=type(keypress)=='function' and keypress or env.keypress
+    local release=type(keyrelease)=='function' and keyrelease or env.keyrelease
+    if type(press)=='function' and type(release)=='function' then
+        local ok,result=pcall(press,0xA2)
+        if ok and result~=false then q.releaseCtrl=function() return release(0xA2) end;return true end
+    end
+    local ok,vim=pcall(function() return game:GetService('VirtualInputManager') end)
+    if ok and vim then
+        local sent,result=pcall(function() return vim:SendKeyEvent(true,Enum.KeyCode.LeftControl,false,game) end)
+        if sent and result~=false then
+            q.releaseCtrl=function() return vim:SendKeyEvent(false,Enum.KeyCode.LeftControl,false,game) end
+            return true
+        end
+    end
+    q.status='Crouch: Ctrl input unavailable'
+    return false
+end
+function H.combatAssist.waveThreat(root)
+    local q=H.combatAssist
+    local now=os.clock()
+    local threat=false
+    for i=#q.waves,1,-1 do
+        local w=q.waves[i]
+        local traveled=(now-w.started)*w.speed
+        if traveled>=w.range+5 then
+            table.remove(q.waves,i)
+        elseif root then
+            local delta=root.Position-w.origin
+            local along=delta:Dot(w.direction)
+            local side=(delta-w.direction*along)
+            -- Visual asset is about 12 studs wide and 7.3 studs deep.
+            -- This is a visual proximity estimate, not the server hitbox.
+            local forward=math.min(w.range,traveled)
+            local ahead=along-forward
+            if along>=-4 and along<=w.range+4 and math.abs(side.Y)<=7.5
+                and Vector3.new(side.X,0,side.Z).Magnitude<=8
+                and ahead>=-5 and ahead<=math.max(5,w.speed*.35+4) then
+                threat=true
+            end
+        end
+    end
+    return threat
+end
 function H.combatAssist.release()
     local q=H.combatAssist
     if q.held and q.crouchRequest and q.crouchRequest.Parent then
         pcall(function() q.crouchRequest:Invoke(false) end)
     end
     q.held=false;q.crouchRequest=nil
+    H.combatAssist.releaseKey()
 end
 function H.combatAssist.step()
     local q=H.combatAssist
     local char=Me.Character
     local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
+    if char~=q.waveCharacter then
+        H.combatAssist.release()
+        table.clear(q.waves);q.waveCharacter=char
+    end
     if folder~=q.folder then
         H.combatAssist.release()
         if q.cue then q.cue:Disconnect();q.cue=nil end
         q.folder=folder;table.clear(q.seen)
     end
-    if not folder then
-        q.status=S.AutoCrouch and 'Crouch: native combat module missing' or 'Crouch: off'
-        return
-    end
-    if not q.cue then
+    if folder and not q.cue then
         local event=folder:FindFirstChild('IncomingLunge')
         if event and event:IsA('BindableEvent') then
             q.cue=event.Event:Connect(function(killer,id,kind)
@@ -4727,37 +4809,71 @@ function H.combatAssist.step()
             end)
         end
     end
-    local request=folder:FindFirstChild('SetAssistCrouch')
-    local untilTime=folder:GetAttribute('AbyssCrouchUntil')
-    local hum=char:FindFirstChildOfClass('Humanoid')
+    local request=folder and folder:FindFirstChild('SetAssistCrouch')
+    if request and not request:IsA('BindableFunction') then request=nil end
+    local untilTime=folder and folder:GetAttribute('AbyssCrouchUntil')
+    local hum=char and char:FindFirstChildOfClass('Humanoid')
+    local root=char and char:FindFirstChild('HumanoidRootPart')
+    local wave=H.combatAssist.waveThreat(root)
+    local nativeCue=type(untilTime)=='number' and workspace:GetServerTimeNow()<untilTime
     local desired=S.AutoCrouch and H.vaultRoundActive() and not H.isKiller(Me)
-        and hum~=nil and hum.Health>0 and type(untilTime)=='number'
-        and workspace:GetServerTimeNow()<untilTime
+        and not H.parry.killerCharacter(char) and hum~=nil and hum.Health>0
+        and robloxHasFocus and not UIS:GetFocusedTextBox() and (wave or nativeCue)
     if request~=q.crouchRequest then H.combatAssist.release();q.crouchRequest=request end
-    if not S.AutoCrouch then
-        q.status='Crouch: off'
-    elseif not request or not request:IsA('BindableFunction') then
-        q.status='Crouch: native movement callback missing'
-    elseif desired then
-        q.status=q.held and 'Crouch: holding native crouch' or 'Crouch: hazard received'
-    else
-        q.status='Crouch: waiting for Abyss attack cue'
+    if not desired then
+        H.combatAssist.releaseKey()
+        if q.held and request and not q.crouchBusy then
+            q.crouchBusy=true
+            local ok,accepted=pcall(function() return request:Invoke(false) end)
+            q.crouchBusy=false
+            if ok and accepted==true then q.held=false end
+        end
+        q.status=S.AutoCrouch and 'Crouch: waiting for Abyss wave' or 'Crouch: off'
+        if not S.AutoCrouch then table.clear(q.waves) end
+        return
     end
-    if request and request:IsA('BindableFunction') and desired~=q.held and not q.crouchBusy then
+    if q.held then q.status='Crouch: holding native action';return end
+    if H.combatAssist.holdKey() then
+        q.status='Crouch: holding Left Ctrl'
+        return
+    end
+    if request and not q.crouchBusy then
         q.crouchBusy=true
-        local ok,accepted=pcall(function() return request:Invoke(desired) end)
+        local ok,accepted=pcall(function() return request:Invoke(true) end)
         q.crouchBusy=false
         if ok and accepted==true then
-            if request==q.crouchRequest and not unloaded and (not desired or S.AutoCrouch) then
-                q.held=desired
-            elseif desired and request.Parent then
-                pcall(function() request:Invoke(false) end)
-            end
-        else
-            q.status='Crouch: native movement callback rejected'
+            if request==q.crouchRequest and not unloaded and S.AutoCrouch then
+                q.held=true;q.status='Crouch: holding native action'
+            elseif request.Parent then pcall(function() request:Invoke(false) end) end
         end
     end
 end
+-- Existing visual-only notification verified in the exported Abysswalker Visuals.
+-- Signature: origin CFrame, direction Vector3, speed, optional range.
+-- No attack remote is fired or altered by this listener.
+do
+    local remotes=H.repStorage:FindFirstChild('Remotes')
+    local killers=remotes and remotes:FindFirstChild('Killers')
+    local abyss=killers and killers:FindFirstChild('Abysswalker')
+    local event=abyss and abyss:FindFirstChild('visualize')
+    if event and event:IsA('RemoteEvent') then
+        H.con(event.OnClientEvent,function(origin,direction,speed,range)
+            if unloaded or not S.AutoCrouch or typeof(origin)~='CFrame'
+                or typeof(direction)~='Vector3' or direction.Magnitude<.01
+                or type(speed)~='number' or speed<=0 or speed>1000 then return end
+            local distance=type(range)=='number' and range or speed*3.5
+            if distance<=0 or distance>3500 then return end
+            local q=H.combatAssist
+            if q.waveCharacter~=Me.Character then
+                table.clear(q.waves);q.waveCharacter=Me.Character
+            end
+            q.waves[#q.waves+1]={origin=origin.Position,direction=direction.Unit,speed=speed,
+                range=distance,started=os.clock()}
+            H.combatAssist.step()
+        end)
+    end
+end
+H.con(UIS.WindowFocusReleased,function() H.combatAssist.release() end)
 H.con(RS.Heartbeat,function()
     if not unloaded then H.combatAssist.step() end
 end)
@@ -15570,7 +15686,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.8 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.9 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15695,7 +15811,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.8 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.8 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.9 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.9 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
