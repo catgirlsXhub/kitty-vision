@@ -1,3 +1,4 @@
+-- ORONA V93.14: synchronize dagger recharge clock, reset round observations, and safe input handling.
 -- ORONA V93.13: automatic network-ping sampling, stale-sample handling, and dagger lifecycle reliability.
 -- ORONA V93.12: dagger attack lifecycle, native item keybind guard and fresh-state handling.
 -- ORONA V93.11: Studio-only place compatibility panel, accurate version labels, and dashboard UI resilience.
@@ -3882,21 +3883,32 @@ function H.parry.pingLead()
     return math.clamp(ms/1000,0,.18)
 end
 -- Use the same normal eligibility conditions as the dagger controller.
+function H.parry.rechargeNow(epoch)
+    -- Match ItemRechargeClock.now for the local player without requiring a yielding module.
+    if type(epoch)~='number' then return os.clock() end
+    local now=workspace:GetServerTimeNow()
+    local clock=Me:GetAttribute('ItemRechargeClock')
+    if typeof(clock)=='Vector2' then
+        now-=clock.X+(clock.Y>0 and math.max(now-epoch-clock.Y,0) or 0)
+    end
+    return now
+end
+function H.parry.resetLife(char)
+    local q=H.parry
+    if q.cooldownCharacter==char then return end
+    q.cooldownCharacter=char;q.cooldownWeapon=nil
+    q.serverCooldownUntil=0;q.rechargeEpoch=nil;q.pendingUntil=0
+    q.serverLocked=false;q.chainReady=false;q.lastParry=-math.huge
+end
 function H.parry.canAttempt()
     local q=H.parry
     local char=Me.Character
+    H.parry.resetLife(char)
     local dagger=H.parry.dagger()
-    if not char or not dagger then return false,'dagger not equipped' end
-    if char~=q.cooldownCharacter then
-        q.cooldownCharacter=char;q.cooldownWeapon=dagger
-        q.serverCooldownUntil=0;q.pendingUntil=0;q.serverLocked=false;q.chainReady=false
-        q.lastParry=-math.huge
-    else
-        -- Re-equipping within one life does not erase a reported cooldown.
-        q.cooldownWeapon=dagger
-    end
+    if not char or not dagger then return false,'waiting for automatically equipped dagger' end
+    q.cooldownWeapon=dagger
     if q.serverLocked then return false,'server locked' end
-    if os.clock()<q.serverCooldownUntil then return false,'server cooldown' end
+    if H.parry.rechargeNow(q.rechargeEpoch)<q.serverCooldownUntil then return false,'server cooldown' end
     if os.clock()<q.pendingUntil then return false,'awaiting result' end
     local hum=char:FindFirstChildOfClass('Humanoid')
     local root=char:FindFirstChild('HumanoidRootPart')
@@ -4064,7 +4076,8 @@ function H.parry.confirmMarker(p,lunge,observedAttack)
 end
 
 function H.parry.onTrack(p,track)
-    if not H.parry.active or not track or H.parry.seenTracks[track] or not H.parry.killer(p) then return end
+    if not H.parry.active or not track or H.parry.seenTracks[track] or not H.parry.killer(p)
+        or not H.vaultRoundActive() then return end
     H.parry.seenTracks[track]=true
     local isAttack,lunging=H.parry.attackName(track)
     if not isAttack then
@@ -4176,6 +4189,8 @@ function H.parry.rightClick()
     end
     -- The exported ParryClient uses KeybindsConfig.matches('item', input).
     -- An RMB-only fallback must not dispatch an unrelated action after rebinding.
+    -- Only the native action bridge may run without focus; never send synthetic mouse input to another app.
+    if not robloxHasFocus or UIS:GetFocusedTextBox() then return false end
     local binding=Me:GetAttribute('kb_item')
     if type(binding)=='string' and binding~='' and binding~='MouseButton2' then
         if not H.parry.warnedBinding then
@@ -4294,10 +4309,29 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     end
 end
 
+function H.parry.clearObservations()
+    local q=H.parry
+    for _,entry in pairs(q.attackers) do
+        if entry.connection then entry.connection:Disconnect() end
+    end
+    for _,entry in pairs(q.trackWatches) do
+        for _,con in ipairs(entry.connections) do con:Disconnect() end
+    end
+    table.clear(q.attackers);table.clear(q.attacks);table.clear(q.activeStates)
+    q.trackWatches=setmetatable({},{__mode='k'})
+    q.seenTracks=setmetatable({},{__mode='k'})
+    q.watchClock=.5
+end
 function H.parry.step(dt)
     if not H.parry.active or unloaded or not S.AutoParry then return end
     H.parry.samplePing() -- throttled internally; also runs with menu closed and no attacks
-    if not H.vaultRoundActive() then return end
+    H.parry.resetLife(Me.Character)
+    if not H.vaultRoundActive() then
+        if H.parry.inRound then H.parry.clearObservations() end
+        H.parry.inRound=false
+        return
+    end
+    H.parry.inRound=true
     H.parry.clock+=math.min(dt,.1)
     H.parry.watchClock+=math.min(dt,.1)
     if H.parry.watchClock>=.20 then
@@ -4359,18 +4393,19 @@ function H.parry.bindResult()
     q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
         if not char or char~=Me.Character then return end
         -- A valid result may arrive after the dagger is put away.
-        if q.cooldownCharacter~=char then
-            q.cooldownCharacter=char;q.cooldownWeapon=H.parry.dagger()
-        end
+        H.parry.resetLife(char)
+        q.cooldownWeapon=H.parry.dagger()
         q.pendingUntil=0
         -- ParryClient clears cooldown on the explicit chain flag, independently
         -- of the success argument. Do not infer hit success from this flag.
         if chain==true then
-            q.serverLocked=false;q.serverCooldownUntil=0;q.chainReady=true
+            q.serverLocked=false;q.serverCooldownUntil=0;q.rechargeEpoch=nil;q.chainReady=true
         else
             q.chainReady=false
             q.serverLocked=permanent==true
-            q.serverCooldownUntil=os.clock()+math.max(0,tonumber(cd) or 0)
+            local epoch=game:GetService('ReplicatedStorage'):GetAttribute('ItemRechargeEpoch')
+            q.rechargeEpoch=type(epoch)=='number' and epoch or nil
+            q.serverCooldownUntil=H.parry.rechargeNow(q.rechargeEpoch)+math.max(0,tonumber(cd) or 0)
         end
         -- Native result supplies the cooldown; 0.8 is a rotation-lock duration,
         -- not a measured hit window. Keep fallback delay only without a result.
@@ -4382,17 +4417,8 @@ function H.parry.setEnabled(value)
     H.parry.active=value==true
     if not H.parry.active then
         if H.parry.heartbeat then H.parry.heartbeat:Disconnect();H.parry.heartbeat=nil end
-        for _,entry in pairs(H.parry.attackers) do
-            if entry.connection then entry.connection:Disconnect() end
-        end
-        for _,entry in pairs(H.parry.trackWatches) do
-            for _,con in ipairs(entry.connections) do con:Disconnect() end
-        end
-        H.parry.trackWatches=setmetatable({},{__mode='k'})
-        table.clear(H.parry.attackers)
-        table.clear(H.parry.attacks)
-        table.clear(H.parry.activeStates)
-        H.parry.seenTracks=setmetatable({},{__mode='k'})
+        H.parry.clearObservations()
+        H.parry.inRound=false
         return
     end
     H.parry.clock=0;H.parry.watchClock=.5
@@ -4403,7 +4429,7 @@ function H.parry.setEnabled(value)
     H.parry.lastAttackDiagnostic=0
     local dagger=H.parry.dagger()
     if not dagger then
-        warn('Orona Auto Parry: equip a Tool or Model named Weapon, Weapons, Dagger or Parry Dagger (in Character, not Backpack).')
+        print('[Orona Parry] Waiting for the game to automatically attach the dagger to your character.')
     elseif not dagger:FindFirstChild('OronaAutoParryRequest',true)
         and type(env.OronaParryDaggerRightClick)~='function'
         and type(mouse2click)~='function'
@@ -15178,7 +15204,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.13 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.14 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15292,7 +15318,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.13 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.13 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.14 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.14 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
