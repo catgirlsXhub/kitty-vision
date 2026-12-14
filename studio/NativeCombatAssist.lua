@@ -7,11 +7,19 @@
 -- setAssistCrouch(bool) must be a non-yielding callback to the original
 -- crouch controller. Keep manual and assist crouch as independent flags:
 -- effectiveCrouch = manualCrouch or assistCrouch.
+-- Treat true as the same sustained crouch state as LeftControl held down;
+-- treat false as releasing only the assist flag. Normal LocalScripts cannot
+-- synthesize physical keyboard input. The native movement action is the
+-- equivalent, without affecting manual Control or sprint bindings.
 --
 -- From the game's legitimate targeted pre-impact notification:
 -- assist.Lunge(killerPlayer, uniqueAttackId)
 -- assist.Swing(killerPlayer, uniqueAttackId) -- ordinary/fast melee (including Abyss Walker)
 -- Both are targeted native pre-impact cues; use distinct IDs per attack.
+-- Alternatively call assist.M1Phase(killerPlayer, attackId, phase, kind)
+-- from the game's validated attack lifecycle, not another player's raw input.
+-- Pressed/Held/Cancelled are diagnostic only. Committed/Released must be
+-- targeted, committed pre-impact notifications; kind is Swing or Lunge.
 -- Fire this once when the game predicts the local survivor will be hit,
 -- early enough for the original dagger's activation latency. Do not fire
 -- for attacks targeting another survivor.
@@ -56,6 +64,18 @@ return function(character,setAssistCrouch)
     end
     function api.Swing(killer,attackId)
         emit(killer,attackId,"Swing")
+    end
+    function api.M1Phase(killer,attackId,phase,kind)
+        if destroyed or typeof(killer)~="Instance" or not killer:IsA("Player")
+            or attackId==nil then return end
+        if phase~="Pressed" and phase~="Held" and phase~="Cancelled"
+            and phase~="Committed" and phase~="Released" then return end
+        folder:SetAttribute("LastM1Phase",phase)
+        if phase=="Committed" or phase=="Released" then
+            if kind=="Swing" or kind=="Lunge" then
+                emit(killer,attackId,kind)
+            end
+        end
     end
     function api.AbyssUntil(endTime)
         if destroyed then return end
