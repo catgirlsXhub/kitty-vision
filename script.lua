@@ -1,3 +1,4 @@
+-- ORONA V94.7: native M1 lifecycle diagnostics and crouch integration status.
 -- ORONA V94.6: support native fast melee cues and authored attack animation metadata.
 -- ORONA V94.5: expose Abyss Walker Auto Crouch at the top of Combat.
 -- ORONA V94.4: charged release lifecycle and clearer lunge diagnostics.
@@ -4126,11 +4127,25 @@ end
 function H.parry.onTrack(p,track)
     if not H.parry.active or not track or H.parry.seenTracks[track] or not H.parry.killer(p)
         or not H.vaultRoundActive() then return end
-    H.parry.seenTracks[track]=true
     local isAttack,lunging=H.parry.attackName(track)
-    if not isAttack then
-        return
+    local anim=track.Animation
+    local id=anim and tostring(anim.AnimationId):match('%d+') or '?'
+    local label=tostring(track.Name)..' / '..(anim and anim.Name or '?')
+    if isAttack then
+        H.parry.diagnostics.lastTrack=label..' ['..id..']'
+    elseif track.Priority.Value>=Enum.AnimationPriority.Action.Value then
+        local key=tostring(p.UserId)..':'..id..':'..label
+        local now=os.clock()
+        if H.parry.lastUnknownTrack~=key or now-(H.parry.lastUnknownAt or 0)>1 then
+            H.parry.lastUnknownTrack=key;H.parry.lastUnknownAt=now
+            H.parry.diagnostics.lastUnknown=label..' ['..id..']'
+            if H.parry.debug then
+                print('[Kitty Parry] Unclassified action animation:',p.Name,label,id)
+            end
+        end
     end
+    if not isAttack then return end
+    H.parry.seenTracks[track]=true
     -- State and animation can arrive in either order; retain one attempt per swing.
     local now=os.clock()
     local previous=H.parry.attacks[p]
@@ -4662,7 +4677,7 @@ end)
 -- ===== END V74 AUTO PARRY =====
 
 -- Native combat cues from the game's installed controller integration.
-H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={}}
+H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled'}
 function H.combatAssist.release()
     local q=H.combatAssist
     if q.held and q.crouchRequest and q.crouchRequest.Parent then
@@ -4679,7 +4694,10 @@ function H.combatAssist.step()
         if q.cue then q.cue:Disconnect();q.cue=nil end
         q.folder=folder;table.clear(q.seen)
     end
-    if not folder then return end
+    if not folder then
+        q.status=S.AutoCrouch and 'Crouch: native combat module missing' or 'Crouch: off'
+        return
+    end
     if not q.cue then
         local event=folder:FindFirstChild('IncomingLunge')
         if event and event:IsA('BindableEvent') then
@@ -4713,9 +4731,28 @@ function H.combatAssist.step()
         and hum~=nil and hum.Health>0 and type(untilTime)=='number'
         and workspace:GetServerTimeNow()<untilTime
     if request~=q.crouchRequest then H.combatAssist.release();q.crouchRequest=request end
-    if request and request:IsA('BindableFunction') and desired~=q.held then
+    if not S.AutoCrouch then
+        q.status='Crouch: off'
+    elseif not request or not request:IsA('BindableFunction') then
+        q.status='Crouch: native movement callback missing'
+    elseif desired then
+        q.status=q.held and 'Crouch: holding native crouch' or 'Crouch: hazard received'
+    else
+        q.status='Crouch: waiting for Abyss attack cue'
+    end
+    if request and request:IsA('BindableFunction') and desired~=q.held and not q.crouchBusy then
+        q.crouchBusy=true
         local ok,accepted=pcall(function() return request:Invoke(desired) end)
-        if ok and accepted==true then q.held=desired end
+        q.crouchBusy=false
+        if ok and accepted==true then
+            if request==q.crouchRequest and not unloaded and (not desired or S.AutoCrouch) then
+                q.held=desired
+            elseif desired and request.Parent then
+                pcall(function() request:Invoke(false) end)
+            end
+        else
+            q.status='Crouch: native movement callback rejected'
+        end
     end
 end
 H.con(RS.Heartbeat,function()
@@ -15281,11 +15318,19 @@ function H.installDashboard()
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
-    local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',132)
+    local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',242)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
     diagStatus.TextWrapped=true
     local diagCounts=label(parryDiag,'Swings: 0   |   Attempts: 0   |   Results: 0',11,UDim2.fromOffset(12,85),UDim2.new(1,-24,0,20),'muted')
     local diagResult=label(parryDiag,'Last game result: None',11,UDim2.fromOffset(12,107),UDim2.new(1,-24,0,18),'muted')
+    local diagNative=label(parryDiag,'Native integration: checking',11,UDim2.fromOffset(12,127),UDim2.new(1,-24,0,28),'muted')
+    diagNative.TextWrapped=true
+    local diagTrack=label(parryDiag,'Last swing: None',11,UDim2.fromOffset(12,155),UDim2.new(1,-24,0,29),'muted')
+    diagTrack.TextWrapped=true
+    local diagUnknown=label(parryDiag,'Unclassified action: None',11,UDim2.fromOffset(12,184),UDim2.new(1,-24,0,29),'muted')
+    diagUnknown.TextWrapped=true
+    local diagCrouch=label(parryDiag,'Crouch: off',11,UDim2.fromOffset(12,213),UDim2.new(1,-24,0,24),'muted')
+    diagCrouch.TextWrapped=true
     toggleCard('Combat','Aimlock','Flashlight Aimlock','Existing flashlight control.')
     toggleCard('Combat','GunAimlock','Gun Aimlock','Existing gun control.')
     toggleCard('Movement','Moonwalk','Moonwalk','Existing movement toggle.')
@@ -15522,7 +15567,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.6 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.7 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15614,6 +15659,12 @@ function H.installDashboard()
         diagStatus.Text=pd.status
         diagCounts.Text=string.format('Swings: %d   |   Attempts: %d   |   Results: %d',pd.swings,pd.attempts,pd.results)
         diagResult.Text='Last game result: '..pd.lastResult
+        local bridge=H.parry.nativeBridge()
+        local folder=H.combatAssist.folder
+        diagNative.Text='Dagger bridge: '..(bridge and 'ready' or 'missing')..' | Combat cues: '..(folder and 'ready' or 'missing')..' | M1: '..tostring(folder and folder:GetAttribute('LastM1Phase') or 'none')
+        diagTrack.Text='Last swing: '..(pd.lastTrack or 'None')
+        diagUnknown.Text='Unclassified action: '..(pd.lastUnknown or 'None')
+        diagCrouch.Text=H.combatAssist.status
         footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..(H.freeMouse and H.freeMouse.key and H.freeMouse.key.Name or 'Unbound')..' Mouse'
         if d.refreshStudioCompatibility then d.refreshStudioCompatibility() end
         frames,elapsed=0,0
@@ -15641,7 +15692,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.6 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.6 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.7 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.7 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
