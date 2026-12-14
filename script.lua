@@ -1,3 +1,4 @@
+-- ORONA V95.6: restore auto ping, prefer owned dagger controller, use native isolated emote preview and catalog assets.
 -- ORONA V95.5: temporary local injury/downed cat meow with opt-out.
 -- ORONA V95.4: close-range ordinary parry only, expanded killer recognition, Dark Severance start cue where explicitly identified.
 -- ORONA V95.3: remove emote clones and use non-replicated joint poses; movement takes priority.
@@ -3872,7 +3873,7 @@ H.parry = {
     normalFreshness=0.30, lungeFreshness=0.45,
     -- Native dagger integration supports both Studio and the published owned place.
     nativeLungeFreshness=1.15,
-    autoPing=false, pingMs=0,
+    autoPing=true, pingMs=nil, pingSampleAt=-100, pingValidAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
     diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
 }
@@ -3880,17 +3881,22 @@ H.parry = {
 function H.parry.status(message)
     H.parry.diagnostics.status=message
 end
-function H.parry.setManualPing(value)
+function H.parry.samplePing()
     local q=H.parry
-    local ms=tonumber(value)
-    if not ms or ms~=ms then return false end
-    q.pingMs=math.clamp(math.floor(ms+.5),0,360)
-    if q.updatePingUI then q.updatePingUI() end
-    return true
+    local now=os.clock()
+    if now-q.pingSampleAt>=.5 then
+        q.pingSampleAt=now
+        local ok,seconds=pcall(Me.GetNetworkPing,Me)
+        if ok and type(seconds)=='number' and seconds==seconds and seconds>=0 and seconds<10 then
+            local ms=seconds*1000
+            q.pingMs=q.pingMs and q.pingMs*.65+ms*.35 or ms
+            q.pingValidAt=now
+        elseif now-q.pingValidAt>3 then q.pingMs=nil end
+    end
+    return q.pingMs
 end
 function H.parry.pingLead()
-    -- The player supplies RTT in ms. No automatic sampling.
-    return math.clamp((H.parry.pingMs or 0)/2000,0,.18)
+    return math.clamp((H.parry.samplePing() or 0)/1000,0,.25)
 end
 -- Use the same normal eligibility conditions as the dagger controller.
 function H.parry.rechargeNow(epoch)
@@ -4349,7 +4355,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local now=os.clock()
     local attack=H.parry.attacks[p]
     if not attack or attack.parried then return end
-    if attack.track and not attack.track.IsPlaying then return end
+    if attack.track and not attack.track.IsPlaying and now-attack.started>.035 then return end
     -- Ordinary close-range attacks only. Do not track charged lunges,
     -- wait for later markers, or use long-distance velocity prediction.
     local native=H.parry.nativeTiming()
@@ -4384,21 +4390,20 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local q=H.parry
     local token={character=own,results=q.diagnostics.results}
     q.nativeRequest=token
-    -- Normal RMB is the primary activation path, even with an installed bridge.
-    -- A native request is only a fallback for a dispatch failure, never a second
-    -- attempt after RMB was sent. Actual game results remain authoritative.
-    local fired=H.parry.rightClick()
-    if not fired and q.diagnostics.results==token.results and native
-        and robloxHasFocus and not UIS:GetFocusedTextBox() and not q.rmbHeld then
-        local bridge=H.parry.nativeBridge()
-        if bridge then
-            local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
-            fired=ok and accepted==true
-            H.parry.lastInputMethod='Native dagger fallback'
-            if not fired and q.diagnostics.results==token.results then
-                H.parry.status('Native fallback rejected: '..tostring(ok and reason or accepted))
-            end
+    -- The native controller's CanUse/Parry path is identical to manual input.
+    -- A synthetic RMB may be consumed by UI, despite successful dispatch.
+    -- If the owned game's native bridge is installed, use it once; otherwise RMB.
+    local fired=false
+    local bridge=native and H.parry.nativeBridge()
+    if bridge and robloxHasFocus and not UIS:GetFocusedTextBox() then
+        local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
+        fired=ok and accepted==true
+        H.parry.lastInputMethod='Native dagger action'
+        if not fired and q.diagnostics.results==token.results then
+            H.parry.status('Native action rejected: '..tostring(ok and reason or accepted))
         end
+    elseif not bridge then
+        fired=H.parry.rightClick()
     end
     if q.nativeRequest==token then q.nativeRequest=nil end
     attack.dispatching=false
@@ -4440,6 +4445,7 @@ function H.parry.clearObservations()
 end
 function H.parry.step(dt)
     if not H.parry.active or unloaded or not S.AutoParry then return end
+    H.parry.samplePing()
     H.parry.resetLife(Me.Character)
     if not H.vaultRoundActive() then
         H.parry.status('Waiting for active round')
@@ -11945,7 +11951,7 @@ do
         BorderSizePixel=0,ZIndex=25},sidePanel)
     H.round(card,10);H.stroke(card,C.pink,1)
     H.dashboardControls.ping=card
-    local heading=H.label(card,'Manual ping: 0 ms',12,C.dark,
+    local heading=H.label(card,'Auto ping: -- ms',12,C.dark,
         UDim2.fromOffset(9,2),UDim2.new(1,-88,0,23))
     heading.TextXAlignment=Enum.TextXAlignment.Left;heading.ZIndex=26
     local auto=H.new('TextButton',{Position=UDim2.new(1,-77,0,3),Size=UDim2.fromOffset(70,21),
@@ -11964,23 +11970,23 @@ do
         BackgroundColor3=C.white,TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
         ZIndex=27,BorderSizePixel=0},card)
     H.round(trim,7)
-    trim.Visible=false
-    local input=H.new('TextBox',{Position=UDim2.fromOffset(48,31),Size=UDim2.new(1,-96,0,27),
-        BackgroundColor3=C.white,TextColor3=C.dark,TextSize=12,Font=Enum.Font.GothamBold,
-        Text='0',PlaceholderText='0-360 ms',ClearTextOnFocus=false,ZIndex=27,BorderSizePixel=0},card)
-    H.round(input,7)
+    minus.Visible=false;plus.Visible=false
+    trim.Position=UDim2.fromOffset(9,31);trim.Size=UDim2.new(1,-18,0,27)
+    trim.Active=false;trim.AutoButtonColor=false
+    auto.Active=false;auto.AutoButtonColor=false
     function q.updatePingUI()
-        heading.Text='Manual ping: '..tostring(q.pingMs or 0)..' ms'
-        if not input:IsFocused() then input.Text=tostring(q.pingMs or 0) end
-        auto.Text='RESET'
+        local ms=q.samplePing()
+        heading.Text='Auto ping: '..(ms and tostring(math.floor(ms+.5)) or '--')..' ms'
+        auto.Text='AUTO'
+        trim.Text=ms and 'Live network estimate' or 'Waiting for network sample'
     end
-    H.con(minus.Activated,function() q.setManualPing((q.pingMs or 0)-10) end)
-    H.con(plus.Activated,function() q.setManualPing((q.pingMs or 0)+10) end)
-    H.con(auto.Activated,function() q.setManualPing(0) end)
-    H.con(input.FocusLost,function()
-        if not q.setManualPing(input.Text) then input.Text=tostring(q.pingMs or 0) end
-    end)
     q.updatePingUI()
+    task.spawn(function()
+        while not unloaded do
+            if menuOpen then q.updatePingUI() end
+            task.wait(.5)
+        end
+    end)
 end
 toggleRow(377,"✿ Pumpkin ESP","Pumpkins",sidePanel)
 H.aimHeader=H.label(sidePanel,'♡  AIM ASSIST  ♡',16,C.dark,
@@ -13544,7 +13550,7 @@ do
             version=1,switches=switches,espColors=table.clone(H.espColors.values),
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
-            parryPing={auto=false,manual=H.parry.pingMs or 0},
+            parryPing={auto=true},
             mouseUnlockKey=H.freeMouse.key.Name,
             dashboard=H.dashboard and H.dashboard.ready and {theme=H.dashboard.theme,zoom=H.dashboard.zoom,custom=table.clone(H.dashboard.custom),borderWidth=H.dashboard.borderWidth,textOutline=H.dashboard.textOutline} or nil,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
@@ -13578,8 +13584,8 @@ do
             local t=moonKey and (moonKey==Enum.UserInputType.MouseButton3 and 'Mouse 3' or moonKey.Name) or 'Unbound'
             bindButton.Text=t
         end
-        local savedPing=type(data.parryPing)=='table' and data.parryPing.manual or 0
-        H.parry.setManualPing(savedPing)
+        H.parry.autoPing=true
+        if H.parry.updatePingUI then H.parry.updatePingUI() end
         if type(data.tpKey)=='string' then
             local ok,key=pcall(function() return Enum.KeyCode[data.tpKey] end)
             if ok and H.movement.validTPKey(key) then
@@ -14559,10 +14565,10 @@ end)
 -- ===== V95: LOCAL EMOTES =====
 do
     local q={volume=.55,status='Choose an emote',entries={
-        {name='Griddy',song='Griddy / Right Foot Creep',audio='117617220419742',animation='',style=1,bpm=100},
-        {name='Scenario',song='Scenario / LOVE SCENARIO',audio='3025695595',animation='',style=2,bpm=118},
+        {name='Griddy',song='Native Griddy audio when available',audio='',animation='',style=1,bpm=100},
+        {name='Scenario',song='LOVE SCENARIO / provide permitted asset IDs',audio='',animation='',style=2,bpm=118},
         {name='Nutcracker',song='Crackdown (Fortnite) - add permitted audio ID',audio='',animation='',style=3,bpm=120},
-        {name='Electro Shuffle',song='Stadium Rave (A) - APM Music',audio='1846368080',animation='',style=4,bpm=125},
+        {name='Joe Shuffle',song='Native Joe Shuffle audio when available',audio='',animation='',style=4,bpm=125},
     }}
     H.emotes=q
     local function status(message)
@@ -14575,12 +14581,10 @@ do
     end
     function q.stop(message)
         if q.render then q.render:Disconnect();q.render=nil end
+        if q.track then pcall(function() q.track:Stop(0);q.track:Destroy() end);q.track=nil end
         if q.sound then q.sound:Destroy();q.sound=nil end
-        -- No cloned humanoid, no root changes, no transparency changes.
-        for _,j in ipairs(q.joints or {}) do
-            if j.motor.Parent then pcall(function() j.motor.Transform=j.previous end) end
-        end
-        q.joints=nil;q.active=nil
+        if q.preview then q.preview:Destroy();q.preview=nil end
+        q.active=nil
         status(message or 'Stopped / choose an emote')
     end
     function q.setVolume(v)
@@ -14612,59 +14616,89 @@ do
         if unloaded then return end
         if q.active==e then q.stop();return end
         q.stop()
-        local char=Me.Character
-        local hum=char and char:FindFirstChildOfClass('Humanoid')
-        if not hum or hum.Health<=0 then status('No living character');return end
-        local joints={}
-        local keys=pose(e.style,0)
-        for _,obj in ipairs(char:GetDescendants()) do
-            if obj:IsA('Motor6D') and obj.Part0 and obj.Part1
-                and obj.Part0:IsDescendantOf(char) and obj.Part1:IsDescendantOf(char) then
-                local key=obj.Name:lower():gsub('[^%a]','')
-                -- Never modify the root, hips-to-root or any physics settings.
-                if key~='root' and key~='rootjoint' and keys[key] then
-                    joints[#joints+1]={motor=obj,key=key,previous=obj.Transform}
-                end
+        local catalog=H.repStorage:FindFirstChild('Emotes')
+        local source=catalog and (catalog:FindFirstChild(e.name) or (e.name=='Nutcracker' and catalog:FindFirstChild('Crackdown')))
+        local animId=asset(e.animation) or (source and asset(source:GetAttribute('animationid')))
+        local audio=asset(e.audio) or (source and asset(source:GetAttribute('Song')))
+        local template=catalog and catalog:FindFirstChild('EmoteModel')
+        if not template or not template:IsA('Model') then status('Game emote preview model missing');return end
+        -- Use the same WorldModel pattern as the game's native emote shop.
+        -- Never place a second humanoid in Workspace or modify the real avatar.
+        local viewport=Instance.new('ViewportFrame')
+        viewport.Name='KittyEmotePreview';viewport.Size=UDim2.fromOffset(220,260)
+        viewport.AnchorPoint=Vector2.new(1,1);viewport.Position=UDim2.new(1,-18,1,-50)
+        viewport.BackgroundColor3=Color3.fromRGB(24,20,35);viewport.BackgroundTransparency=.15
+        viewport.BorderSizePixel=0;viewport.ZIndex=75;viewport.Active=false
+        viewport.Parent=gui;H.round(viewport,12)
+        q.preview=viewport;q.active=e
+        local world=Instance.new('WorldModel');world.Parent=viewport
+        local rig=template:Clone()
+        for _,o in ipairs(rig:GetDescendants()) do
+            if o:IsA('LuaSourceContainer') or o:IsA('Sound') then o:Destroy()
+            elseif o:IsA('BasePart') then o.CanCollide=false;o.CanTouch=false;o.CanQuery=false end
+        end
+        rig.Parent=world
+        local root=rig:FindFirstChild('HumanoidRootPart') or rig.PrimaryPart
+        if root then root.Anchored=true end
+        local camera=Instance.new('Camera');camera.Parent=viewport;viewport.CurrentCamera=camera
+        local modelCamera=rig:FindFirstChild('Camera')
+        if modelCamera and modelCamera:IsA('BasePart') then camera.CFrame=modelCamera.CFrame
+        else
+            local pos=root and root.Position or rig:GetPivot().Position
+            camera.CFrame=CFrame.lookAt(pos+Vector3.new(0,2,8),pos)
+        end
+        local close=Instance.new('TextButton');close.Text='Stop';close.Size=UDim2.fromOffset(54,26)
+        close.Position=UDim2.new(1,-60,0,6);close.BackgroundColor3=Color3.fromRGB(51,42,74)
+        close.TextColor3=Color3.new(1,1,1);close.ZIndex=76;close.Parent=viewport
+        H.round(close,6);close.Activated:Connect(function() q.stop() end)
+        local hum=rig:FindFirstChildOfClass('Humanoid')
+        if animId and hum then
+            local animator=hum:FindFirstChildOfClass('Animator') or Instance.new('Animator',hum)
+            local anim=Instance.new('Animation');anim.AnimationId=animId;anim.Parent=rig
+            local ok,track=pcall(function() return animator:LoadAnimation(anim) end)
+            if ok and track then
+                q.track=track
+                pcall(function() track.Looped=true;track:Play(.1) end)
             end
         end
-        if #joints==0 then status('This character has no supported dance joints');return end
-        q.active=e;q.joints=joints
-        local audio=asset(e.audio)
         if audio then
             local sound=Instance.new('Sound');sound.Name='KittyLocalEmoteMusic';sound.SoundId=audio
             sound.Looped=true;sound.Volume=q.volume;sound.Parent=game:GetService('SoundService');q.sound=sound
-            pcall(function() sound:Play() end)
+            local offset=source and source:GetAttribute('SongStart')
+            pcall(function()
+                if type(offset)=='number' and offset>=0 then sound.TimePosition=offset end
+                sound:Play()
+            end)
+        end
+        local joints={}
+        for _,obj in ipairs(rig:GetDescendants()) do
+            if obj:IsA('Motor6D') then
+                local key=obj.Name:lower():gsub('[^%a]','')
+                if key=='rootjoint' then key='root' end
+                joints[#joints+1]={motor=obj,key=key}
+            end
         end
         local start=os.clock()
         local checked=false
-        local moving=false
-        status(e.name..' / local dance'..(audio and ' / loading music' or ' / add music ID'))
-        -- Transform is a non-replicated Motor6D property. Animator writes before
-        -- PreSimulation. No clone, anchoring, C0/C1, collision or input changes.
-        q.render=RS.PreSimulation:Connect(function()
-            if unloaded or Me.Character~=char or not hum.Parent or hum.Health<=0 then
-                q.stop('Emote stopped: character changed');return
-            end
+        status(e.name..' / local preview / loading')
+        q.render=RS.RenderStepped:Connect(function()
+            if unloaded or not viewport.Parent then q.stop();return end
             local elapsed=os.clock()-start
-            if hum.MoveDirection.Magnitude>.1 then
-                if not moving then
-                    for _,j in ipairs(joints) do if j.motor.Parent then j.motor.Transform=j.previous end end
-                end
-                moving=true
-                return
-            end
-            moving=false
-            local angles=pose(e.style,elapsed*e.bpm/60*math.pi)
-            for _,j in ipairs(joints) do
-                local v=angles[j.key]
-                if v and j.motor.Parent then
-                    j.motor.Transform=CFrame.Angles(math.rad(v[1]),math.rad(v[2]),math.rad(v[3]))
+            local native=q.track and (q.track.Length>0 or elapsed<3)
+            if not native then
+                if q.track then q.track:Stop(0);q.track:Destroy();q.track=nil end
+                local angles=pose(e.style,elapsed*e.bpm/60*math.pi)
+                for _,j in ipairs(joints) do
+                    local v=angles[j.key]
+                    if v and j.motor.Parent then
+                        j.motor.Transform=CFrame.Angles(math.rad(v[1]),math.rad(v[2]),math.rad(v[3]))
+                    end
                 end
             end
             if elapsed>4 and not checked then
                 checked=true
-                status(e.name..' / local dance'..(not audio and ' / add music ID' or
-                    (q.sound and q.sound.IsLoaded and ' / music loaded' or ' / audio unavailable: check permissions')))
+                status(e.name..(native and ' / native animation' or ' / approximation')
+                    ..(not audio and ' / add permitted music ID' or (q.sound and q.sound.IsLoaded and ' / audio loaded' or ' / audio blocked or unavailable')))
             end
         end)
     end
@@ -15481,7 +15515,7 @@ function H.installDashboard()
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
-    controlCard('Combat','Manual parry ping','Enter RTT in ms, 0-360. Automatic ping disabled.',refs.ping,67)
+    controlCard('Combat','Automatic ping','Live network estimate; no artificial input delay.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',242)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
     diagStatus.TextWrapped=true
@@ -15536,13 +15570,12 @@ function H.installDashboard()
                 H.round(box,7);paint(box,'TextColor3','ink');paint(box,'PlaceholderColor3','muted');paint(box,'BackgroundColor3','raised')
                 return box
             end
-            local anim=field('','Local procedural dance',54)
-            anim.TextEditable=false
+            local anim=field(e.animation,'Animation ID (optional)',54)
             local music=field(e.audio,'Permitted music asset ID',89)
             button(card,'Play / stop',UDim2.new(1,-106,0,54),UDim2.fromOffset(94,64),'raised',function()
-                e.audio=music.Text;q.play(e)
+                e.animation=anim.Text;e.audio=music.Text;q.play(e)
             end)
-            label(card,'Local dance; movement takes priority over choreography.',10,UDim2.fromOffset(12,122),UDim2.new(1,-24,0,18),'muted')
+            label(card,'Native asset if available; safe local preview.',10,UDim2.fromOffset(12,122),UDim2.new(1,-24,0,18),'muted')
         end
     end
     local appearance=section('Customize','Theme gallery','18 curated palettes. Select any theme to apply instantly.',314)
@@ -15769,7 +15802,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.6 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15850,13 +15883,13 @@ function H.installDashboard()
         for _,value in pairs(S) do if value==true then active+=1 end end
         if H.movement.speedEnabled then active+=1 end
         if H.movement.tpEnabled then active+=1 end
-        local ping=H.parry.pingMs or 0
+        local ping=H.parry.samplePing()
         metrics[1].Text=tostring(active)..' enabled'
         metrics[2].Text=string.format('%d FPS',math.floor(frames/math.max(elapsed,.01)+.5))
         metrics[3].Text=ping and string.format('%d ms',math.floor(ping+.5)) or '-- ms'
         navCount.Text=tostring(active)..' features enabled'
         navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
-        sessionDetail.Text='Manual parry  '..math.floor(ping+.5)..' ms'
+        sessionDetail.Text=ping and ('Auto network  '..math.floor(ping+.5)..' ms') or 'Network sampling'
         local pd=H.parry.diagnostics
         diagStatus.Text=pd.status
         diagCounts.Text=string.format('Swings: %d   |   Attempts: %d   |   Results: %d',pd.swings,pd.attempts,pd.results)
@@ -15929,7 +15962,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.5 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.5 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.6 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.6 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
