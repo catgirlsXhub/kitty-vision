@@ -1,3 +1,4 @@
+-- ORONA V94.6: support native fast melee cues and authored attack animation metadata.
 -- ORONA V94.5: expose Abyss Walker Auto Crouch at the top of Combat.
 -- ORONA V94.4: charged release lifecycle and clearer lunge diagnostics.
 -- ORONA V94.3: immediate close-range swing evaluation, attack-state edge listeners and unchanged lunge path.
@@ -4049,6 +4050,13 @@ function H.parry.attackName(track)
     if anim then label=label..' '..anim.Name end
     label=label:lower():gsub('[%s_%-%(%)]','')
     local id=anim and tostring(anim.AnimationId):match('%d+')
+    -- The owned game's animation assets may carry explicit attack metadata.
+    -- Do not guess unnamed tracks or treat all action-priority tracks as hits.
+    if anim and H.parry.nativeBridge() then
+        local kind=anim:GetAttribute('KittyParryAttack')
+        if kind=='Swing' then return true,false end
+        if kind=='Lunge' then return true,true end
+    end
     if id and H.parry.animationIds[id] then return true, label:find('lunge',1,true)~=nil end
     if label:find('parry',1,true) or label:find('parried',1,true)
         or label:find('block',1,true) or label:find('idle',1,true)
@@ -4675,22 +4683,26 @@ function H.combatAssist.step()
     if not q.cue then
         local event=folder:FindFirstChild('IncomingLunge')
         if event and event:IsA('BindableEvent') then
-            q.cue=event.Event:Connect(function(killer,id)
+            q.cue=event.Event:Connect(function(killer,id,kind)
                 if unloaded or not S.AutoParry or not H.parry.nativeBridge()
                     or not H.vaultRoundActive()
                     or typeof(killer)~='Instance' or not killer:IsA('Player')
                     or not H.parry.killer(killer) or type(id)~='string' then return end
+                if kind~=nil and kind~='Lunge' and kind~='Swing' then return end
+                local isLunge=kind~='Swing' -- old bridge messages default to lunge
                 local now=os.clock()
-                if q.seen[id] then return end
+                local cueKey=tostring(killer.UserId)..':'..id
                 for key,t in pairs(q.seen) do if now-t>10 then q.seen[key]=nil end end
-                q.seen[id]=now
+                if q.seen[cueKey] then return end
+                q.seen[cueKey]=now
                 local old=H.parry.attacks[killer]
-                if old and old.parried and now-old.started<=H.parry.nativeLungeFreshness then return end
-                local attack=H.parry.newAttack(killer,true,'nativeImpact')
+                if old and old.parried and now-old.started<=(isLunge and H.parry.nativeLungeFreshness or H.parry.normalFreshness) then return end
+                local attack=H.parry.newAttack(killer,isLunge,'nativeImpact')
                 attack.confirmed=true;attack.released=true;attack.nativeImpact=true
                 attack.expires=now+.18
                 H.parry.diagnostics.swings+=1
-                H.parry.evaluate(killer,true,false,true)
+                H.parry.status('Native '..(isLunge and 'lunge' or 'fast swing')..' cue: '..killer.Name)
+                H.parry.evaluate(killer,true,false,isLunge)
             end)
         end
     end
@@ -15510,7 +15522,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.6 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15629,7 +15641,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.5 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.5 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.6 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.6 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
