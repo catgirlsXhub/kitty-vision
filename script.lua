@@ -1,3 +1,4 @@
+-- ORONA V94.4: charged release lifecycle and clearer lunge diagnostics.
 -- ORONA V94.3: immediate close-range swing evaluation, attack-state edge listeners and unchanged lunge path.
 -- ORONA V94.2: explicit focused RMB press/release and truthful input diagnostics.
 -- ORONA V94.1: dagger diagnostics and optional native Studio action integration.
@@ -4071,12 +4072,20 @@ function H.parry.newAttack(p,lunging,source)
     return item
 end
 
-function H.parry.confirmMarker(p,lunge,observedAttack)
+function H.parry.confirmMarker(p,lunge,observedAttack,marker)
     if not H.parry.active or not H.parry.killer(p) then return end
     local prior=H.parry.attacks[p]
-    -- A marker may corroborate only a fresh, current swing. Never revive it.
     if not prior or prior~=observedAttack or prior.parried
-        or os.clock()>=prior.expires or (prior.track and not prior.track.IsPlaying) then return end
+        or (prior.track and not prior.track.IsPlaying) then return end
+    local now=os.clock()
+    -- A confirmed release from the current held attack is a new timing phase.
+    -- Never renew an expired attack from damage, hit, or recovery markers.
+    if marker=='Release' and prior.awaitingRelease and not prior.released then
+        prior.started=now
+        prior.expires=now+((prior.lunging or lunge) and H.parry.lungeFreshness or H.parry.normalFreshness)
+    elseif now>=prior.expires then
+        return
+    end
     prior.confirmed=true
     prior.released=true
     prior.lunging=prior.lunging or lunge
@@ -4109,6 +4118,10 @@ function H.parry.onTrack(p,track)
     H.parry.status('Swing observed: '..p.Name)
     -- On a held/charged attack, wait for its release/strike state or marker.
     local active,charging,stateLunge=H.parry.readAttackState(p)
+    if stateLunge and not attack.lunging then
+        attack.lunging=true
+        attack.expires=math.max(attack.expires,attack.started+H.parry.lungeFreshness)
+    end
     local name=(track.Name..' '..(track.Animation and track.Animation.Name or '')):lower()
     attack.chargeStarted=charging or name:find('charge',1,true)~=nil
         or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
@@ -4130,7 +4143,7 @@ function H.parry.onTrack(p,track)
         end)
         if ok and signal then
             markerCons[#markerCons+1]=signal:Connect(function()
-                H.parry.confirmMarker(p,lunging,attack)
+                H.parry.confirmMarker(p,lunging,attack,marker)
             end)
         end
     end
@@ -4333,14 +4346,17 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- Never inflate range indefinitely, and never change server hit validation.
     local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
     local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if dist>maxRange+lead then return end
+    if dist>maxRange+lead then
+        H.parry.status(string.format('%s observed; outside range (%.1f studs)',isLunge and 'Lunge' or 'Swing',dist))
+        return
+    end
     -- A held lunge isn't a swing until the release/strike is observed.
     if charging and not attack.confirmed then return end
     -- If a named attack started during a charge, wait for charge to end.
     if attack.awaitingRelease and not attack.released then
-        if charging then return end
+        if charging then H.parry.status('Waiting for charged attack release');return end
         -- Charge cancellation is not a confirmed release.
-        if not active then return end
+        if not active then H.parry.status('Waiting for confirmed release');return end
         attack.released=true
     end
     if attack.chargeStarted and charging and not attack.released then return end
@@ -15319,7 +15335,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15438,7 +15454,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.3 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.3 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.4 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.4 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
