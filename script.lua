@@ -1,4 +1,5 @@
--- ORONA V94.9: game-export verified Abyss wave cue, hold crouch, and independent parry timing.
+-- ORONA V94.10: separate Dark Severance (RMB) from Abyssal Burst (Q); use explicit native overhead cue only.
+-- ORONA V94.9: hold crouch and independent parry timing; incorrect wave cue superseded.
 -- ORONA V94.8: restore immediate RMB for ordinary swings; native action is fallback only.
 -- ORONA V94.7: native M1 lifecycle diagnostics and crouch integration status.
 -- ORONA V94.6: support native fast melee cues and authored attack animation metadata.
@@ -4694,7 +4695,7 @@ end)
 -- ===== END V74 AUTO PARRY =====
 
 -- Native combat cues from the game's installed controller integration.
-H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',waves={},waveCharacter=nil}
+H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',character=nil}
 function H.combatAssist.releaseKey()
     local q=H.combatAssist
     if q.releaseCtrl then
@@ -4735,32 +4736,6 @@ function H.combatAssist.holdKey()
     q.status='Crouch: Ctrl input unavailable'
     return false
 end
-function H.combatAssist.waveThreat(root)
-    local q=H.combatAssist
-    local now=os.clock()
-    local threat=false
-    for i=#q.waves,1,-1 do
-        local w=q.waves[i]
-        local traveled=(now-w.started)*w.speed
-        if traveled>=w.range+5 then
-            table.remove(q.waves,i)
-        elseif root then
-            local delta=root.Position-w.origin
-            local along=delta:Dot(w.direction)
-            local side=(delta-w.direction*along)
-            -- Visual asset is about 12 studs wide and 7.3 studs deep.
-            -- This is a visual proximity estimate, not the server hitbox.
-            local forward=math.min(w.range,traveled)
-            local ahead=along-forward
-            if along>=-4 and along<=w.range+4 and math.abs(side.Y)<=7.5
-                and Vector3.new(side.X,0,side.Z).Magnitude<=8
-                and ahead>=-5 and ahead<=math.max(5,w.speed*.35+4) then
-                threat=true
-            end
-        end
-    end
-    return threat
-end
 function H.combatAssist.release()
     local q=H.combatAssist
     if q.held and q.crouchRequest and q.crouchRequest.Parent then
@@ -4773,9 +4748,9 @@ function H.combatAssist.step()
     local q=H.combatAssist
     local char=Me.Character
     local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
-    if char~=q.waveCharacter then
+    if char~=q.character then
         H.combatAssist.release()
-        table.clear(q.waves);q.waveCharacter=char
+        q.character=char
     end
     if folder~=q.folder then
         H.combatAssist.release()
@@ -4811,14 +4786,14 @@ function H.combatAssist.step()
     end
     local request=folder and folder:FindFirstChild('SetAssistCrouch')
     if request and not request:IsA('BindableFunction') then request=nil end
-    local untilTime=folder and folder:GetAttribute('AbyssCrouchUntil')
+    -- Dark Severance (ability1 / RMB) is the overhead attack. Abyssal Burst
+    -- (ability2 / Q) is a corruption wave that slows; it must never trigger crouch.
+    local untilTime=folder and folder:GetAttribute('DarkSeveranceUntil')
     local hum=char and char:FindFirstChildOfClass('Humanoid')
-    local root=char and char:FindFirstChild('HumanoidRootPart')
-    local wave=H.combatAssist.waveThreat(root)
     local nativeCue=type(untilTime)=='number' and workspace:GetServerTimeNow()<untilTime
     local desired=S.AutoCrouch and H.vaultRoundActive() and not H.isKiller(Me)
         and not H.parry.killerCharacter(char) and hum~=nil and hum.Health>0
-        and robloxHasFocus and not UIS:GetFocusedTextBox() and (wave or nativeCue)
+        and robloxHasFocus and not UIS:GetFocusedTextBox() and nativeCue
     if request~=q.crouchRequest then H.combatAssist.release();q.crouchRequest=request end
     if not desired then
         H.combatAssist.releaseKey()
@@ -4828,8 +4803,9 @@ function H.combatAssist.step()
             q.crouchBusy=false
             if ok and accepted==true then q.held=false end
         end
-        q.status=S.AutoCrouch and 'Crouch: waiting for Abyss wave' or 'Crouch: off'
-        if not S.AutoCrouch then table.clear(q.waves) end
+        q.status=not S.AutoCrouch and 'Crouch: off'
+            or (folder and 'Crouch: waiting for Dark Severance (RMB)'
+                or 'Crouch: native Dark Severance cue not installed')
         return
     end
     if q.held then q.status='Crouch: holding native action';return end
@@ -4848,31 +4824,7 @@ function H.combatAssist.step()
         end
     end
 end
--- Existing visual-only notification verified in the exported Abysswalker Visuals.
--- Signature: origin CFrame, direction Vector3, speed, optional range.
--- No attack remote is fired or altered by this listener.
-do
-    local remotes=H.repStorage:FindFirstChild('Remotes')
-    local killers=remotes and remotes:FindFirstChild('Killers')
-    local abyss=killers and killers:FindFirstChild('Abysswalker')
-    local event=abyss and abyss:FindFirstChild('visualize')
-    if event and event:IsA('RemoteEvent') then
-        H.con(event.OnClientEvent,function(origin,direction,speed,range)
-            if unloaded or not S.AutoCrouch or typeof(origin)~='CFrame'
-                or typeof(direction)~='Vector3' or direction.Magnitude<.01
-                or type(speed)~='number' or speed<=0 or speed>1000 then return end
-            local distance=type(range)=='number' and range or speed*3.5
-            if distance<=0 or distance>3500 then return end
-            local q=H.combatAssist
-            if q.waveCharacter~=Me.Character then
-                table.clear(q.waves);q.waveCharacter=Me.Character
-            end
-            q.waves[#q.waves+1]={origin=origin.Position,direction=direction.Unit,speed=speed,
-                range=distance,started=os.clock()}
-            H.combatAssist.step()
-        end)
-    end
-end
+-- Do not subscribe to Abysswalker.visualize: it is the Q corruption wave.
 H.con(UIS.WindowFocusReleased,function() H.combatAssist.release() end)
 H.con(RS.Heartbeat,function()
     if not unloaded then H.combatAssist.step() end
@@ -15433,7 +15385,7 @@ function H.installDashboard()
         d.refreshColors()
     end)
     d.refreshColors()
-    toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Native overhead attack cue; releases automatically.')
+    toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
@@ -15686,7 +15638,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.9 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.10 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15811,7 +15763,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.9 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.9 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.10 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.10 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
