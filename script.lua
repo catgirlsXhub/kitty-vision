@@ -3859,7 +3859,7 @@ H.parry = {
     -- Conservative observation freshness limits, NOT measured game parry windows.
     normalFreshness=0.30, lungeFreshness=0.45,
     -- Native dagger integration supports both Studio and the published owned place.
-    nativeLungeFreshness=0.65,
+    nativeLungeFreshness=1.15,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100, pingValidAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
     diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
@@ -4318,8 +4318,20 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if Me.Character==nil or H.isKiller(Me) then return end
     local now=os.clock()
     local attack=H.parry.attacks[p]
-    if not attack or attack.parried or now>=attack.expires then return end
+    if not attack or attack.parried then return end
     if attack.track and not attack.track.IsPlaying then return end
+    local native=H.parry.nativeTiming()
+    -- A held attack's release is a new phase even if its windup observation expired.
+    if native and attack.awaitingRelease and not attack.released then
+        local a,c,l=observedActive,observedCharging,observedLunging
+        if a==nil then a,c,l=H.parry.readAttackState(p) end
+        if c or not a then return end
+        attack.started=now
+        attack.expires=now+H.parry.nativeLungeFreshness
+        attack.released=true
+        attack.lunging=attack.lunging or l
+    end
+    if now>=attack.expires then return end
     local allowed,reason=H.parry.canAttempt()
     if not allowed then
         H.parry.status('Blocked: '..reason)
@@ -4355,7 +4367,26 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local relative=theirRoot.AssemblyLinearVelocity-ourRoot.AssemblyLinearVelocity
     local closing=relative:Dot(flat.Unit)
     local isLunge=attack.lunging or lunging
-    if H.parry.nativeTiming() then
+    if native then
+        -- Tweened/CFrame-driven movement can replicate position changes without
+        -- matching physics velocity. Sample actual distance on distinct frames.
+        local sample=attack.distanceSample
+        if not sample then
+            attack.distanceSample={time=now,dist=dist}
+        elseif now-sample.time>=.018 then
+            local dt=now-sample.time
+            if dt<=.18 then
+                local measured=math.clamp((sample.dist-dist)/dt,-65,65)
+                attack.measuredClosing=measured
+                attack.measuredAt=now
+            else
+                attack.measuredClosing=nil
+            end
+            attack.distanceSample={time=now,dist=dist}
+        end
+        if attack.measuredClosing and now-attack.measuredAt<=.10 then
+            closing=math.max(closing,attack.measuredClosing)
+        end
         -- A regular swing animation can transition into a lunge after playback starts.
         -- Keep that observation only for this attack; do not renew it on every frame.
         if (attack.confirmed or active) and closing>7 and dist>H.parry.range then
@@ -4370,12 +4401,13 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- Never inflate range indefinitely, and never change server hit validation.
     local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
     local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if H.parry.nativeTiming() and isLunge then
-        -- Predict contact rather than firing as soon as the killer enters the wider
-        -- lunge detection radius. The ordinary reach is a configurable estimate.
-        local contactLead=math.clamp(horizon+1/60,.035,.30)
-        local projected=dist-math.clamp(math.max(0,closing)*contactLead,0,4.5)
-        if projected>H.parry.range or dist>H.parry.lungeRange+1 then
+    if native and isLunge then
+        -- Predict contact rather than firing at the outer detection radius.
+        -- Permit bounded extra lead for fast, confirmed approaches; still use
+        -- the native controller and unchanged server-side hit validation.
+        local contactLead=math.clamp(horizon+2/60,.06,.32)
+        local projected=dist-math.clamp(math.max(0,closing)*contactLead,0,7)
+        if projected>H.parry.range or dist>H.parry.range+7 then
             H.parry.status(string.format('Lunge tracked: %.1f studs; projected %.1f',dist,projected))
             return
         end
@@ -4492,7 +4524,13 @@ function H.parry.step(dt)
                     else
                         atk.confirmed=true
                         atk.lunging=atk.lunging or lunging
-                        if atk.chargeStarted and not charging then atk.released=true end
+                        if atk.chargeStarted and not charging then
+                            if H.parry.nativeTiming() and not atk.released then
+                                atk.started=os.clock()
+                                atk.expires=atk.started+H.parry.nativeLungeFreshness
+                            end
+                            atk.released=true
+                        end
                     end
                 end
             end
