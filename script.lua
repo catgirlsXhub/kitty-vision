@@ -1,3 +1,4 @@
+-- ORONA V94.1: dagger diagnostics and optional native Studio action integration.
 -- ORONA V94: OBSIDIAN signature collection - premium dashboard redesign; UI only, all existing mechanics unchanged.
 -- ORONA V93.14: synchronize dagger recharge clock, reset round observations, and safe input handling.
 -- ORONA V93.13: automatic network-ping sampling, stale-sample handling, and dagger lifecycle reliability.
@@ -3855,9 +3856,13 @@ H.parry = {
     -- Conservative observation freshness limits, NOT measured game parry windows.
     normalFreshness=0.30, lungeFreshness=0.45,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100, pingValidAt=-100,
-    serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false
+    serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
+    diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
 }
 
+function H.parry.status(message)
+    H.parry.diagnostics.status=message
+end
 function H.parry.samplePing()
     local q=H.parry
     local now=os.clock()
@@ -4098,6 +4103,8 @@ function H.parry.onTrack(p,track)
     end
     attack.track=track
     attack.confirmed=true
+    H.parry.diagnostics.swings+=1
+    H.parry.status('Swing observed: '..p.Name)
     if H.parry.debug then
         print('[Orona Parry] Swing detected:',p.Name,track.Name)
     end
@@ -4180,6 +4187,12 @@ function H.parry.rightClick()
     if not request and PG then
         request=PG:FindFirstChild('OronaAutoParryRequest',true)
     end
+    if request and request:IsA('BindableFunction') then
+        local ok,accepted,reason=pcall(function() return request:Invoke() end)
+        if ok and accepted==true then return true end
+        H.parry.status('Native action declined: '..tostring(reason or 'not ready'))
+        return false
+    end
     if request and request:IsA('BindableEvent') then
         local ok=pcall(function() request:Fire() end)
         if ok then return true end
@@ -4191,13 +4204,16 @@ function H.parry.rightClick()
     -- The exported ParryClient uses KeybindsConfig.matches('item', input).
     -- An RMB-only fallback must not dispatch an unrelated action after rebinding.
     -- Only the native action bridge may run without focus; never send synthetic mouse input to another app.
-    if not robloxHasFocus or UIS:GetFocusedTextBox() then return false end
+    if not robloxHasFocus or UIS:GetFocusedTextBox() then
+        H.parry.status('Input blocked: window focus or text entry');return false
+    end
     local binding=Me:GetAttribute('kb_item')
     if type(binding)=='string' and binding~='' and binding~='MouseButton2' then
         if not H.parry.warnedBinding then
             H.parry.warnedBinding=true
             warn('[Orona Parry] Item binding is '..binding..'; use the native dagger action bridge or restore RMB.')
         end
+        H.parry.status('Input blocked: item keybind is '..binding)
         return false
     end
     H.parry.warnedBinding=false
@@ -4207,7 +4223,10 @@ function H.parry.rightClick()
         or (type(env.mouse2press)=='function' and env.mouse2press)
     local release=type(mouse2release)=='function' and mouse2release
         or (type(env.mouse2release)=='function' and env.mouse2release)
-    if click then return pcall(click) end
+    if click then
+        local ok,result=pcall(click)
+        if ok and result~=false then return true end
+    end
     if press and release then
         local ok=pcall(press)
         if ok then
@@ -4232,6 +4251,7 @@ function H.parry.rightClick()
             return true
         end
     end
+    H.parry.status('No supported parry input dispatched')
     return false
 end
 
@@ -4245,6 +4265,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if attack.track and not attack.track.IsPlaying then return end
     local allowed,reason=H.parry.canAttempt()
     if not allowed then
+        H.parry.status('Blocked: '..reason)
         if H.parry.debug and attack.lastBlock~=reason then
             attack.lastBlock=reason
             print('[Orona Parry] Blocked:',reason,p.Name)
@@ -4300,6 +4321,8 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
             'distance:',math.floor(dist*10)/10,'dispatched:',fired)
     end
     if fired then
+        H.parry.diagnostics.attempts+=1
+        H.parry.status('Input dispatched; waiting for game result')
         attack.parried=true -- input was dispatched, not proof of successful parry
         H.parry.lastParry=now
         H.parry.chainReady=false
@@ -4328,10 +4351,12 @@ function H.parry.step(dt)
     H.parry.samplePing() -- throttled internally; also runs with menu closed and no attacks
     H.parry.resetLife(Me.Character)
     if not H.vaultRoundActive() then
+        H.parry.status('Waiting for active round')
         if H.parry.inRound then H.parry.clearObservations() end
         H.parry.inRound=false
         return
     end
+    if not H.parry.inRound then H.parry.status('Round active; waiting for swing') end
     H.parry.inRound=true
     H.parry.clock+=math.min(dt,.1)
     H.parry.watchClock+=math.min(dt,.1)
@@ -4365,6 +4390,8 @@ function H.parry.step(dt)
                     local atk=H.parry.attacks[p]
                     if not atk or os.clock()>=atk.expires then
                         H.parry.newAttack(p,lunging,'state')
+                        H.parry.diagnostics.swings+=1
+                        H.parry.status('Attack state observed: '..p.Name)
                     else
                         atk.confirmed=true
                         atk.lunging=atk.lunging or lunging
@@ -4397,6 +4424,9 @@ function H.parry.bindResult()
         H.parry.resetLife(char)
         q.cooldownWeapon=H.parry.dagger()
         q.pendingUntil=0
+        q.diagnostics.results+=1
+        q.diagnostics.lastResult=success==true and 'Success' or 'Not successful'
+        H.parry.status('Game result: '..q.diagnostics.lastResult)
         -- ParryClient clears cooldown on the explicit chain flag, independently
         -- of the success argument. Do not infer hit success from this flag.
         if chain==true then
@@ -4416,6 +4446,7 @@ function H.parry.bindResult()
 end
 function H.parry.setEnabled(value)
     H.parry.active=value==true
+    H.parry.status(value and 'Enabled; waiting for round / attack' or 'Disabled')
     if not H.parry.active then
         if H.parry.heartbeat then H.parry.heartbeat:Disconnect();H.parry.heartbeat=nil end
         H.parry.clearObservations()
@@ -15017,6 +15048,11 @@ function H.installDashboard()
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
+    local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',132)
+    local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
+    diagStatus.TextWrapped=true
+    local diagCounts=label(parryDiag,'Swings: 0   |   Attempts: 0   |   Results: 0',11,UDim2.fromOffset(12,85),UDim2.new(1,-24,0,20),'muted')
+    local diagResult=label(parryDiag,'Last game result: None',11,UDim2.fromOffset(12,107),UDim2.new(1,-24,0,18),'muted')
     toggleCard('Combat','Aimlock','Flashlight Aimlock','Existing flashlight control.')
     toggleCard('Combat','GunAimlock','Gun Aimlock','Existing gun control.')
     toggleCard('Movement','Moonwalk','Moonwalk','Existing movement toggle.')
@@ -15253,7 +15289,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.1 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15341,6 +15377,10 @@ function H.installDashboard()
         navCount.Text=tostring(active)..' features enabled'
         navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
         sessionDetail.Text=ping and ('Network  '..math.floor(ping+.5)..' ms') or 'Network  sampling'
+        local pd=H.parry.diagnostics
+        diagStatus.Text=pd.status
+        diagCounts.Text=string.format('Swings: %d   |   Attempts: %d   |   Results: %d',pd.swings,pd.attempts,pd.results)
+        diagResult.Text='Last game result: '..pd.lastResult
         footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..(H.freeMouse and H.freeMouse.key and H.freeMouse.key.Name or 'Unbound')..' Mouse'
         if d.refreshStudioCompatibility then d.refreshStudioCompatibility() end
         frames,elapsed=0,0
@@ -15368,7 +15408,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.1 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.1 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
