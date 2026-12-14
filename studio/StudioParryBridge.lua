@@ -20,13 +20,18 @@ return function(controller)
         if scheduled then return false,"already scheduled" end
         if not controller:CanUse() then return false,"native CanUse returned false" end
         scheduled=true
-        task.defer(function()
-            local ok,err=pcall(function()
-                if controller:CanUse() then controller:Parry() end
-            end)
-            scheduled=false
-            if not ok then warn("[StudioParryBridge]",err) end
+        -- Invoke the native method now rather than reporting a queued attempt.
+        -- This acknowledges dispatch, not a successful server-validated parry.
+        local ok,accepted=pcall(function()
+            if not controller:CanUse() then return false end
+            return controller:Parry()
         end)
+        scheduled=false
+        if not ok then
+            warn("[StudioParryBridge]",accepted)
+            return false,tostring(accepted)
+        end
+        if accepted==false then return false,"native parry rejected" end
         return true
     end
     request.Parent=tool
