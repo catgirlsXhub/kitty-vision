@@ -1,3 +1,4 @@
+-- ORONA V93.11: Studio-only place compatibility panel, accurate version labels, and dashboard UI resilience.
 -- ORONA V93.10: faster gun camera tracking, unchanged range and visibility checks.
 -- ORONA V93.9: moderate Twist of Fate aim-assist range, acquisition and tracking tuning.
 -- ORONA V93.8: recognize Twist of Fate by its normalized equipped item name.
@@ -14833,6 +14834,20 @@ function H.installDashboard()
     local noteText=label(note,'Existing settings, keybinds and perk descriptions are retained. Server-dependent features still require game data.',
         11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
     noteText.TextWrapped=true
+    -- Only show place compatibility diagnostics during authorized Studio playtests.
+    if RS:IsStudio() then
+        local check=section('Overview','Studio compatibility','Checks the exported place hierarchy and HUD containers.',110)
+        d.studioStatus=label(check,'Checking place...',11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
+        d.studioStatus.TextWrapped=true
+        function d.refreshStudioCompatibility()
+            local function status(parent,name)
+                return parent and parent:FindFirstChild(name) and 'present' or 'missing'
+            end
+            d.studioStatus.Text=string.format('Map: %s  |  Skill-check HUD: %s\nProgress HUD: %s  |  Survivor perks: %s',
+                status(workspace,'Map'),status(PG,'SkillCheckPromptGui'),status(PG,'ProgressPromptGui'),status(PG,'SurvivorPerks'))
+        end
+        d.refreshStudioCompatibility()
+    end
     toggleCard('Visuals','Fullbright','Fullbright','Brightens the scene and counters lighting darkness.')
     toggleCard('Visuals','BrightFlashlight','Brighter Flashlight','Local flashlight boost: wider beam and longer range.')
     toggleCard('Visuals','Players','Player ESP','Existing player and SCP zombie display.')
@@ -15118,7 +15133,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.6 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.11 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15205,7 +15220,8 @@ function H.installDashboard()
         metrics[3].Text=ping and string.format('%d ms',math.floor(ping+.5)) or '-- ms'
         navCount.Text=tostring(active)..' features enabled'
         navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
-        footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..H.freeMouse.key.Name..' Mouse'
+        footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..(H.freeMouse and H.freeMouse.key and H.freeMouse.key.Name or 'Unbound')..' Mouse'
+        if d.refreshStudioCompatibility then d.refreshStudioCompatibility() end
         frames,elapsed=0,0
     end)
 end
@@ -15231,7 +15247,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.6 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.6 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.11 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.11 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
