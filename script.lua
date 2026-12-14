@@ -3910,6 +3910,7 @@ function H.parry.resetLife(char)
     q.cooldownCharacter=char;q.cooldownWeapon=nil
     q.serverCooldownUntil=0;q.rechargeEpoch=nil;q.pendingUntil=0
     q.serverLocked=false;q.chainReady=false;q.lastParry=-math.huge
+    q.nativeRequest=nil
 end
 function H.parry.canAttempt()
     local q=H.parry
@@ -3920,6 +3921,7 @@ function H.parry.canAttempt()
     q.cooldownWeapon=dagger
     if q.serverLocked then return false,'server locked' end
     if H.parry.rechargeNow(q.rechargeEpoch)<q.serverCooldownUntil then return false,'server cooldown' end
+    if q.nativeRequest then return false,'native request in progress' end
     if os.clock()<q.pendingUntil then return false,'awaiting result' end
     local hum=char:FindFirstChildOfClass('Humanoid')
     local root=char:FindFirstChild('HumanoidRootPart')
@@ -4094,7 +4096,12 @@ function H.parry.confirmMarker(p,lunge,observedAttack,marker)
     local now=os.clock()
     -- A confirmed release from the current held attack is a new timing phase.
     -- Never renew an expired attack from damage, hit, or recovery markers.
-    if marker=='Release' and prior.awaitingRelease and not prior.released then
+    local nativeRelease=false
+    if H.parry.nativeTiming() and marker=='Swing' then
+        local _,charging=H.parry.readAttackState(p)
+        nativeRelease=not charging
+    end
+    if (marker=='Release' or nativeRelease) and prior.awaitingRelease and not prior.released then
         prior.started=now
         prior.expires=now+(H.parry.nativeTiming() and H.parry.nativeLungeFreshness
             or ((prior.lunging or lunge) and H.parry.lungeFreshness or H.parry.normalFreshness))
@@ -4143,7 +4150,8 @@ function H.parry.onTrack(p,track)
     attack.awaitingRelease=attack.chargeStarted
     -- Evaluate an ordinary, uncharged swing synchronously at playback onset.
     -- Set up marker/stop observers afterwards; lunges retain their old path.
-    if not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
+    -- Native invocation may yield; attach marker/stop observers first.
+    if not H.parry.nativeTiming() and not attack.lunging and not stateLunge and not charging and not attack.awaitingRelease then
         H.parry.evaluate(p,active,charging,stateLunge)
     end
     if H.parry.debug then
@@ -4173,7 +4181,7 @@ function H.parry.onTrack(p,track)
         H.parry.seenTracks[track]=nil
     end)
     trackWatch.connections[#trackWatch.connections+1]=stopped
-    H.parry.evaluate(p)
+    H.parry.evaluate(p,active,charging,stateLunge)
 end
 
 function H.parry.watch(p)
@@ -4401,7 +4409,10 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- Never inflate range indefinitely, and never change server hit validation.
     local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
     local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if native and isLunge then
+    if native and dist<=H.parry.range then
+        -- Close contact is already in reach: do not wait for movement sampling
+        -- or a predicted lunge. Release and native eligibility still apply.
+    elseif native and isLunge then
         -- Predict contact rather than firing at the outer detection radius.
         -- Permit bounded extra lead for fast, confirmed approaches; still use
         -- the native controller and unchanged server-side hit validation.
@@ -4428,13 +4439,20 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if attack.dispatching then return end
     attack.dispatching=true
     local fired
-    if H.parry.nativeTiming() then
+    local nativeResultArrived=false
+    if native then
         local bridge=H.parry.nativeBridge()
         if bridge then
+            local q=H.parry
+            local token={character=own,results=q.diagnostics.results}
+            q.nativeRequest=token
             local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
+            if q.nativeRequest==token then q.nativeRequest=nil end
+            if Me.Character~=own then attack.dispatching=false;return end
+            nativeResultArrived=q.diagnostics.results~=token.results
             fired=ok and accepted==true
             H.parry.lastInputMethod='Native dagger'
-            if not fired then H.parry.status('Native dagger rejected: '..tostring(ok and reason or accepted)) end
+            if not fired and not nativeResultArrived then H.parry.status('Native dagger rejected: '..tostring(ok and reason or accepted)) end
         else
             H.parry.status('Native dagger bridge not installed')
             fired=false
@@ -4449,11 +4467,14 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     end
     if fired then
         H.parry.diagnostics.attempts+=1
-        H.parry.status((H.parry.lastInputMethod or 'RMB')..' dispatched; waiting for game result')
         attack.parried=true -- input was dispatched, not proof of successful parry
-        H.parry.lastParry=now
-        H.parry.chainReady=false
-        H.parry.pendingUntil=now+1.2
+        -- Never overwrite a result received while the native invocation yielded.
+        if not nativeResultArrived then
+            H.parry.status((H.parry.lastInputMethod or 'RMB')..' dispatched; waiting for game result')
+            H.parry.lastParry=now
+            H.parry.chainReady=false
+            H.parry.pendingUntil=os.clock()+1.2
+        end
     elseif not H.parry.warnedInput then
         H.parry.warnedInput=true
         warn('Orona Auto Parry: right-click was not dispatched. See Dagger diagnostics for the current input status.')
