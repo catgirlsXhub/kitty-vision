@@ -3858,8 +3858,8 @@ H.parry = {
     range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
     -- Conservative observation freshness limits, NOT measured game parry windows.
     normalFreshness=0.30, lungeFreshness=0.45,
-    -- Only the owned-place Studio playtest uses the revised lunge timing.
-    studioTiming=RS:IsStudio(), studioLungeFreshness=0.65,
+    -- Native dagger integration supports both Studio and the published owned place.
+    nativeLungeFreshness=0.65,
     autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100, pingValidAt=-100,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
     diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
@@ -3965,6 +3965,17 @@ function H.parry.dagger()
     return nil
 end
 
+function H.parry.nativeBridge()
+    local dagger=H.parry.dagger()
+    local bridge=dagger and dagger:FindFirstChild('OronaAutoParryRequest',true)
+    if bridge and bridge:IsA('BindableFunction') then return bridge end
+    return nil
+end
+
+function H.parry.nativeTiming()
+    return RS:IsStudio() or H.parry.nativeBridge()~=nil
+end
+
 function H.parry.killer(p)
     if p==Me or not p.Character then return false end
     if H.isKiller(p) then return true end
@@ -4068,7 +4079,7 @@ function H.parry.newAttack(p,lunging,source)
     H.parry.nextSequence+=1
     local now=os.clock()
     local item={sequence=H.parry.nextSequence,started=now,
-        expires=now+(H.parry.studioTiming and H.parry.studioLungeFreshness
+        expires=now+(H.parry.nativeTiming() and H.parry.nativeLungeFreshness
             or (lunging and H.parry.lungeFreshness or H.parry.normalFreshness)),
         lunging=lunging==true,source=source,parried=false}
     H.parry.attacks[p]=item
@@ -4085,7 +4096,7 @@ function H.parry.confirmMarker(p,lunge,observedAttack,marker)
     -- Never renew an expired attack from damage, hit, or recovery markers.
     if marker=='Release' and prior.awaitingRelease and not prior.released then
         prior.started=now
-        prior.expires=now+(H.parry.studioTiming and H.parry.studioLungeFreshness
+        prior.expires=now+(H.parry.nativeTiming() and H.parry.nativeLungeFreshness
             or ((prior.lunging or lunge) and H.parry.lungeFreshness or H.parry.normalFreshness))
     elseif now>=prior.expires then
         return
@@ -4344,7 +4355,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local relative=theirRoot.AssemblyLinearVelocity-ourRoot.AssemblyLinearVelocity
     local closing=relative:Dot(flat.Unit)
     local isLunge=attack.lunging or lunging
-    if H.parry.studioTiming then
+    if H.parry.nativeTiming() then
         -- A regular swing animation can transition into a lunge after playback starts.
         -- Keep that observation only for this attack; do not renew it on every frame.
         if (attack.confirmed or active) and closing>7 and dist>H.parry.range then
@@ -4359,7 +4370,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- Never inflate range indefinitely, and never change server hit validation.
     local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
     local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if H.parry.studioTiming and isLunge then
+    if H.parry.nativeTiming() and isLunge then
         -- Predict contact rather than firing as soon as the killer enters the wider
         -- lunge detection radius. The ordinary reach is a configurable estimate.
         local contactLead=math.clamp(horizon+1/60,.035,.30)
@@ -4385,16 +4396,15 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if attack.dispatching then return end
     attack.dispatching=true
     local fired
-    if H.parry.studioTiming then
-        local dagger=H.parry.dagger()
-        local bridge=dagger and dagger:FindFirstChild('OronaAutoParryRequest',true)
-        if bridge and bridge:IsA('BindableFunction') then
+    if H.parry.nativeTiming() then
+        local bridge=H.parry.nativeBridge()
+        if bridge then
             local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
             fired=ok and accepted==true
-            H.parry.lastInputMethod='Studio native dagger'
+            H.parry.lastInputMethod='Native dagger'
             if not fired then H.parry.status('Native dagger rejected: '..tostring(ok and reason or accepted)) end
         else
-            H.parry.status('Studio dagger bridge not installed')
+            H.parry.status('Native dagger bridge not installed')
             fired=false
         end
     else
