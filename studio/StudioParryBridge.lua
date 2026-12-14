@@ -1,4 +1,5 @@
--- Studio-only native dagger integration for the owned Violence District place.
+-- Native dagger integration for the owned Violence District place, including published servers.
+-- Install this module in the game's original ParryClient; no Studio-only gate.
 -- Create a ModuleScript named StudioParryBridge next to ParryClient in
 -- ReplicatedStorage.Modules.Items.ParryingDagger.
 -- In ParryClient.new, immediately after the existing controller's _bindSignals()
@@ -7,8 +8,6 @@
 -- Do not replace the exported ParryClient with decompiled code.
 -- This module uses only the original controller's CanUse and Parry methods.
 return function(controller)
-    local RunService=game:GetService("RunService")
-    if not RunService:IsStudio() then return end
     local tool=controller.tool
     if not tool then return end
     local old=tool:FindFirstChild("OronaAutoParryRequest")
