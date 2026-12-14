@@ -1,3 +1,4 @@
+-- ORONA V94.2: explicit focused RMB press/release and truthful input diagnostics.
 -- ORONA V94.1: dagger diagnostics and optional native Studio action integration.
 -- ORONA V94: OBSIDIAN signature collection - premium dashboard redesign; UI only, all existing mechanics unchanged.
 -- ORONA V93.14: synchronize dagger recharge clock, reset round observations, and safe input handling.
@@ -4175,62 +4176,55 @@ function H.parry.watch(p)
 end
 
 function H.parry.rightClick()
-    -- In an owned game's Studio LocalScript, use your own parry ability
-    -- callback: _G.OronaParryDaggerRightClick = function() ... end
-    local dagger=H.parry.dagger()
-    -- This event is installed inside the Parry Dagger by its actual
-    -- controller, which invokes the SAME parry action used by RMB.
-    local request=dagger and dagger:FindFirstChild('OronaAutoParryRequest',true)
-    if not request and Me.Character then
-        request=Me.Character:FindFirstChild('OronaAutoParryRequest',true)
-    end
-    if not request and PG then
-        request=PG:FindFirstChild('OronaAutoParryRequest',true)
-    end
-    if request and request:IsA('BindableFunction') then
-        local ok,accepted,reason=pcall(function() return request:Invoke() end)
-        if ok and accepted==true then return true end
-        H.parry.status('Native action declined: '..tostring(reason or 'not ready'))
-        return false
-    end
-    if request and request:IsA('BindableEvent') then
-        local ok=pcall(function() request:Fire() end)
-        if ok then return true end
-    end
-    if type(env.OronaParryDaggerRightClick)=='function' then
-        local ok,result=pcall(env.OronaParryDaggerRightClick)
-        return ok and result~=false
-    end
-    -- The exported ParryClient uses KeybindsConfig.matches('item', input).
-    -- An RMB-only fallback must not dispatch an unrelated action after rebinding.
-    -- Only the native action bridge may run without focus; never send synthetic mouse input to another app.
+    -- Explicit RMB input for the local playtest. Do not send mouse input
+    -- outside the focused Roblox window or while typing.
     if not robloxHasFocus or UIS:GetFocusedTextBox() then
-        H.parry.status('Input blocked: window focus or text entry');return false
+        H.parry.status('Input blocked: window focus or text entry')
+        return false
     end
     local binding=Me:GetAttribute('kb_item')
-    if type(binding)=='string' and binding~='' and binding~='MouseButton2' then
-        if not H.parry.warnedBinding then
-            H.parry.warnedBinding=true
-            warn('[Orona Parry] Item binding is '..binding..'; use the native dagger action bridge or restore RMB.')
+    if typeof(binding)=='EnumItem' then binding=binding.Name end
+    if type(binding)=='string' and binding~='' then
+        local key=binding:lower():gsub('[^%w]','')
+        if key~='mousebutton2' and key~='enumuserinputtypemousebutton2'
+            and key~='userinputtypemousebutton2' and key~='mouse2' and key~='rmb' then
+            H.parry.status('Input blocked: item keybind is '..binding)
+            if not H.parry.warnedBinding then
+                H.parry.warnedBinding=true
+                warn('[Orona Parry] Set the in-game item keybind to right mouse button.')
+            end
+            return false
         end
-        H.parry.status('Input blocked: item keybind is '..binding)
-        return false
     end
     H.parry.warnedBinding=false
-    local click=type(mouse2click)=='function' and mouse2click
-        or (type(env.mouse2click)=='function' and env.mouse2click)
+    local q=H.parry
+    if q.rmbHeld then return false end
     local press=type(mouse2press)=='function' and mouse2press
         or (type(env.mouse2press)=='function' and env.mouse2press)
     local release=type(mouse2release)=='function' and mouse2release
         or (type(env.mouse2release)=='function' and env.mouse2release)
+    local click=type(mouse2click)=='function' and mouse2click
+        or (type(env.mouse2click)=='function' and env.mouse2click)
+    local function hold(down,up,method)
+        local ok,result=pcall(down)
+        if not ok or result==false then return false end
+        q.rmbHeld=true
+        q.lastInputMethod=method
+        task.delay(.055,function()
+            local released,answer=pcall(up)
+            q.rmbHeld=false
+            if not released or answer==false then
+                warn('[Orona Parry] RMB release failed:',method)
+            end
+        end)
+        return true
+    end
+    -- Prefer an explicit press/release rather than a same-frame click.
+    if press and release and hold(press,release,'RMB press/release') then return true end
     if click then
         local ok,result=pcall(click)
-        if ok and result~=false then return true end
-    end
-    if press and release then
-        local ok=pcall(press)
-        if ok then
-            task.delay(.055,function() pcall(release) end)
+        if ok and result~=false then
+            q.lastInputMethod='RMB click'
             return true
         end
     end
@@ -4239,19 +4233,11 @@ function H.parry.rightClick()
     end)
     if ok and vim then
         local pos=UIS:GetMouseLocation()
-        local pressed=pcall(function()
-            vim:SendMouseButtonEvent(pos.X,pos.Y,1,true,game,0)
-        end)
-        if pressed then
-            task.delay(.055,function()
-                pcall(function()
-                    vim:SendMouseButtonEvent(pos.X,pos.Y,1,false,game,0)
-                end)
-            end)
-            return true
-        end
+        if hold(function() return vim:SendMouseButtonEvent(pos.X,pos.Y,1,true,game,0) end,
+            function() return vim:SendMouseButtonEvent(pos.X,pos.Y,1,false,game,0) end,
+            'Virtual RMB press/release') then return true end
     end
-    H.parry.status('No supported parry input dispatched')
+    H.parry.status('No supported RMB input dispatched')
     return false
 end
 
@@ -4322,14 +4308,14 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     end
     if fired then
         H.parry.diagnostics.attempts+=1
-        H.parry.status('Input dispatched; waiting for game result')
+        H.parry.status((H.parry.lastInputMethod or 'RMB')..' dispatched; waiting for game result')
         attack.parried=true -- input was dispatched, not proof of successful parry
         H.parry.lastParry=now
         H.parry.chainReady=false
         H.parry.pendingUntil=now+1.2
     elseif not H.parry.warnedInput then
         H.parry.warnedInput=true
-        warn('Orona Auto Parry: detected a threat but the equipped weapon has no supported right-click action. Connect OronaAutoParryRequest inside the dagger controller or provide OronaParryDaggerRightClick.')
+        warn('Orona Auto Parry: right-click was not dispatched. See Dagger diagnostics for the current input status.')
     end
 end
 
@@ -4463,10 +4449,9 @@ function H.parry.setEnabled(value)
     if not dagger then
         print('[Orona Parry] Waiting for the game to automatically attach the dagger to your character.')
     elseif not dagger:FindFirstChild('OronaAutoParryRequest',true)
-        and type(env.OronaParryDaggerRightClick)~='function'
         and type(mouse2click)~='function'
         and type(mouse2press)~='function' then
-        warn('Orona Auto Parry: weapon found, but no parry-action bridge. Connect a BindableEvent named OronaAutoParryRequest in the dagger controller to its existing RMB parry function.')
+        print('[Orona Parry] Dagger recognized; checking RMB input availability.')
     end
     if not H.vaultRoundActive() then
         warn('Orona Auto Parry: waiting for a replicated active-round state or survivor role.')
@@ -4488,7 +4473,7 @@ H.con(UIS.InputBegan,function(input,processed)
             local dispatched=H.parry.rightClick()
             warn('[Orona Parry Test] Weapon:',weapon.Name,
                 'RMB dispatched:',dispatched,
-                '(does not guarantee the game parried; use the weapon controller bridge if nothing happens).')
+                '(does not guarantee the game parried; see Dagger diagnostics if nothing happens).')
         end
     end
 end)
@@ -15289,7 +15274,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.1 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15408,7 +15393,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.1 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.1 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.2 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.2 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
