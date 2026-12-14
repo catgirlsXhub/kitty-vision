@@ -24,8 +24,9 @@
 -- early enough for the original dagger's activation latency. Do not fire
 -- for attacks targeting another survivor.
 --
--- From the actual Abyss Walker overhead-attack notification:
--- assist.AbyssUntil(absoluteServerEndTime)
+-- From the actual Dark Severance (Abysswalker ability1 / RMB) overhead-attack notification:
+-- assist.DarkSeveranceUntil(absoluteServerEndTime)
+-- Never call this for Abyssal Burst (ability2 / Q), the corruption slow wave.
 -- Pass nil on attack cancel/end. The notification must describe a hazard
 -- affecting this character, not merely an attack elsewhere in the map.
 -- On controller teardown call assist.Destroy().
@@ -77,12 +78,12 @@ return function(character,setAssistCrouch)
             end
         end
     end
-    function api.AbyssUntil(endTime)
+    function api.DarkSeveranceUntil(endTime)
         if destroyed then return end
         if type(endTime)~="number" or endTime<=workspace:GetServerTimeNow() then
-            folder:SetAttribute("AbyssCrouchUntil",nil)
+            folder:SetAttribute("DarkSeveranceUntil",nil)
         else
-            folder:SetAttribute("AbyssCrouchUntil",endTime)
+            folder:SetAttribute("DarkSeveranceUntil",endTime)
         end
     end
     function api.Destroy()
