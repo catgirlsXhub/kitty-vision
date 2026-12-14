@@ -19,19 +19,22 @@ return function(controller)
         if scheduled then return false,"already scheduled" end
         if not controller:CanUse() then return false,"native CanUse returned false" end
         scheduled=true
-        -- Invoke the native method now rather than reporting a queued attempt.
-        -- This acknowledges dispatch, not a successful server-validated parry.
-        local ok,accepted=pcall(function()
-            if not controller:CanUse() then return false end
-            return controller:Parry()
+        -- The native Parry method sends its request before yielding for the
+        -- animation. Don't hold the BindableFunction open for that animation.
+        local failed=nil
+        local started=false
+        task.spawn(function()
+            local ok,err=pcall(function()
+                if not controller:CanUse() then return end
+                started=true
+                controller:Parry()
+            end)
+            if not ok then failed=tostring(err);warn("[StudioParryBridge]",err) end
+            scheduled=false
         end)
-        scheduled=false
-        if not ok then
-            warn("[StudioParryBridge]",accepted)
-            return false,tostring(accepted)
-        end
-        if accepted==false then return false,"native parry rejected" end
-        return true
+        if failed then return false,failed end
+        if not started then return false,"native action did not start" end
+        return true,"native action started; server result pending"
     end
     request.Parent=tool
 end
