@@ -1,3 +1,4 @@
+-- ORONA V95.4: close-range ordinary parry only, expanded killer recognition, Dark Severance start cue where explicitly identified.
 -- ORONA V95.3: remove emote clones and use non-replicated joint poses; movement takes priority.
 -- ORONA V95.2: prevent premature emote cancellation, isolate cosmetic copy from camera replacement, report exact stop reasons.
 -- ORONA V95.1: prominent Emotes navigation, legacy fallback, manual parry ping control.
@@ -3981,7 +3982,7 @@ function H.parry.killerCharacter(char)
     if not char then return false end
     -- Verified in the exported KillerVisualsLoader: named killer attributes
     -- are present on the character, independently of the generic Role flag.
-    for _,name in ipairs({'Abysswalker','Slasher','Butcher','Veil','Cure'}) do
+    for _,name in ipairs({'Abysswalker','Slasher','Butcher','Veil','Cure','Stalker','Killer','Hidden','Masked'}) do
         if char:GetAttribute(name) then return true end
     end
     return false
@@ -4058,7 +4059,7 @@ function H.parry.attackName(track)
     local id=anim and tostring(anim.AnimationId):match('%d+')
     -- The owned game's animation assets may carry explicit attack metadata.
     -- Do not guess unnamed tracks or treat all action-priority tracks as hits.
-    if anim and H.parry.nativeBridge() then
+    if anim then
         local kind=anim:GetAttribute('KittyParryAttack')
         if kind=='Swing' then return true,false end
         if kind=='Lunge' then return true,true end
@@ -4149,7 +4150,7 @@ function H.parry.onTrack(p,track)
             end
         end
     end
-    if not isAttack then return end
+    if not isAttack or lunging then return end
     H.parry.seenTracks[track]=true
     -- State and animation can arrive in either order; retain one attempt per swing.
     local now=os.clock()
@@ -4198,23 +4199,10 @@ function H.parry.onTrack(p,track)
     -- Fast ordinary swings must not wait for marker wiring, another Heartbeat,
     -- or optional native cue integration. Use the normal input path immediately.
     if not attack.lunging and not stateLunge and not attack.awaitingRelease then
-        H.parry.evaluate(p,true,false,stateLunge)
+        H.parry.evaluate(p,true,false,false)
     end
-    if H.parry.trackWatches[track]~=trackWatch or attack.parried then return end
-    for _,marker in ipairs({'Hit','Swing','Strike','Release','Damage'}) do
-        local ok,signal=pcall(function()
-            return track:GetMarkerReachedSignal(marker)
-        end)
-        if ok and signal then
-            markerCons[#markerCons+1]=signal:Connect(function()
-                H.parry.confirmMarker(p,lunging,attack,marker)
-            end)
-        end
-    end
-    if H.parry.debug then
-        print('[Orona Parry] Swing detected:',p.Name,track.Name)
-    end
-    H.parry.evaluate(p,active,charging,stateLunge)
+    -- No late hit/damage/release-marker dispatch for fast close swings.
+    if H.parry.debug then print('[Orona Parry] Close swing observed:',p.Name,track.Name) end
 end
 
 function H.parry.watch(p)
@@ -4361,29 +4349,14 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local attack=H.parry.attacks[p]
     if not attack or attack.parried then return end
     if attack.track and not attack.track.IsPlaying then return end
+    -- Ordinary close-range attacks only. Do not track charged lunges,
+    -- wait for later markers, or use long-distance velocity prediction.
     local native=H.parry.nativeTiming()
-    local nativeImpact=native and attack.nativeImpact==true
-    -- A held attack's release is a new phase even if its windup observation expired.
-    if native and attack.awaitingRelease and not attack.released then
-        local a,c,l=observedActive,observedCharging,observedLunging
-        if a==nil then a,c,l=H.parry.readAttackState(p) end
-        if c or not a then return end
-        attack.started=now
-        attack.expires=now+H.parry.nativeLungeFreshness
-        attack.released=true
-        attack.lunging=attack.lunging or l
-    end
-    if now>=attack.expires then return end
-    local allowed,reason=H.parry.canAttempt()
-    if not allowed then
-        H.parry.status('Blocked: '..reason)
-        if H.parry.debug and attack.lastBlock~=reason then
-            attack.lastBlock=reason
-            print('[Orona Parry] Blocked:',reason,p.Name)
-        end
-        return
-    end
-    if not H.parry.chainReady and now-H.parry.lastParry<H.parry.cooldown then return end
+    if attack.lunging or observedLunging or attack.awaitingRelease
+        or now>=attack.expires or now-attack.started>=H.parry.normalFreshness then return end
+    local active,charging,lunging=observedActive,observedCharging,observedLunging
+    if active==nil then active,charging,lunging=H.parry.readAttackState(p) end
+    if lunging or (charging and not attack.released) then return end
     local own=Me.Character
     local target=p.Character
     if not target then return end
@@ -4393,85 +4366,18 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     local theirRoot=target:FindFirstChild('HumanoidRootPart')
     if not ourHum or ourHum.Health<=0 or not theirHum or theirHum.Health<=0
         or not ourRoot or not theirRoot then return end
-    local active,charging,lunging=observedActive,observedCharging,observedLunging
-    if active==nil then active,charging,lunging=H.parry.readAttackState(p) end
-    if charging and not active and not attack.released then return end
     local delta=ourRoot.Position-theirRoot.Position
+    local dist=Vector3.new(delta.X,0,delta.Z).Magnitude
     if math.abs(delta.Y)>7.5 then return end
-    local flat=Vector3.new(delta.X,0,delta.Z)
-    local dist=flat.Magnitude
-    if dist<.05 then return end
-    -- The killer must be oriented towards us (not merely close).
-    local fwd=theirRoot.CFrame.LookVector
-    local facing=Vector3.new(fwd.X,0,fwd.Z)
-    if not nativeImpact and facing.Magnitude>.01 and dist>3.25
-        and facing.Unit:Dot(flat.Unit)<0.18 then return end
-    local relative=theirRoot.AssemblyLinearVelocity-ourRoot.AssemblyLinearVelocity
-    local closing=relative:Dot(flat.Unit)
-    local isLunge=attack.lunging or lunging
-    if native then
-        -- Tweened/CFrame-driven movement can replicate position changes without
-        -- matching physics velocity. Sample actual distance on distinct frames.
-        local sample=attack.distanceSample
-        if not sample then
-            attack.distanceSample={time=now,dist=dist}
-        elseif now-sample.time>=.018 then
-            local dt=now-sample.time
-            if dt<=.18 then
-                local measured=math.clamp((sample.dist-dist)/dt,-65,65)
-                attack.measuredClosing=measured
-                attack.measuredAt=now
-            else
-                attack.measuredClosing=nil
-            end
-            attack.distanceSample={time=now,dist=dist}
-        end
-        if attack.measuredClosing and now-attack.measuredAt<=.10 then
-            closing=math.max(closing,attack.measuredClosing)
-        end
-        -- A regular swing animation can transition into a lunge after playback starts.
-        -- Keep that observation only for this attack; do not renew it on every frame.
-        if (attack.confirmed or active) and closing>7 and dist>H.parry.range then
-            attack.lunging=true
-        end
-        isLunge=attack.lunging or lunging
-        if not isLunge and now-attack.started>=H.parry.normalFreshness then return end
-    end
-    local maxRange=(isLunge and closing>7) and H.parry.lungeRange or H.parry.range
-    -- Allow a small approach lead for a confirmed incoming swing.
-    -- RTT/2 is an estimate of outbound latency; signed trim is in milliseconds.
-    -- Never inflate range indefinitely, and never change server hit validation.
-    local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
-    local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if nativeImpact then
-        -- The installed game's targeted pre-impact cue supplies the timing.
-    elseif native and dist<=H.parry.range then
-        -- Close contact is already in reach: do not wait for movement sampling
-        -- or a predicted lunge. Release and native eligibility still apply.
-    elseif native and isLunge then
-        -- Predict contact rather than firing at the outer detection radius.
-        -- Permit bounded extra lead for fast, confirmed approaches; still use
-        -- the native controller and unchanged server-side hit validation.
-        local contactLead=math.clamp(horizon+2/60,.06,.32)
-        local projected=dist-math.clamp(math.max(0,closing)*contactLead,0,7)
-        if projected>H.parry.range or dist>H.parry.range+7 then
-            H.parry.status(string.format('Lunge tracked: %.1f studs; projected %.1f',dist,projected))
-            return
-        end
-    elseif dist>maxRange+lead then
-        H.parry.status(string.format('%s observed; outside range (%.1f studs)',isLunge and 'Lunge' or 'Swing',dist))
+    -- A native targeted pre-impact cue is authoritative. Ordinary observed
+    -- swings use a short radius, not a lunge predictor.
+    if not attack.nativeImpact and dist>H.parry.range then return end
+    local allowed,reason=H.parry.canAttempt()
+    if not allowed then
+        H.parry.status('Blocked: '..reason)
         return
     end
-    -- A held lunge isn't a swing until the release/strike is observed.
-    if charging and not attack.confirmed then return end
-    -- If a named attack started during a charge, wait for charge to end.
-    if attack.awaitingRelease and not attack.released then
-        if charging then H.parry.status('Waiting for charged attack release');return end
-        -- Charge cancellation is not a confirmed release.
-        if not active then H.parry.status('Waiting for confirmed release');return end
-        attack.released=true
-    end
-    if attack.chargeStarted and charging and not attack.released then return end
+    if not H.parry.chainReady and now-H.parry.lastParry<H.parry.cooldown then return end
     if attack.dispatching then return end
     attack.dispatching=true
     local q=H.parry
@@ -4684,7 +4590,7 @@ end)
 -- ===== END V74 AUTO PARRY =====
 
 -- Native combat cues from the game's installed controller integration.
-H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',character=nil}
+H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',character=nil,watchers={},darkTracks={},watchAt=0}
 function H.combatAssist.releaseKey()
     local q=H.combatAssist
     if q.releaseCtrl then
@@ -4733,13 +4639,51 @@ function H.combatAssist.release()
     q.held=false;q.crouchRequest=nil
     H.combatAssist.releaseKey()
 end
+function H.combatAssist.watchDarkSeverance()
+    local q=H.combatAssist
+    if os.clock()<q.watchAt then return end
+    q.watchAt=os.clock()+.15
+    for p,info in pairs(q.watchers) do
+        if not p.Parent or p.Character~=info.char or not S.AutoCrouch then
+            info.con:Disconnect();q.watchers[p]=nil;q.darkTracks[p]=nil
+        end
+    end
+    if not S.AutoCrouch then return end
+    for _,p in ipairs(Players:GetPlayers()) do
+        local char=p.Character
+        if p~=Me and char and char:GetAttribute('Abysswalker') and not q.watchers[p] then
+            local hum=char:FindFirstChildOfClass('Humanoid')
+            local animator=hum and hum:FindFirstChildOfClass('Animator')
+            if animator then
+                local con=animator.AnimationPlayed:Connect(function(track)
+                    local anim=track.Animation
+                    local function norm(value) return tostring(value or ''):lower():gsub('[^%w]','') end
+                    local name,assetName=norm(track.Name),norm(anim and anim.Name)
+                    local function isDark(n)
+                        return n=='darkseverance' or n=='move1' or n=='ability1'
+                    end
+                    local tagged=anim and anim:GetAttribute('KittyCrouchAttack')=='DarkSeverance'
+                    if not (tagged or isDark(name) or isDark(assetName)) then return end
+                    local ownRoot=Me.Character and Me.Character:FindFirstChild('HumanoidRootPart')
+                    local enemyRoot=char:FindFirstChild('HumanoidRootPart')
+                    -- Use only the explicit overhead attack cue near the local survivor.
+                    if not ownRoot or not enemyRoot or (ownRoot.Position-enemyRoot.Position).Magnitude>15 then return end
+                    q.darkTracks[p]={track=track,expires=os.clock()+2}
+                    H.combatAssist.step()
+                end)
+                q.watchers[p]={char=char,con=con}
+            end
+        end
+    end
+end
 function H.combatAssist.step()
     local q=H.combatAssist
+    H.combatAssist.watchDarkSeverance()
     local char=Me.Character
     local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
     if char~=q.character then
         H.combatAssist.release()
-        q.character=char
+        q.character=char;table.clear(q.darkTracks)
     end
     if folder~=q.folder then
         H.combatAssist.release()
@@ -4755,8 +4699,8 @@ function H.combatAssist.step()
                     or not H.vaultRoundActive()
                     or typeof(killer)~='Instance' or not killer:IsA('Player')
                     or not H.parry.killer(killer) or type(id)~='string' then return end
-                if kind~=nil and kind~='Lunge' and kind~='Swing' then return end
-                local isLunge=kind~='Swing' -- old bridge messages default to lunge
+                if kind~='Swing' then return end
+                local isLunge=false
                 local now=os.clock()
                 local cueKey=tostring(killer.UserId)..':'..id
                 for key,t in pairs(q.seen) do if now-t>10 then q.seen[key]=nil end end
@@ -4780,9 +4724,14 @@ function H.combatAssist.step()
     local untilTime=folder and folder:GetAttribute('DarkSeveranceUntil')
     local hum=char and char:FindFirstChildOfClass('Humanoid')
     local nativeCue=type(untilTime)=='number' and workspace:GetServerTimeNow()<untilTime
+    local animationCue=false
+    for p,entry in pairs(q.darkTracks) do
+        if not entry.track.IsPlaying or os.clock()>=entry.expires then q.darkTracks[p]=nil
+        else animationCue=true end
+    end
     local desired=S.AutoCrouch and H.vaultRoundActive() and not H.isKiller(Me)
         and not H.parry.killerCharacter(char) and hum~=nil and hum.Health>0
-        and robloxHasFocus and not UIS:GetFocusedTextBox() and nativeCue
+        and robloxHasFocus and not UIS:GetFocusedTextBox() and (nativeCue or animationCue)
     if request~=q.crouchRequest then H.combatAssist.release();q.crouchRequest=request end
     if not desired then
         H.combatAssist.releaseKey()
@@ -14739,7 +14688,7 @@ workspace.CurrentCamera.FieldOfView=H.startingFOV
 end
 setAutoGen(false)
 if H.parry then H.parry.setEnabled(false) end
-if H.combatAssist then H.combatAssist.release();if H.combatAssist.cue then H.combatAssist.cue:Disconnect() end end
+if H.combatAssist then H.combatAssist.release();if H.combatAssist.cue then H.combatAssist.cue:Disconnect() end;for _,info in pairs(H.combatAssist.watchers or {}) do info.con:Disconnect() end end
 if S.Streamer then
     S.Streamer=false
     H.setStreamerPrivacy(false)
@@ -15765,7 +15714,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15925,7 +15874,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.3 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.3 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.4 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.4 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
