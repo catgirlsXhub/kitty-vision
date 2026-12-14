@@ -91,7 +91,7 @@ local RNG = Random.new()
 local enabled, menuOpen, unloaded = true, true, false
 local S = {Players=false, Kitties=false, Hooks=false, Generators=false,
 Pallets=false, Vaults=false, ExitGates=false, Traps=false, Pumpkins=false, AutoGen=false, Rain=false,
-Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, PerkViewer=false, MouseUnlock=false,
+Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, AutoCrouch=false, PerkViewer=false, MouseUnlock=false,
 Fullbright=false, BrightFlashlight=false}
 local C = {
 pink=Color3.fromRGB(255,105,180), hot=Color3.fromRGB(255,45,145),
@@ -4329,6 +4329,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if not attack or attack.parried then return end
     if attack.track and not attack.track.IsPlaying then return end
     local native=H.parry.nativeTiming()
+    local nativeImpact=native and attack.nativeImpact==true
     -- A held attack's release is a new phase even if its windup observation expired.
     if native and attack.awaitingRelease and not attack.released then
         local a,c,l=observedActive,observedCharging,observedLunging
@@ -4370,7 +4371,7 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- The killer must be oriented towards us (not merely close).
     local fwd=theirRoot.CFrame.LookVector
     local facing=Vector3.new(fwd.X,0,fwd.Z)
-    if facing.Magnitude>.01 and dist>3.25
+    if not nativeImpact and facing.Magnitude>.01 and dist>3.25
         and facing.Unit:Dot(flat.Unit)<0.18 then return end
     local relative=theirRoot.AssemblyLinearVelocity-ourRoot.AssemblyLinearVelocity
     local closing=relative:Dot(flat.Unit)
@@ -4409,7 +4410,9 @@ function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     -- Never inflate range indefinitely, and never change server hit validation.
     local horizon=math.clamp(H.parry.approachLead+H.parry.pingLead(),0,.28)
     local lead=math.clamp(math.max(0,closing)*horizon,0,2.5)
-    if native and dist<=H.parry.range then
+    if nativeImpact then
+        -- The installed game's targeted pre-impact cue supplies the timing.
+    elseif native and dist<=H.parry.range then
         -- Close contact is already in reach: do not wait for movement sampling
         -- or a predicted lunge. Release and native eligibility still apply.
     elseif native and isLunge then
@@ -4648,6 +4651,63 @@ H.con(UIS.InputBegan,function(input,processed)
     end
 end)
 -- ===== END V74 AUTO PARRY =====
+
+-- Native combat cues from the game's installed controller integration.
+H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={}}
+function H.combatAssist.release()
+    local q=H.combatAssist
+    if q.held and q.crouchRequest and q.crouchRequest.Parent then
+        pcall(function() q.crouchRequest:Invoke(false) end)
+    end
+    q.held=false;q.crouchRequest=nil
+end
+function H.combatAssist.step()
+    local q=H.combatAssist
+    local char=Me.Character
+    local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
+    if folder~=q.folder then
+        H.combatAssist.release()
+        if q.cue then q.cue:Disconnect();q.cue=nil end
+        q.folder=folder;table.clear(q.seen)
+    end
+    if not folder then return end
+    if not q.cue then
+        local event=folder:FindFirstChild('IncomingLunge')
+        if event and event:IsA('BindableEvent') then
+            q.cue=event.Event:Connect(function(killer,id)
+                if unloaded or not S.AutoParry or not H.parry.nativeBridge()
+                    or not H.vaultRoundActive()
+                    or typeof(killer)~='Instance' or not killer:IsA('Player')
+                    or not H.parry.killer(killer) or type(id)~='string' then return end
+                local now=os.clock()
+                if q.seen[id] then return end
+                for key,t in pairs(q.seen) do if now-t>10 then q.seen[key]=nil end end
+                q.seen[id]=now
+                local old=H.parry.attacks[killer]
+                if old and old.parried and now-old.started<=H.parry.nativeLungeFreshness then return end
+                local attack=H.parry.newAttack(killer,true,'nativeImpact')
+                attack.confirmed=true;attack.released=true;attack.nativeImpact=true
+                attack.expires=now+.18
+                H.parry.diagnostics.swings+=1
+                H.parry.evaluate(killer,true,false,true)
+            end)
+        end
+    end
+    local request=folder:FindFirstChild('SetAssistCrouch')
+    local untilTime=folder:GetAttribute('AbyssCrouchUntil')
+    local hum=char:FindFirstChildOfClass('Humanoid')
+    local desired=S.AutoCrouch and H.vaultRoundActive() and not H.isKiller(Me)
+        and hum~=nil and hum.Health>0 and type(untilTime)=='number'
+        and workspace:GetServerTimeNow()<untilTime
+    if request~=q.crouchRequest then H.combatAssist.release();q.crouchRequest=request end
+    if request and request:IsA('BindableFunction') and desired~=q.held then
+        local ok,accepted=pcall(function() return request:Invoke(desired) end)
+        if ok and accepted==true then q.held=desired end
+    end
+end
+H.con(RS.Heartbeat,function()
+    if not unloaded then H.combatAssist.step() end
+end)
 
 -- Camera and FOV blocks are constructed separately; this reference lets
 -- the aim step assert the user's selected FOV immediately after steering.
@@ -11767,6 +11827,8 @@ if key=='AutoGen' then
 setAutoGen(value)
 elseif key=='AutoParry' then
 H.parry.setEnabled(value)
+elseif key=='AutoCrouch' then
+if not value then H.combatAssist.release() end
 elseif key=='Moonwalk' then
 if not value then finishMoonwalk() end
 elseif key=='Aimlock' or key=='GunAimlock' then
@@ -11814,6 +11876,7 @@ toggleRow(162,"✧ Kitty Rain & Sparkles","Rain",sidePanel)
 toggleRow(197,"♡ Exit Gate ESP","ExitGates",sidePanel)
 toggleRow(232,"♡ Trap ESP","Traps",sidePanel)
 toggleRow(267,"♡ Auto Parry (Need Dagger)","AutoParry",sidePanel)
+toggleRow(680,"♡ Abyss Walker Auto Crouch","AutoCrouch",sidePanel)
 -- V86 ping controls directly below the Auto Parry toggle.
 do
     local q=H.parry
@@ -14460,6 +14523,7 @@ workspace.CurrentCamera.FieldOfView=H.startingFOV
 end
 setAutoGen(false)
 if H.parry then H.parry.setEnabled(false) end
+if H.combatAssist then H.combatAssist.release();if H.combatAssist.cue then H.combatAssist.cue:Disconnect() end end
 if S.Streamer then
     S.Streamer=false
     H.setStreamerPrivacy(false)
@@ -15202,6 +15266,7 @@ function H.installDashboard()
     d.refreshColors()
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
+    toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Native overhead attack cue; releases automatically.')
     controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',132)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
