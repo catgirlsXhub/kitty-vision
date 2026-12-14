@@ -1,3 +1,4 @@
+-- ORONA V94: OBSIDIAN signature collection - premium dashboard redesign; UI only, all existing mechanics unchanged.
 -- ORONA V93.14: synchronize dagger recharge clock, reset round observations, and safe input handling.
 -- ORONA V93.13: automatic network-ping sampling, stale-sample handling, and dagger lifecycle reliability.
 -- ORONA V93.12: dagger attack lifecycle, native item keybind guard and fresh-state handling.
@@ -14679,7 +14680,7 @@ end)
 
 -- ===== V91 / ROSE ECLIPSE: PRESENTATION LAYER =====
 function H.installDashboard()
-    local d={theme='Eclipse',zoom=1,tab='Overview',items={},nav={},paints={},undo={},links={},ready=false}
+    local d={theme='Obsidian',zoom=1,tab='Overview',items={},nav={},paints={},undo={},links={},ready=false}
     H.dashboard=d
     local refs=H.dashboardControls
     for _,key in ipairs({'Players','Hooks','Generators','Pallets','Vaults','AutoGen','Moonwalk','Streamer',
@@ -14711,7 +14712,12 @@ function H.installDashboard()
     themes.Sakura=palette('FFEAF0','F9DCE5','FFF7F9','FBE3EC','E8ADC1','682E46','9A516A','CC4777','F7BBD0')
     themes.Neon=palette('10121A','191C29','23273A','32384D','4C556A','F2FFF9','A6C5BD','A4FF72','345344')
     themes.Black=palette('000000','050505','090909','141414','383838','FFFFFF','A0A0A0','FFFFFF','252525')
-    local themeOrder={'Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
+    -- New premium presets. Legacy theme keys remain valid for saved profiles.
+    themes.Obsidian=palette('080910','10121C','151724','1E2131','30344A','F6F4FF','A4A8BD','BD9CFF','32264E')
+    themes.Bloodmoon=palette('10090E','1C1018','28151F','351D2A','593040','FFF0F4','D4A6B6','FF587E','552137')
+    themes.Aurora=palette('071316','102127','152C34','203C45','30515C','EAFFFD','A0C3CA','69F4D5','214B4B')
+    themes.Champagne=palette('14110E','201B16','2A241E','383027','514334','FFF4E5','D2BFA7','FFD094','50402D')
+    local themeOrder={'Obsidian','Bloodmoon','Aurora','Champagne','Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
     local themeButtons={}
     d.custom={};d.borderWidth=1;d.textOutline=false
     local appearanceRoles={{'ink','Main text'},{'muted','Muted text'},{'accent','Accent'},
@@ -14724,7 +14730,7 @@ function H.installDashboard()
         if name=='Black' then p.switchOff=Color3.fromRGB(48,48,48) end
         return p
     end
-    d.palette=basePalette('Eclipse')
+    d.palette=basePalette('Obsidian')
     d.borderStrokes={};d.adopted={};d.switches={};d.legacyStyles={}
     local function change(obj,prop,value)
         local old=obj[prop]
@@ -14739,6 +14745,12 @@ function H.installDashboard()
     local function paint(obj,prop,role,existing)
         if existing then change(obj,prop,d.palette[role]) else obj[prop]=d.palette[role] end
         d.paints[#d.paints+1]={obj=obj,prop=prop,role=role}
+    end
+    -- Neutral shading multiplies the current palette instead of replacing it.
+    -- In particular a pure black preset stays black, even with gradients.
+    local function shade(o,rotation,depth)
+        return H.new('UIGradient',{Rotation=rotation or 90,
+            Color=ColorSequence.new(Color3.new(1,1,1),Color3.new(depth or .86,depth or .86,depth or .86))},o)
     end
     local function frame(parent,name,pos,size,role,radius,z)
         local o=H.new('Frame',{Name=name,Position=pos,Size=size,BackgroundColor3=d.palette[role],
@@ -14765,7 +14777,13 @@ function H.installDashboard()
         local o=H.new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,
             TextColor3=d.palette.ink,BackgroundColor3=d.palette[role],BorderSizePixel=0,
             AutoButtonColor=true,ZIndex=z or 9},parent)
-        H.round(o,9);paint(o,'TextColor3','ink');paint(o,'BackgroundColor3',role)
+        H.round(o,8);paint(o,'TextColor3','ink');paint(o,'BackgroundColor3',role)
+        if role=='raised' then
+            local edge=H.stroke(o,d.palette.line,1)
+            edge.ApplyStrokeMode=Enum.ApplyStrokeMode.Border
+            edge.Transparency=.55
+            paint(edge,'Color','line');d.borderStrokes[#d.borderStrokes+1]=edge
+        end
         if fn then link(o.Activated,fn) end
         return o
     end
@@ -14776,48 +14794,53 @@ function H.installDashboard()
         d.adopted[#d.adopted+1]=o
     end
     local oldChildren=main:GetChildren()
-    local shell=frame(main,'RoseEclipseDashboard',UDim2.fromScale(0,0),UDim2.fromScale(1,1),'shell',18,6)
-    d.root=shell;shell.ClipsDescendants=true;outline(shell,'line')
-    local nav=frame(shell,'Sidebar',UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14,7)
-    outline(nav,'line')
-    frame(nav,'Accent',UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2,8)
+    local shell=frame(main,'ObsidianDashboard',UDim2.fromScale(0,0),UDim2.fromScale(1,1),'shell',20,6)
+    d.root=shell;shell.ClipsDescendants=true;outline(shell,'line');shade(shell,110,.78)
+    local nav=frame(shell,'Sidebar',UDim2.fromOffset(12,12),UDim2.new(0,182,1,-24),'nav',16,7)
+    outline(nav,'line');shade(nav,90,.84)
+    local brandLine=frame(nav,'Accent',UDim2.fromOffset(14,11),UDim2.fromOffset(154,3),'accent',2,8)
+    shade(brandLine,0,.38)
     local art=H.v54HeaderIcon or H.v52Status or H.statusArtV49 or catgirlImage
     if art then
-        local portrait=H.new('ImageLabel',{Position=UDim2.fromOffset(12,25),Size=UDim2.fromOffset(44,44),
+        local portrait=H.new('ImageLabel',{Position=UDim2.fromOffset(14,25),Size=UDim2.fromOffset(46,46),
             Image=art,ScaleType=Enum.ScaleType.Crop,BackgroundColor3=d.palette.raised,BorderSizePixel=0,ZIndex=9},nav)
-        H.round(portrait,11);outline(portrait,'line');paint(portrait,'BackgroundColor3','raised')
+        H.round(portrait,13);outline(portrait,'accent');paint(portrait,'BackgroundColor3','raised')
     else
         label(nav,'♡',30,UDim2.fromOffset(17,25),UDim2.fromOffset(44,44),'accent',true)
     end
-    label(nav,'Kitty Hub X',12,UDim2.fromOffset(64,27),UDim2.fromOffset(102,20),'ink',true)
-    label(nav,'VIOLENCE DISTRICT\nEDITION',9,UDim2.fromOffset(64,45),UDim2.fromOffset(102,26),'accent',true)
-    label(nav,'WORKSPACE',10,UDim2.fromOffset(14,82),UDim2.fromOffset(142,20),'muted',true)
-    local defs={{'Overview','01','Session dashboard'},{'Visuals','02','Players and objectives'},
-        {'Combat','03','Existing combat controls'},{'Movement','04','Camera and movement'},
-        {'Interface','05','Display and cursor'},{'Customize','06','Theme and color studio'},{'Profiles','07','Saved configurations'}}
-    local top=frame(shell,'TitleBar',UDim2.fromOffset(194,10),UDim2.new(1,-204,0,74),'surface',14,7)
-    outline(top,'line');top.Active=true
-    local pageTitle=label(top,'Overview',24,UDim2.fromOffset(15,8),UDim2.new(1,-110,0,31),'ink',true)
-    local pageSub=label(top,'Session dashboard',11,UDim2.fromOffset(16,43),UDim2.new(1,-110,0,20),'muted')
+    label(nav,'KITTY HUB X',14,UDim2.fromOffset(68,27),UDim2.fromOffset(110,21),'ink',true)
+    label(nav,'VIOLENCE DISTRICT\nOBSIDIAN EDITION',9,UDim2.fromOffset(68,48),UDim2.fromOffset(110,25),'accent',true)
+    frame(nav,'BrandDivider',UDim2.fromOffset(14,80),UDim2.fromOffset(154,1),'line',nil,8)
+    label(nav,'  /  WORKSPACE',10,UDim2.fromOffset(14,86),UDim2.fromOffset(154,19),'muted',true)
+    local defs={{'Overview','01','Your session at a glance'},{'Visuals','02','Visual settings and objective display'},
+        {'Combat','03','Combat settings and dagger controls'},{'Movement','04','Camera and movement settings'},
+        {'Interface','05','Personalize your interface'},{'Customize','06','Curate your own visual identity'},{'Profiles','07','Your configuration library'}}
+    local top=frame(shell,'TitleBar',UDim2.fromOffset(208,12),UDim2.new(1,-220,0,78),'surface',15,7)
+    outline(top,'line');shade(top,25,.72);top.Active=true
+    frame(top,'TitleAccent',UDim2.fromOffset(12,17),UDim2.fromOffset(3,44),'accent',2,8)
+    label(top,'KITTY HUB X  /  OBSIDIAN',9,UDim2.fromOffset(25,7),UDim2.new(1,-120,0,16),'accent',true)
+    local pageTitle=label(top,'Overview',25,UDim2.fromOffset(24,23),UDim2.new(1,-120,0,31),'ink',true)
+    local pageSub=label(top,'Session dashboard',11,UDim2.fromOffset(25,53),UDim2.new(1,-120,0,17),'muted')
+    pageSub.TextTruncate=Enum.TextTruncate.AtEnd
     button(top,'×',UDim2.new(1,-43,0,15),UDim2.fromOffset(30,30),'raised',function() setMenu(false) end).TextSize=20
     button(top,'◎',UDim2.new(1,-80,0,15),UDim2.fromOffset(30,30),'raised',function()
         main.Position=UDim2.fromScale(.5,.5);if d.ready then d.fit() end
     end).TextSize=19
-    local search=H.new('TextBox',{Name='GlobalSearch',Position=UDim2.fromOffset(194,94),
-        Size=UDim2.new(1,-248,0,36),Text='',PlaceholderText='Search all settings...',
+    local search=H.new('TextBox',{Name='GlobalSearch',Position=UDim2.fromOffset(208,100),
+        Size=UDim2.new(1,-264,0,38),Text='',PlaceholderText='Find a setting or feature...',
         ClearTextOnFocus=false,TextColor3=d.palette.ink,PlaceholderColor3=d.palette.muted,
         BackgroundColor3=d.palette.surface,TextSize=13,Font=Enum.Font.Gotham,
         TextXAlignment=Enum.TextXAlignment.Left,BorderSizePixel=0,ZIndex=8},shell)
-    H.round(search,9);outline(search,'line');paint(search,'TextColor3','ink')
+    H.round(search,10);outline(search,'line');paint(search,'TextColor3','ink')
     paint(search,'PlaceholderColor3','muted');paint(search,'BackgroundColor3','surface')
     H.new('UIPadding',{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,8)},search)
-    button(shell,'×',UDim2.new(1,-44,0,94),UDim2.fromOffset(34,36),'raised',function() search.Text='' end).TextSize=18
-    local scroll=H.new('ScrollingFrame',{Name='DashboardContent',Position=UDim2.fromOffset(194,141),
-        Size=UDim2.new(1,-204,1,-183),BackgroundTransparency=1,BorderSizePixel=0,
+    button(shell,'×',UDim2.new(1,-44,0,100),UDim2.fromOffset(32,38),'raised',function() search.Text='' end).TextSize=18
+    local scroll=H.new('ScrollingFrame',{Name='DashboardContent',Position=UDim2.fromOffset(208,150),
+        Size=UDim2.new(1,-220,1,-196),BackgroundTransparency=1,BorderSizePixel=0,
         CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4,ScrollBarImageColor3=d.palette.accent,
         ScrollingDirection=Enum.ScrollingDirection.Y,ZIndex=7},shell)
     paint(scroll,'ScrollBarImageColor3','accent')
-    local layout=H.new('UIListLayout',{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
+    local layout=H.new('UIListLayout',{Padding=UDim.new(0,12),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
     scroll.AutomaticCanvasSize=Enum.AutomaticSize.None
     scroll.Active=true;scroll.ScrollingEnabled=true;scroll.ClipsDescendants=true
     local function syncCanvas()
@@ -14829,7 +14852,8 @@ function H.installDashboard()
         end
         scroll.CanvasSize=UDim2.fromOffset(0,height+math.max(0,count-1)*layout.Padding.Offset+16)
     end
-    local bottom=frame(shell,'Footer',UDim2.new(0,194,1,-34),UDim2.new(1,-204,0,24),'nav',7,7)
+    local bottom=frame(shell,'Footer',UDim2.new(0,208,1,-38),UDim2.new(1,-220,0,26),'nav',8,7)
+    outline(bottom,'line')
     local footer=label(bottom,'RSHIFT Menu / RCTRL Streamer',10,UDim2.fromOffset(9,0),UDim2.new(1,-239,1,0),'muted')
     footer.TextTruncate=Enum.TextTruncate.AtEnd
     button(bottom,'−',UDim2.new(1,-218,0,0),UDim2.fromOffset(26,24),'raised',function() d.setZoom(d.zoom-.1) end)
@@ -14837,12 +14861,16 @@ function H.installDashboard()
     fixedZoom.TextXAlignment=Enum.TextXAlignment.Center
     button(bottom,'+',UDim2.new(1,-99,0,0),UDim2.fromOffset(26,24),'raised',function() d.setZoom(d.zoom+.1) end)
     button(bottom,'Reset',UDim2.new(1,-68,0,0),UDim2.fromOffset(62,24),'raised',function() d.setZoom(1) end)
-    local navState=label(nav,'SESSION READY',10,UDim2.fromOffset(14,458),UDim2.fromOffset(142,20),'accent',true)
-    local navCount=label(nav,'0 features enabled',11,UDim2.fromOffset(14,479),UDim2.fromOffset(142,21),'muted')
-    local themeBadge=label(nav,'V93 / ECLIPSE',10,UDim2.new(0,14,1,-31),UDim2.fromOffset(142,20),'muted',true)
+    local session=frame(nav,'SessionCard',UDim2.new(0,11,1,-133),UDim2.fromOffset(160,84),'surface',11,8)
+    outline(session,'line');shade(session,90,.76)
+    frame(session,'StatusDot',UDim2.fromOffset(11,12),UDim2.fromOffset(7,7),'accent',4,9)
+    local navState=label(session,'SESSION READY',10,UDim2.fromOffset(24,6),UDim2.fromOffset(128,20),'accent',true,9)
+    local navCount=label(session,'0 features enabled',13,UDim2.fromOffset(11,29),UDim2.fromOffset(140,22),'ink',true,9)
+    local sessionDetail=label(session,'All systems idle',10,UDim2.fromOffset(11,54),UDim2.fromOffset(140,19),'muted',false,9)
+    local themeBadge=label(nav,'V94 / OBSIDIAN',10,UDim2.new(0,14,1,-34),UDim2.fromOffset(154,22),'muted',true)
     local function item(tab,title,keywords,height)
         local card=frame(scroll,'Card_'..title:gsub('%W',''),UDim2.fromOffset(0,0),UDim2.new(1,-8,0,height),'surface',12,8)
-        outline(card,'line');card.LayoutOrder=#d.items+1
+        outline(card,'line');shade(card,90,.90);card.LayoutOrder=#d.items+1
         d.items[#d.items+1]={tab=tab,keywords=(title..' '..keywords..' '..tab):lower(),card=card}
         return card
     end
@@ -14854,25 +14882,30 @@ function H.installDashboard()
     end
     local function toggleCard(tab,key,title,desc)
         local ref=refs[key]
-        local card=item(tab,title,desc,56)
+        local card=item(tab,title,desc,64)
         local row=ref.row
         adopt(row,card,UDim2.fromOffset(0,0),UDim2.fromScale(1,1))
         paint(row,'BackgroundColor3','surface',true)
+        change(row,'BackgroundTransparency',1)
         for _,o in ipairs(row:GetChildren()) do
             if o:IsA('UIGradient') then change(o,'Enabled',false)
             elseif o:IsA('UIStroke') then change(o,'Transparency',1)
             elseif o:IsA('Frame') then change(o,'Visible',false) end
         end
-        change(ref.label,'Position',UDim2.fromOffset(13,5))
-        change(ref.label,'Size',UDim2.new(1,-84,0,24))
-        change(ref.label,'Text',title);change(ref.label,'TextSize',14)
+        change(ref.label,'Position',UDim2.fromOffset(20,8))
+        change(ref.label,'Size',UDim2.new(1,-110,0,24))
+        change(ref.label,'Text',title);change(ref.label,'TextSize',15)
+        change(ref.label,'Font',Enum.Font.GothamBold)
         paint(ref.label,'TextColor3','ink',true)
         change(ref.button,'Position',UDim2.new(1,-58,.5,-11))
         d.switches[key]=ref.button
         local gradient=ref.button:FindFirstChildWhichIsA('UIGradient')
         if gradient then change(gradient,'Enabled',false) end
-        local description=label(row,desc,11,UDim2.fromOffset(13,29),UDim2.new(1,-84,0,18),'muted',false,ref.label.ZIndex)
-        d.undo[#d.undo+1]=function() description:Destroy() end
+        local description=label(row,desc,11,UDim2.fromOffset(20,33),UDim2.new(1,-110,0,18),'muted',false,ref.label.ZIndex)
+        description.TextTruncate=Enum.TextTruncate.AtEnd
+        local indicator=frame(row,'ObsidianIndicator',UDim2.fromOffset(8,12),UDim2.fromOffset(3,40),'line',2,ref.label.ZIndex)
+        d.indicators=d.indicators or {};d.indicators[key]=indicator
+        d.undo[#d.undo+1]=function() description:Destroy();indicator:Destroy() end
     end
     local function controlCard(tab,title,desc,control,height)
         local card=section(tab,title,desc,height+65)
@@ -14885,24 +14918,30 @@ function H.installDashboard()
         adopt(pair.key,card,UDim2.new(1,-98,0,55),UDim2.fromOffset(86,34))
         return card
     end
-    local hero=section('Overview','Welcome to Prism Collection','A new workspace for Kitty Hub X.',128)
-    frame(hero,'HeroAccent',UDim2.fromOffset(12,57),UDim2.new(1,-24,0,2),'accent',2,9)
+    local hero=item('Overview','Obsidian collection','Session dashboard FPS latency features',172)
+    local banner=frame(hero,'HeroBanner',UDim2.fromOffset(10,10),UDim2.new(1,-20,0,83),'selected',12,9)
+    shade(banner,15,.55)
+    label(banner,'V94  /  SIGNATURE COLLECTION',10,UDim2.fromOffset(15,8),UDim2.new(1,-30,0,18),'accent',true,10)
+    label(banner,'OBSIDIAN',30,UDim2.fromOffset(14,24),UDim2.new(1,-30,0,38),'ink',true,10)
+    label(banner,'VIOLENCE DISTRICT  •  PERSONAL WORKSPACE',10,UDim2.fromOffset(16,62),UDim2.new(1,-30,0,16),'muted',true,10)
     local metrics={}
-    for i,spec in ipairs({{'FEATURES','0 enabled'},{'FRAME RATE','-- FPS'},{'LATENCY','-- ms'}}) do
-        local tile=frame(hero,'Metric_'..i,UDim2.new((i-1)/3,12-(i-1)*8,0,69),
-            UDim2.new(1/3,-16,0,46),'raised',8,9)
-        label(tile,spec[1],9,UDim2.fromOffset(8,4),UDim2.new(1,-16,0,14),'muted',true,10)
-        metrics[i]=label(tile,spec[2],15,UDim2.fromOffset(8,17),UDim2.new(1,-16,0,24),'ink',true,10)
+    for i,spec in ipairs({{'ACTIVE FEATURES','0 enabled'},{'FRAME RATE','-- FPS'},{'LATENCY','-- ms'}}) do
+        local tile=frame(hero,'Metric_'..i,UDim2.new((i-1)/3,12-(i-1)*8,0,104),
+            UDim2.new(1/3,-16,0,55),'raised',10,9)
+        outline(tile,'line');shade(tile,100,.80)
+        frame(tile,'MetricAccent',UDim2.fromOffset(8,9),UDim2.fromOffset(3,36),'accent',2,10)
+        label(tile,spec[1],9,UDim2.fromOffset(17,5),UDim2.new(1,-23,0,16),'muted',true,10)
+        metrics[i]=label(tile,spec[2],21,UDim2.fromOffset(16,20),UDim2.new(1,-22,0,29),'ink',true,10)
     end
-    local quick=section('Overview','Quick navigation','Jump directly to your preferred workspace.',143)
+    local quick=section('Overview','Your workspace','Choose a destination to get started.',143)
     for i,name in ipairs({'Visuals','Combat','Movement','Profiles'}) do
         local destination=name
         local col=(i-1)%2;local line=math.floor((i-1)/2)
         button(quick,name,UDim2.new(col*.5,12-col*6,0,56+line*38),UDim2.new(.5,-18,0,32),
             'raised',function() d.select(destination) end)
     end
-    local note=section('Overview','What is new in V93','Seven tabs, custom UI palettes and adjustable outlines.',110)
-    local noteText=label(note,'Existing settings, keybinds and perk descriptions are retained. Server-dependent features still require game data.',
+    local note=section('Overview','The Obsidian collection','18 curated themes • signature styling • live session metrics',110)
+    local noteText=label(note,'Make the hub yours in Customize. All existing settings, keybinds, and profiles are preserved.',
         11,UDim2.fromOffset(12,55),UDim2.new(1,-24,0,44),'muted')
     noteText.TextWrapped=true
     -- Only show place compatibility diagnostics during authorized Studio playtests.
@@ -14990,21 +15029,21 @@ function H.installDashboard()
     toggleCard('Interface','Rain','Kitty Rain & Sparkles','Decorative particles in the sidebar.')
     controlCard('Interface','Perk Viewer','Compact translucent roster and hover descriptions.',refs.perks,34)
     pairCard('Interface','Mouse Unlock','Choose a key to release and restore the cursor.',refs.cursor)
-    local appearance=section('Customize','Appearance','Choose from 14 themes. Scale controls also stay in the footer.',280)
+    local appearance=section('Customize','Theme gallery','18 curated palettes. Select any theme to apply instantly.',314)
     for i,name in ipairs(themeOrder) do
         local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
         local b=button(appearance,name,UDim2.new(col/3,12-col*4,0,55+row*34),
             UDim2.new(1/3,-16,0,29),'raised',function() d.setTheme(chosen) end)
         b.TextSize=11
-        local swatch=H.new('Frame',{Position=UDim2.fromOffset(7,10),Size=UDim2.fromOffset(9,9),
+        local swatch=H.new('Frame',{Position=UDim2.fromOffset(7,8),Size=UDim2.fromOffset(13,13),
             BackgroundColor3=themes[chosen].accent,BorderSizePixel=0,ZIndex=10},b)
-        H.round(swatch,5);themeButtons[chosen]=b
+        H.round(swatch,4);themeButtons[chosen]=b
     end
-    local zoomLabel=label(appearance,'UI scale: 100%',12,UDim2.fromOffset(58,237),UDim2.new(1,-198,0,32),'ink',true)
+    local zoomLabel=label(appearance,'UI scale: 100%',12,UDim2.fromOffset(58,271),UDim2.new(1,-198,0,32),'ink',true)
     zoomLabel.TextXAlignment=Enum.TextXAlignment.Center
-    button(appearance,'−',UDim2.fromOffset(12,237),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom-.1) end)
-    button(appearance,'+',UDim2.new(1,-134,0,237),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom+.1) end)
-    button(appearance,'100%',UDim2.new(1,-88,0,237),UDim2.fromOffset(76,32),'raised',function() d.setZoom(1) end)
+    button(appearance,'−',UDim2.fromOffset(12,271),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom-.1) end)
+    button(appearance,'+',UDim2.new(1,-134,0,271),UDim2.fromOffset(40,32),'raised',function() d.setZoom(d.zoom+.1) end)
+    button(appearance,'100%',UDim2.new(1,-88,0,271),UDim2.fromOffset(76,32),'raised',function() d.setZoom(1) end)
     local studio=section('Customize','Custom color studio','Pick a UI element, then set its color. Changes apply immediately.',339)
     local chosenRole='ink';local roleButtons={}
     local preview=H.new('Frame',{Position=UDim2.fromOffset(12,210),Size=UDim2.fromOffset(35,32),
@@ -15106,11 +15145,19 @@ function H.installDashboard()
     end
     for i,spec in ipairs(defs) do
         local name=spec[1]
-        local tab=button(nav,'',UDim2.fromOffset(9,105+(i-1)*46),UDim2.fromOffset(152,40),'nav',function() d.select(name) end)
+        local tab=button(nav,'',UDim2.fromOffset(11,112+(i-1)*46),UDim2.fromOffset(160,40),'nav',function() d.select(name) end)
         local marker=frame(tab,'Selected',UDim2.fromOffset(0,6),UDim2.fromOffset(3,28),'accent',2,10)
-        label(tab,spec[2],10,UDim2.fromOffset(11,0),UDim2.fromOffset(22,40),'accent',true,10)
-        local text=label(tab,name,13,UDim2.fromOffset(39,0),UDim2.fromOffset(108,40),'muted',true,10)
+        local iconTile=frame(tab,'IndexTile',UDim2.fromOffset(10,7),UDim2.fromOffset(26,26),'raised',7,10)
+        local indexLabel=label(iconTile,spec[2],10,UDim2.fromScale(0,0),UDim2.fromScale(1,1),'accent',true,11)
+        indexLabel.TextXAlignment=Enum.TextXAlignment.Center
+        local text=label(tab,name,13,UDim2.fromOffset(44,0),UDim2.fromOffset(106,40),'muted',true,10)
         d.nav[name]={button=tab,bar=marker,label=text}
+        link(tab.MouseEnter,function()
+            if not marker.Visible then tab.BackgroundColor3=d.palette.raised end
+        end)
+        link(tab.MouseLeave,function()
+            tab.BackgroundColor3=d.palette[marker.Visible and 'selected' or 'nav']
+        end)
     end
     link(search:GetPropertyChangedSignal('Text'),refresh)
     -- Adopted controls retain their callbacks; only their existing presentation is mapped.
@@ -15174,6 +15221,8 @@ function H.installDashboard()
         -- Track and thumb colors change together so rapid clicks or a theme
         -- change cannot leave stale white-on-white colors from an old tween.
         b.BackgroundColor3=track
+        local indicator=d.indicators and d.indicators[key]
+        if indicator and indicator.Parent then indicator.BackgroundColor3=d.palette[enabled and 'accent' or 'line'] end
         if dot then
             dot.BackgroundColor3=knob
             if animate then H.tween(dot,{Position=pos}) else dot.Position=pos end
@@ -15204,7 +15253,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.14 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15235,13 +15284,13 @@ function H.installDashboard()
         if not camera or unloaded then return end
         local view=camera.ViewportSize
         if view.X<100 or view.Y<100 then return end
-        local scale=math.max(.1,math.min(d.zoom,(view.X-24)/820,(view.Y-48)/590))
+        local scale=math.max(.1,math.min(d.zoom,(view.X-24)/900,(view.Y-48)/620))
         H.menuUIScale.Scale=scale
         syncCanvas()
         fixedZoom.Text=string.format('%d%%',math.floor(scale*100+.5))
         local x=view.X*main.Position.X.Scale+main.Position.X.Offset
         local y=view.Y*main.Position.Y.Scale+main.Position.Y.Offset
-        local w,h=820*scale,590*scale
+        local w,h=900*scale,620*scale
         x=math.clamp(x,w*.5+10,math.max(w*.5+10,view.X-w*.5-10))
         y=math.clamp(y,h*.5+10,math.max(h*.5+10,view.Y-h*.5-32))
         main.Position=UDim2.fromOffset(x,y)
@@ -15273,9 +15322,9 @@ function H.installDashboard()
     end
     adopt(rainLayer,nav,UDim2.fromScale(0,0),UDim2.fromScale(1,1))
     change(rainLayer,'ZIndex',4);change(rainLayer,'Visible',S.Rain)
-    change(main,'Size',UDim2.fromOffset(820,590));change(main,'Position',UDim2.fromScale(.5,.5))
+    change(main,'Size',UDim2.fromOffset(900,620));change(main,'Position',UDim2.fromScale(.5,.5))
     change(main,'ClipsDescendants',true)
-    d.ready=true;d.setTheme('Eclipse');d.setZoom(1);d.select('Overview')
+    d.ready=true;d.setTheme('Obsidian');d.setZoom(1);d.select('Overview')
     local frames,elapsed=0,0
     link(RS.RenderStepped,function(dt)
         if unloaded or not menuOpen then frames,elapsed=0,0;return end
@@ -15291,6 +15340,7 @@ function H.installDashboard()
         metrics[3].Text=ping and string.format('%d ms',math.floor(ping+.5)) or '-- ms'
         navCount.Text=tostring(active)..' features enabled'
         navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
+        sessionDetail.Text=ping and ('Network  '..math.floor(ping+.5)..' ms') or 'Network  sampling'
         footer.Text='RSHIFT Menu  /  RCTRL Streamer  /  '..(H.freeMouse and H.freeMouse.key and H.freeMouse.key.Name or 'Unbound')..' Mouse'
         if d.refreshStudioCompatibility then d.refreshStudioCompatibility() end
         frames,elapsed=0,0
@@ -15318,7 +15368,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.14 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.14 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
