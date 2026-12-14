@@ -1,3 +1,4 @@
+-- ORONA V93.12: dagger attack lifecycle, native item keybind guard and fresh-state handling.
 -- ORONA V93.11: Studio-only place compatibility panel, accurate version labels, and dashboard UI resilience.
 -- ORONA V93.10: faster gun camera tracking, unchanged range and visibility checks.
 -- ORONA V93.9: moderate Twist of Fate aim-assist range, acquisition and tracking tuning.
@@ -4061,7 +4062,18 @@ function H.parry.onTrack(p,track)
     if not isAttack then
         return
     end
-    local attack=H.parry.newAttack(p,lunging,'animation')
+    -- State and animation can arrive in either order; retain one attempt per swing.
+    local now=os.clock()
+    local previous=H.parry.attacks[p]
+    local attack
+    if previous and previous.source=='state' and not previous.track
+        and now-previous.started<=.12 then
+        attack=previous
+        attack.source='animation'
+        attack.lunging=attack.lunging or lunging
+    else
+        attack=H.parry.newAttack(p,lunging,'animation')
+    end
     attack.track=track
     attack.confirmed=true
     if H.parry.debug then
@@ -4109,6 +4121,17 @@ function H.parry.watch(p)
     local previous=H.parry.attackers[p]
     if previous and previous.character==char and previous.animator==animator then return end
     if previous and previous.connection then previous.connection:Disconnect() end
+    -- Do not retain an attack or a state edge from a different character/animator.
+    H.parry.attacks[p]=nil
+    H.parry.activeStates[p]=nil
+    if previous then
+        for track,watch in pairs(H.parry.trackWatches) do
+            if watch.player==p then
+                for _,con in ipairs(watch.connections) do con:Disconnect() end
+                H.parry.trackWatches[track]=nil;H.parry.seenTracks[track]=nil
+            end
+        end
+    end
     local info={character=char,animator=animator}
     H.parry.attackers[p]=info
     if animator and animator:IsA('Animator') then
@@ -4142,6 +4165,17 @@ function H.parry.rightClick()
         local ok,result=pcall(env.OronaParryDaggerRightClick)
         return ok and result~=false
     end
+    -- The exported ParryClient uses KeybindsConfig.matches('item', input).
+    -- An RMB-only fallback must not dispatch an unrelated action after rebinding.
+    local binding=Me:GetAttribute('kb_item')
+    if type(binding)=='string' and binding~='' and binding~='MouseButton2' then
+        if not H.parry.warnedBinding then
+            H.parry.warnedBinding=true
+            warn('[Orona Parry] Item binding is '..binding..'; use the native dagger action bridge or restore RMB.')
+        end
+        return false
+    end
+    H.parry.warnedBinding=false
     local click=type(mouse2click)=='function' and mouse2click
         or (type(env.mouse2click)=='function' and env.mouse2click)
     local press=type(mouse2press)=='function' and mouse2press
@@ -4176,7 +4210,7 @@ function H.parry.rightClick()
     return false
 end
 
-function H.parry.evaluate(p)
+function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
     if not H.parry.active or unloaded or menuOpen or not S.AutoParry
         or not H.vaultRoundActive() then return end
     if Me.Character==nil or H.isKiller(Me) then return end
@@ -4202,7 +4236,8 @@ function H.parry.evaluate(p)
     local theirRoot=target:FindFirstChild('HumanoidRootPart')
     if not ourHum or ourHum.Health<=0 or not theirHum or theirHum.Health<=0
         or not ourRoot or not theirRoot then return end
-    local active,charging,lunging=H.parry.readAttackState(p)
+    local active,charging,lunging=observedActive,observedCharging,observedLunging
+    if active==nil then active,charging,lunging=H.parry.readAttackState(p) end
     if charging and not active then return end
     local delta=ourRoot.Position-theirRoot.Position
     if math.abs(delta.Y)>7.5 then return end
@@ -4297,7 +4332,7 @@ function H.parry.step(dt)
                 if atk and atk.source=='state' then atk.expires=os.clock() end
             end
             H.parry.activeStates[p]=active and not charging
-            H.parry.evaluate(p)
+            H.parry.evaluate(p,active,charging,lunging)
         end
     end
 end
@@ -4351,7 +4386,7 @@ function H.parry.setEnabled(value)
     end
     H.parry.clock=0;H.parry.watchClock=.5
     H.parry.bindResult()
-    H.parry.warnedInput=false
+    H.parry.warnedInput=false;H.parry.warnedBinding=false
     H.parry.lastAttackDiagnostic=0
     local dagger=H.parry.dagger()
     if not dagger then
@@ -15133,7 +15168,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V93.11 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V93.12 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15247,7 +15282,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.11 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.11 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V93.12 / CHROMA STUDIO LOADED ♡' or '♡ Kitty Hub X V93.12 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
