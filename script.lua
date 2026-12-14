@@ -1,3 +1,4 @@
+-- ORONA V95.1: prominent Emotes navigation, legacy fallback, manual parry ping control.
 -- ORONA V95: local-only emote lounge with isolated avatar, original dance presets and editable Roblox audio/animation IDs.
 -- ORONA V94.10: separate Dark Severance (RMB) from Abyssal Burst (Q); use explicit native overhead cue only.
 -- ORONA V94.9: hold crouch and independent parry timing; incorrect wave cue superseded.
@@ -3867,7 +3868,7 @@ H.parry = {
     normalFreshness=0.30, lungeFreshness=0.45,
     -- Native dagger integration supports both Studio and the published owned place.
     nativeLungeFreshness=1.15,
-    autoPing=true, pingMs=nil, pingOffsetMs=0, pingSampleAt=-100, pingValidAt=-100,
+    autoPing=false, pingMs=0,
     serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
     diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
 }
@@ -3875,30 +3876,17 @@ H.parry = {
 function H.parry.status(message)
     H.parry.diagnostics.status=message
 end
-function H.parry.samplePing()
+function H.parry.setManualPing(value)
     local q=H.parry
-    local now=os.clock()
-    if now-q.pingSampleAt>=.5 then
-        q.pingSampleAt=now
-        local ok,seconds=pcall(Me.GetNetworkPing,Me)
-        if ok and type(seconds)=='number' and seconds>=0 and seconds<10 then
-            local sample=seconds*1000
-            if not q.pingMs or now-q.pingValidAt>3 then
-                q.pingMs=sample
-            else
-                q.pingMs=q.pingMs*.65+sample*.35
-            end
-            q.pingValidAt=now
-        elseif now-q.pingValidAt>3 then
-            q.pingMs=nil
-        end
-    end
-    return q.pingMs
+    local ms=tonumber(value)
+    if not ms or ms~=ms then return false end
+    q.pingMs=math.clamp(math.floor(ms+.5),0,360)
+    if q.updatePingUI then q.updatePingUI() end
+    return true
 end
 function H.parry.pingLead()
-    -- Roblox reports round-trip latency in seconds; half is an estimate only.
-    local ms=(H.parry.samplePing() or 0)*.5
-    return math.clamp(ms/1000,0,.18)
+    -- The player supplies RTT in ms. No automatic sampling.
+    return math.clamp((H.parry.pingMs or 0)/2000,0,.18)
 end
 -- Use the same normal eligibility conditions as the dagger controller.
 function H.parry.rechargeNow(epoch)
@@ -4543,7 +4531,6 @@ function H.parry.clearObservations()
 end
 function H.parry.step(dt)
     if not H.parry.active or unloaded or not S.AutoParry then return end
-    H.parry.samplePing() -- throttled internally; also runs with menu closed and no attacks
     H.parry.resetLife(Me.Character)
     if not H.vaultRoundActive() then
         H.parry.status('Waiting for active round')
@@ -4656,8 +4643,7 @@ function H.parry.setEnabled(value)
         return
     end
     H.parry.clock=0;H.parry.watchClock=.5
-    H.parry.pingSampleAt=-100
-    H.parry.samplePing()
+    
     H.parry.bindResult()
     H.parry.warnedInput=false;H.parry.warnedBinding=false
     H.parry.lastAttackDiagnostic=0
@@ -12007,7 +11993,7 @@ do
         BorderSizePixel=0,ZIndex=25},sidePanel)
     H.round(card,10);H.stroke(card,C.pink,1)
     H.dashboardControls.ping=card
-    local heading=H.label(card,'Ping: -- ms',12,C.dark,
+    local heading=H.label(card,'Manual ping: 0 ms',12,C.dark,
         UDim2.fromOffset(9,2),UDim2.new(1,-88,0,23))
     heading.TextXAlignment=Enum.TextXAlignment.Left;heading.ZIndex=26
     local auto=H.new('TextButton',{Position=UDim2.new(1,-77,0,3),Size=UDim2.fromOffset(70,21),
@@ -12026,31 +12012,23 @@ do
         BackgroundColor3=C.white,TextColor3=C.dark,TextSize=11,Font=Enum.Font.GothamBold,
         ZIndex=27,BorderSizePixel=0},card)
     H.round(trim,7)
+    trim.Visible=false
+    local input=H.new('TextBox',{Position=UDim2.fromOffset(48,31),Size=UDim2.new(1,-96,0,27),
+        BackgroundColor3=C.white,TextColor3=C.dark,TextSize=12,Font=Enum.Font.GothamBold,
+        Text='0',PlaceholderText='0-360 ms',ClearTextOnFocus=false,ZIndex=27,BorderSizePixel=0},card)
+    H.round(input,7)
     function q.updatePingUI()
-        local ms=H.parry.samplePing()
-        heading.Text='Ping: '..(ms and tostring(math.floor(ms+.5)) or '--')..' ms'
-        auto.Text=ms and 'AUTO ON' or 'SAMPLING'
-        local d=H.dashboard
-        if d and d.ready and d.palette then
-            auto.BackgroundColor3=d.palette[q.autoPing and 'selected' or 'raised']
-            auto.TextColor3=d.palette.ink
-        else
-            auto.BackgroundColor3=q.autoPing and C.soft or C.pale
-        end
-        trim.Text=ms and 'Auto-adjusting' or 'Waiting for ping'
+        heading.Text='Manual ping: '..tostring(q.pingMs or 0)..' ms'
+        if not input:IsFocused() then input.Text=tostring(q.pingMs or 0) end
+        auto.Text='RESET'
     end
-    -- Retain the existing dashboard card but remove manual adjustment controls.
-    minus.Visible=false;plus.Visible=false
-    trim.Position=UDim2.fromOffset(9,31);trim.Size=UDim2.new(1,-18,0,27)
-    auto.Active=false;auto.Selectable=false
-    trim.Active=false;trim.Selectable=false;trim.AutoButtonColor=false
-    q.updatePingUI()
-    task.spawn(function()
-        while not unloaded do
-            if menuOpen and (sidePanel.Visible or (H.dashboard and H.dashboard.ready)) then q.updatePingUI() end
-            task.wait(.5)
-        end
+    H.con(minus.Activated,function() q.setManualPing((q.pingMs or 0)-10) end)
+    H.con(plus.Activated,function() q.setManualPing((q.pingMs or 0)+10) end)
+    H.con(auto.Activated,function() q.setManualPing(0) end)
+    H.con(input.FocusLost,function()
+        if not q.setManualPing(input.Text) then input.Text=tostring(q.pingMs or 0) end
     end)
+    q.updatePingUI()
 end
 toggleRow(377,"✿ Pumpkin ESP","Pumpkins",sidePanel)
 H.aimHeader=H.label(sidePanel,'♡  AIM ASSIST  ♡',16,C.dark,
@@ -13614,7 +13592,7 @@ do
             version=1,switches=switches,espColors=table.clone(H.espColors.values),
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
-            parryPing={auto=true,trim=0},
+            parryPing={auto=false,manual=H.parry.pingMs or 0},
             mouseUnlockKey=H.freeMouse.key.Name,
             dashboard=H.dashboard and H.dashboard.ready and {theme=H.dashboard.theme,zoom=H.dashboard.zoom,custom=table.clone(H.dashboard.custom),borderWidth=H.dashboard.borderWidth,textOutline=H.dashboard.textOutline} or nil,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
@@ -13648,9 +13626,8 @@ do
             local t=moonKey and (moonKey==Enum.UserInputType.MouseButton3 and 'Mouse 3' or moonKey.Name) or 'Unbound'
             bindButton.Text=t
         end
-        -- Migrate legacy profiles without restoring manual latency overrides.
-        H.parry.autoPing=true;H.parry.pingOffsetMs=0
-        if H.parry.updatePingUI then H.parry.updatePingUI() end
+        local savedPing=type(data.parryPing)=='table' and data.parryPing.manual or 0
+        H.parry.setManualPing(savedPing)
         if type(data.tpKey)=='string' then
             local ok,key=pcall(function() return Enum.KeyCode[data.tpKey] end)
             if ok and H.movement.validTPKey(key) then
@@ -15337,9 +15314,9 @@ function H.installDashboard()
     label(nav,'VIOLENCE DISTRICT\nOBSIDIAN EDITION',9,UDim2.fromOffset(68,48),UDim2.fromOffset(110,25),'accent',true)
     frame(nav,'BrandDivider',UDim2.fromOffset(14,80),UDim2.fromOffset(154,1),'line',nil,8)
     label(nav,'  /  WORKSPACE',10,UDim2.fromOffset(14,86),UDim2.fromOffset(154,19),'muted',true)
-    local defs={{'Overview','01','Your session at a glance'},{'Visuals','02','Visual settings and objective display'},
-        {'Combat','03','Combat settings and dagger controls'},{'Movement','04','Camera and movement settings'},
-        {'Interface','05','Personalize your interface'},{'Emotes','06','Private dance and music lounge'},{'Customize','07','Curate your own visual identity'},{'Profiles','08','Your configuration library'}}
+    local defs={{'Overview','01','Your session at a glance'},{'Emotes','02','Private dance and music lounge'},{'Visuals','03','Visual settings and objective display'},
+        {'Combat','04','Combat settings and dagger controls'},{'Movement','05','Camera and movement settings'},
+        {'Interface','06','Personalize your interface'},{'Customize','07','Curate your own visual identity'},{'Profiles','08','Your configuration library'}}
     local top=frame(shell,'TitleBar',UDim2.fromOffset(208,12),UDim2.new(1,-220,0,78),'surface',15,7)
     outline(top,'line');shade(top,25,.72);top.Active=true
     frame(top,'TitleAccent',UDim2.fromOffset(12,17),UDim2.fromOffset(3,44),'accent',2,8)
@@ -15351,6 +15328,7 @@ function H.installDashboard()
     button(top,'◎',UDim2.new(1,-80,0,15),UDim2.fromOffset(30,30),'raised',function()
         main.Position=UDim2.fromScale(.5,.5);if d.ready then d.fit() end
     end).TextSize=19
+    button(top,'Emotes',UDim2.new(1,-167,0,15),UDim2.fromOffset(80,30),'raised',function() d.select('Emotes') end)
     local search=H.new('TextBox',{Name='GlobalSearch',Position=UDim2.fromOffset(208,100),
         Size=UDim2.new(1,-264,0,38),Text='',PlaceholderText='Find a setting or feature...',
         ClearTextOnFocus=false,TextColor3=d.palette.ink,PlaceholderColor3=d.palette.muted,
@@ -15542,7 +15520,7 @@ function H.installDashboard()
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
-    controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
+    controlCard('Combat','Manual parry ping','Enter RTT in ms, 0-360. Automatic ping disabled.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',242)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
     diagStatus.TextWrapped=true
@@ -15822,7 +15800,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.1 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15903,13 +15881,13 @@ function H.installDashboard()
         for _,value in pairs(S) do if value==true then active+=1 end end
         if H.movement.speedEnabled then active+=1 end
         if H.movement.tpEnabled then active+=1 end
-        local ping=H.parry.samplePing()
+        local ping=H.parry.pingMs or 0
         metrics[1].Text=tostring(active)..' enabled'
         metrics[2].Text=string.format('%d FPS',math.floor(frames/math.max(elapsed,.01)+.5))
         metrics[3].Text=ping and string.format('%d ms',math.floor(ping+.5)) or '-- ms'
         navCount.Text=tostring(active)..' features enabled'
         navState.Text=active>0 and 'SESSION ACTIVE' or 'SESSION READY'
-        sessionDetail.Text=ping and ('Network  '..math.floor(ping+.5)..' ms') or 'Network  sampling'
+        sessionDetail.Text='Manual parry  '..math.floor(ping+.5)..' ms'
         local pd=H.parry.diagnostics
         diagStatus.Text=pd.status
         diagCounts.Text=string.format('Swings: %d   |   Attempts: %d   |   Results: %d',pd.swings,pd.attempts,pd.results)
@@ -15938,6 +15916,41 @@ do
         end
         H.dashboard=nil
         warn('[Kitty Hub X] Dashboard failed; restored original V90 menu:',err)
+        -- Standalone Emote access if the premium dashboard cannot initialize.
+        local q=H.emotes
+        if q then
+            local open=H.new('TextButton',{Name='EmotesShortcut',Text='EMOTES',Position=UDim2.new(1,-96,0,6),
+                Size=UDim2.fromOffset(90,32),BackgroundColor3=Color3.fromRGB(45,36,68),
+                TextColor3=Color3.fromRGB(245,235,255),TextSize=12,Font=Enum.Font.GothamBold,ZIndex=90},main)
+            H.round(open,8)
+            local panel=H.new('Frame',{Name='LegacyEmotes',Visible=false,Position=UDim2.fromOffset(8,45),
+                Size=UDim2.new(1,-16,0,360),BackgroundColor3=Color3.fromRGB(25,24,35),BorderSizePixel=0,ZIndex=91},main)
+            H.round(panel,12)
+            local function btn(text,x,y,w,fn)
+                local o=H.new('TextButton',{Text=text,Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,30),
+                    BackgroundColor3=Color3.fromRGB(55,44,77),TextColor3=Color3.fromRGB(245,235,255),
+                    TextSize=12,Font=Enum.Font.GothamBold,ZIndex=93,BorderSizePixel=0},panel)
+                H.round(o,6);H.con(o.Activated,fn);return o
+            end
+            local title=H.label(panel,'EMOTE LOUNGE',16,Color3.fromRGB(245,235,255),UDim2.fromOffset(10,5),UDim2.fromOffset(220,30))
+            title.ZIndex=93
+            q.statusLabel=H.label(panel,q.status,11,Color3.fromRGB(215,200,255),UDim2.fromOffset(10,37),UDim2.new(1,-20,0,42))
+            q.statusLabel.ZIndex=93;q.statusLabel.TextWrapped=true
+            btn('Close',245,5,70,function() panel.Visible=false end)
+            for i,e in ipairs(q.entries) do
+                local y=80+(i-1)*51
+                local input=H.new('TextBox',{Text=e.audio,PlaceholderText='Music ID',ClearTextOnFocus=false,
+                    Position=UDim2.fromOffset(139,y),Size=UDim2.fromOffset(176,32),
+                    BackgroundColor3=Color3.fromRGB(45,40,60),TextColor3=Color3.fromRGB(245,235,255),
+                    TextSize=12,Font=Enum.Font.Gotham,ZIndex=93,BorderSizePixel=0},panel)
+                H.round(input,6)
+                btn(e.name,10,y,120,function() e.audio=input.Text;q.play(e) end)
+            end
+            btn('Stop',10,292,100,function() q.stop() end)
+            btn('Vol -',119,292,88,function() q.setVolume(q.volume-.1) end)
+            btn('Vol +',218,292,97,function() q.setVolume(q.volume+.1) end)
+            H.con(open.Activated,function() panel.Visible=not panel.Visible end)
+        end
     end
 end
 -- ===== END V91 DASHBOARD =====
@@ -15947,7 +15960,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.1 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.1 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
