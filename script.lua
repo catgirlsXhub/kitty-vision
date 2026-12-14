@@ -1,3 +1,4 @@
+-- ORONA V95.2: prevent premature emote cancellation, isolate cosmetic copy from camera replacement, report exact stop reasons.
 -- ORONA V95.1: prominent Emotes navigation, legacy fallback, manual parry ping control.
 -- ORONA V95: local-only emote lounge with isolated avatar, original dance presets and editable Roblox audio/animation IDs.
 -- ORONA V94.10: separate Dark Severance (RMB) from Abyssal Burst (Q); use explicit native overhead cue only.
@@ -14626,6 +14627,7 @@ do
         if q.track then pcall(function() q.track:Stop(0);q.track:Destroy() end);q.track=nil end
         if q.sound then q.sound:Destroy();q.sound=nil end
         if q.clone then q.clone:Destroy();q.clone=nil end
+        if q.folder then q.folder:Destroy();q.folder=nil end
         for part,old in pairs(q.hidden or {}) do
             if part.Parent and part.LocalTransparencyModifier==1 then part.LocalTransparencyModifier=old end
         end
@@ -14665,7 +14667,6 @@ do
         local hum=char and char:FindFirstChildOfClass('Humanoid')
         local root=char and char:FindFirstChild('HumanoidRootPart')
         if not hum or hum.Health<=0 or not root then status('No living character');return end
-        if hum.MoveDirection.Magnitude>.1 then status('Stand still to dance');return end
         local arch=char.Archivable
         local ok,copy=pcall(function() char.Archivable=true;return char:Clone() end)
         char.Archivable=arch
@@ -14690,7 +14691,12 @@ do
                     end
                 end
             end
-            copy.PrimaryPart=cr;copy:PivotTo(root.CFrame);copy.Parent=workspace.CurrentCamera or workspace
+            -- Keep the local preview outside a replaceable CurrentCamera.
+            -- No server-side object or replicated Animator is used.
+            local folder=Instance.new('Folder')
+            folder.Name='KittyLocalEmoteCosmetics'
+            q.folder=folder;folder.Parent=workspace
+            copy.PrimaryPart=cr;copy:PivotTo(root.CFrame);copy.Parent=folder
             for _,o in ipairs(char:GetDescendants()) do
                 if o:IsA('BasePart') then q.hidden[o]=o.LocalTransparencyModifier;o.LocalTransparencyModifier=1 end
             end
@@ -14724,13 +14730,18 @@ do
             sound.Looped=true;sound.Volume=q.volume;sound.Parent=game:GetService('SoundService');q.sound=sound
             pcall(function() sound:Play() end)
         end
-        local start,initial,health=os.clock(),root.Position,hum.Health
+        local start=os.clock()
         local checked=false
         status(e.name..' / '..(exact and 'custom animation' or 'dance approximation')..(audio and ' / loading audio' or ' / add music ID'))
         q.render=RS.RenderStepped:Connect(function()
-            if unloaded or Me.Character~=char or not root.Parent or hum.Health<=0 or hum.Health<health
-                or hum.MoveDirection.Magnitude>.1 or (root.Position-initial).Magnitude>1.25 or not copy.Parent then
-                q.stop('Emote ended / movement or character change');return
+            -- Movement, moving platforms, camera transitions and minor health
+            -- changes must not immediately cancel a purely cosmetic emote.
+            if unloaded then q.stop('Emote stopped: hub unloaded');return end
+            if Me.Character~=char then q.stop('Emote stopped: character replaced');return end
+            if not root.Parent or not hum.Parent then q.stop('Emote stopped: avatar removed');return end
+            if hum.Health<=0 then q.stop('Emote stopped: character died');return end
+            if not copy.Parent or not q.folder or not q.folder.Parent then
+                q.stop('Emote stopped: local preview removed');return
             end
             for part in pairs(q.hidden) do if part.Parent then part.LocalTransparencyModifier=1 end end
             local elapsed=os.clock()-start
@@ -15800,7 +15811,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.1 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15960,7 +15971,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.1 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.1 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.2 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.2 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
