@@ -1,3 +1,4 @@
+-- ORONA V95.5: temporary local injury/downed cat meow with opt-out.
 -- ORONA V95.4: close-range ordinary parry only, expanded killer recognition, Dark Severance start cue where explicitly identified.
 -- ORONA V95.3: remove emote clones and use non-replicated joint poses; movement takes priority.
 -- ORONA V95.2: prevent premature emote cancellation, isolate cosmetic copy from camera replacement, report exact stop reasons.
@@ -14669,8 +14670,55 @@ do
     end
 end
 
+-- ===== TEMPORARY: INJURY MEOW SURPRISE =====
+do
+    local q={enabled=true,char=nil,mood=nil,health=nil,last=-math.huge,clock=0}
+    H.injuryMeow=q
+    local sound=Instance.new('Sound')
+    sound.Name='KittyTemporaryInjuryMeow'
+    sound.SoundId='rbxassetid://277352709' -- Roblox Creator Store: Meow, by Roblox.
+    sound.Volume=1.8
+    sound.Looped=false
+    sound.Parent=game:GetService('SoundService')
+    q.sound=sound
+    function q.setEnabled(value)
+        q.enabled=value==true
+        q.char=nil;q.mood=nil;q.health=nil
+        if not q.enabled then sound:Stop() end
+    end
+    H.con(RS.Heartbeat,function(dt)
+        if unloaded or not q.enabled then return end
+        q.clock+=dt
+        if q.clock<.05 then return end
+        q.clock=0
+        local char=Me.Character
+        local hum=char and char:FindFirstChildOfClass('Humanoid')
+        if not char or not hum or H.isKiller(Me) or H.parry.killerCharacter(char) then
+            q.char=nil;q.mood=nil;q.health=nil;return
+        end
+        local mood=H.survivorMood(Me,char)
+        local health=hum.Health
+        if q.char~=char then
+            q.char=char;q.mood=mood;q.health=health;return
+        end
+        local enteredDown=mood=='down' and q.mood~='down'
+        local enteredInjury=mood=='injured' and q.mood=='normal'
+        local damaged=q.health~=nil and health<q.health and mood~='down' and q.mood~='down'
+        q.mood=mood;q.health=health
+        if (enteredDown or enteredInjury or damaged) and os.clock()-q.last>=.45 then
+            q.last=os.clock()
+            sound:Stop();sound.TimePosition=0;sound:Play()
+        end
+    end)
+    function q.destroy()
+        q.enabled=false
+        sound:Destroy()
+    end
+end
+
 local function unload()
 if unloaded then return end
+if H.injuryMeow then H.injuryMeow.destroy() end
 if H.emotes then H.emotes.stop() end
 if H.freeMouse then H.freeMouse.stop(true) end
 if H.visualLighting then H.visualLighting.stop() end
@@ -15470,6 +15518,13 @@ function H.installDashboard()
         button(player,'-',UDim2.new(1,-175,0,93),UDim2.fromOffset(28,30),'raised',function() q.setVolume(q.volume-.1);vol.Text=math.floor(q.volume*100+.5)..'%' end)
         button(player,'+',UDim2.new(1,-91,0,93),UDim2.fromOffset(28,30),'raised',function() q.setVolume(q.volume+.1);vol.Text=math.floor(q.volume*100+.5)..'%' end)
         button(player,'Mute',UDim2.new(1,-59,0,93),UDim2.fromOffset(47,30),'raised',function() q.setVolume(q.volume>0 and 0 or .55);vol.Text=math.floor(q.volume*100+.5)..'%' end)
+        local joke=section('Emotes','Temporary injury meow','Local sound when injured or downed.',90)
+        local jokeButton
+        jokeButton=button(joke,'Injury meow: ON',UDim2.fromOffset(12,53),UDim2.new(1,-24,0,27),'raised',function()
+            local meow=H.injuryMeow
+            meow.setEnabled(not meow.enabled)
+            jokeButton.Text=meow.enabled and 'Injury meow: ON' or 'Injury meow: OFF'
+        end)
         for _,spec in ipairs(q.entries) do
             local e=spec
             local card=section('Emotes',e.name,e.song,148)
@@ -15714,7 +15769,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15874,7 +15929,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.4 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.4 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.5 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.5 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
