@@ -1,3 +1,4 @@
+-- ORONA V94.5: expose Abyss Walker Auto Crouch at the top of Combat.
 -- ORONA V94.4: charged release lifecycle and clearer lunge diagnostics.
 -- ORONA V94.3: immediate close-range swing evaluation, attack-state edge listeners and unchanged lunge path.
 -- ORONA V94.2: explicit focused RMB press/release and truthful input diagnostics.
@@ -14934,7 +14935,7 @@ function H.installDashboard()
     H.dashboard=d
     local refs=H.dashboardControls
     for _,key in ipairs({'Players','Hooks','Generators','Pallets','Vaults','AutoGen','Moonwalk','Streamer',
-        'Kitties','Rain','ExitGates','Traps','AutoParry','Pumpkins','Aimlock','GunAimlock','ping',
+        'Kitties','Rain','ExitGates','Traps','AutoParry','AutoCrouch','Pumpkins','Aimlock','GunAimlock','ping',
         'teleport','speed','perks','cursor','moonKey','config'}) do
         assert(refs[key],'Missing dashboard control: '..key)
     end
@@ -15264,9 +15265,9 @@ function H.installDashboard()
         d.refreshColors()
     end)
     d.refreshColors()
-    toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
-    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Native overhead attack cue; releases automatically.')
+    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
+    toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     controlCard('Combat','Automatic ping','Live network measurement; no manual adjustment.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',132)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
@@ -15509,7 +15510,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V94.4 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V94.5 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15628,7 +15629,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.4 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.4 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V94.5 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V94.5 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
