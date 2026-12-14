@@ -10,6 +10,8 @@
 --
 -- From the game's legitimate targeted pre-impact notification:
 -- assist.Lunge(killerPlayer, uniqueAttackId)
+-- assist.Swing(killerPlayer, uniqueAttackId) -- ordinary/fast melee (including Abyss Walker)
+-- Both are targeted native pre-impact cues; use distinct IDs per attack.
 -- Fire this once when the game predicts the local survivor will be hit,
 -- early enough for the original dagger's activation latency. Do not fire
 -- for attacks targeting another survivor.
@@ -44,10 +46,16 @@ return function(character,setAssistCrouch)
     end
     folder.Parent=character
     local api={}
-    function api.Lunge(killer,attackId)
+    local function emit(killer,attackId,kind)
         if destroyed or typeof(killer)~="Instance" or not killer:IsA("Player")
             or attackId==nil then return end
-        lunge:Fire(killer,tostring(attackId))
+        lunge:Fire(killer,tostring(attackId),kind)
+    end
+    function api.Lunge(killer,attackId)
+        emit(killer,attackId,"Lunge")
+    end
+    function api.Swing(killer,attackId)
+        emit(killer,attackId,"Swing")
     end
     function api.AbyssUntil(endTime)
         if destroyed then return end
