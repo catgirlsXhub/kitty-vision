@@ -1,3 +1,4 @@
+-- ORONA V95.3: remove emote clones and use non-replicated joint poses; movement takes priority.
 -- ORONA V95.2: prevent premature emote cancellation, isolate cosmetic copy from camera replacement, report exact stop reasons.
 -- ORONA V95.1: prominent Emotes navigation, legacy fallback, manual parry ping control.
 -- ORONA V95: local-only emote lounge with isolated avatar, original dance presets and editable Roblox audio/animation IDs.
@@ -14624,14 +14625,12 @@ do
     end
     function q.stop(message)
         if q.render then q.render:Disconnect();q.render=nil end
-        if q.track then pcall(function() q.track:Stop(0);q.track:Destroy() end);q.track=nil end
         if q.sound then q.sound:Destroy();q.sound=nil end
-        if q.clone then q.clone:Destroy();q.clone=nil end
-        if q.folder then q.folder:Destroy();q.folder=nil end
-        for part,old in pairs(q.hidden or {}) do
-            if part.Parent and part.LocalTransparencyModifier==1 then part.LocalTransparencyModifier=old end
+        -- No cloned humanoid, no root changes, no transparency changes.
+        for _,j in ipairs(q.joints or {}) do
+            if j.motor.Parent then pcall(function() j.motor.Transform=j.previous end) end
         end
-        q.hidden=nil;q.active=nil
+        q.joints=nil;q.active=nil
         status(message or 'Stopped / choose an emote')
     end
     function q.setVolume(v)
@@ -14665,65 +14664,21 @@ do
         q.stop()
         local char=Me.Character
         local hum=char and char:FindFirstChildOfClass('Humanoid')
-        local root=char and char:FindFirstChild('HumanoidRootPart')
-        if not hum or hum.Health<=0 or not root then status('No living character');return end
-        local arch=char.Archivable
-        local ok,copy=pcall(function() char.Archivable=true;return char:Clone() end)
-        char.Archivable=arch
-        if not ok or not copy then status('Avatar could not be copied');return end
-        q.clone=copy;q.hidden={};q.active=e
-        local cr=copy:FindFirstChild('HumanoidRootPart')
-        if not cr then q.stop('Avatar root missing');return end
-        copy.Name='KittyLocalEmotePreview'
-        local prepared,err=pcall(function()
-            for _,o in ipairs(copy:GetDescendants()) do
-                if o.Parent then
-                    if o:IsA('LuaSourceContainer') or o:IsA('Animator') or o:IsA('Sound') or o:IsA('Tool')
-                        or o:IsA('ProximityPrompt') or o:IsA('ClickDetector') or o:IsA('ParticleEmitter')
-                        or o:IsA('Trail') or o:IsA('Beam') or o:IsA('Highlight') or o:IsA('BillboardGui')
-                        or o:IsA('SurfaceGui') or o:IsA('ForceField') or o:IsA('BodyMover') then o:Destroy()
-                    elseif o:IsA('BasePart') then
-                        o.CanCollide=false;o.CanTouch=false;o.CanQuery=false;o.Anchored=(o==cr);o.Massless=true
-                        o.LocalTransparencyModifier=0
-                    elseif o:IsA('Humanoid') then
-                        o.DisplayDistanceType=Enum.HumanoidDisplayDistanceType.None;o.AutoRotate=false
-                        o.BreakJointsOnDeath=false;o.EvaluateStateMachine=false
-                    end
-                end
-            end
-            -- Keep the local preview outside a replaceable CurrentCamera.
-            -- No server-side object or replicated Animator is used.
-            local folder=Instance.new('Folder')
-            folder.Name='KittyLocalEmoteCosmetics'
-            q.folder=folder;folder.Parent=workspace
-            copy.PrimaryPart=cr;copy:PivotTo(root.CFrame);copy.Parent=folder
-            for _,o in ipairs(char:GetDescendants()) do
-                if o:IsA('BasePart') then q.hidden[o]=o.LocalTransparencyModifier;o.LocalTransparencyModifier=1 end
-            end
-        end)
-        if not prepared then q.stop('Avatar preview unavailable: '..tostring(err));return end
+        if not hum or hum.Health<=0 then status('No living character');return end
         local joints={}
-        for _,o in ipairs(copy:GetDescendants()) do
-            if o:IsA('Motor6D') then
-                local key=o.Name:lower():gsub('[^%a]','')
-                if key=='rootjoint' then key='root' end
-                joints[#joints+1]={motor=o,base=o.C0,key=key};o.Transform=CFrame.identity
-            end
-        end
-        local exact=false
-        local animId=asset(e.animation)
-        if animId then
-            local h=copy:FindFirstChildOfClass('Humanoid')
-            if h then
-                local animator=Instance.new('Animator');animator.Parent=h
-                local anim=Instance.new('Animation');anim.AnimationId=animId;anim.Parent=copy
-                local loaded,track=pcall(function() return animator:LoadAnimation(anim) end)
-                if loaded and track then
-                    q.track=track
-                    exact=pcall(function() track.Looped=true;track.Priority=Enum.AnimationPriority.Action4;track:Play(.1) end)
+        local keys=pose(e.style,0)
+        for _,obj in ipairs(char:GetDescendants()) do
+            if obj:IsA('Motor6D') and obj.Part0 and obj.Part1
+                and obj.Part0:IsDescendantOf(char) and obj.Part1:IsDescendantOf(char) then
+                local key=obj.Name:lower():gsub('[^%a]','')
+                -- Never modify the root, hips-to-root or any physics settings.
+                if key~='root' and key~='rootjoint' and keys[key] then
+                    joints[#joints+1]={motor=obj,key=key,previous=obj.Transform}
                 end
             end
         end
+        if #joints==0 then status('This character has no supported dance joints');return end
+        q.active=e;q.joints=joints
         local audio=asset(e.audio)
         if audio then
             local sound=Instance.new('Sound');sound.Name='KittyLocalEmoteMusic';sound.SoundId=audio
@@ -14732,36 +14687,34 @@ do
         end
         local start=os.clock()
         local checked=false
-        status(e.name..' / '..(exact and 'custom animation' or 'dance approximation')..(audio and ' / loading audio' or ' / add music ID'))
-        q.render=RS.RenderStepped:Connect(function()
-            -- Movement, moving platforms, camera transitions and minor health
-            -- changes must not immediately cancel a purely cosmetic emote.
-            if unloaded then q.stop('Emote stopped: hub unloaded');return end
-            if Me.Character~=char then q.stop('Emote stopped: character replaced');return end
-            if not root.Parent or not hum.Parent then q.stop('Emote stopped: avatar removed');return end
-            if hum.Health<=0 then q.stop('Emote stopped: character died');return end
-            if not copy.Parent or not q.folder or not q.folder.Parent then
-                q.stop('Emote stopped: local preview removed');return
+        local moving=false
+        status(e.name..' / local dance'..(audio and ' / loading music' or ' / add music ID'))
+        -- Transform is a non-replicated Motor6D property. Animator writes before
+        -- PreSimulation. No clone, anchoring, C0/C1, collision or input changes.
+        q.render=RS.PreSimulation:Connect(function()
+            if unloaded or Me.Character~=char or not hum.Parent or hum.Health<=0 then
+                q.stop('Emote stopped: character changed');return
             end
-            for part in pairs(q.hidden) do if part.Parent then part.LocalTransparencyModifier=1 end end
             local elapsed=os.clock()-start
-            if exact and elapsed>3 and (not q.track or q.track.Length<=0) then
-                if q.track then q.track:Stop(0);q.track:Destroy();q.track=nil end
-                exact=false
+            if hum.MoveDirection.Magnitude>.1 then
+                if not moving then
+                    for _,j in ipairs(joints) do if j.motor.Parent then j.motor.Transform=j.previous end end
+                end
+                moving=true
+                return
             end
-            local phase=elapsed*e.bpm/60*math.pi
-            if exact then copy:PivotTo(root.CFrame) else
-                copy:PivotTo(root.CFrame*CFrame.new(0,.11*(1-math.cos(phase*2)),0))
-                local angles=pose(e.style,phase)
-                for _,j in ipairs(joints) do
-                    local v=angles[j.key]
-                    if v and j.motor.Parent then j.motor.C0=j.base*CFrame.Angles(math.rad(v[1]),math.rad(v[2]),math.rad(v[3])) end
+            moving=false
+            local angles=pose(e.style,elapsed*e.bpm/60*math.pi)
+            for _,j in ipairs(joints) do
+                local v=angles[j.key]
+                if v and j.motor.Parent then
+                    j.motor.Transform=CFrame.Angles(math.rad(v[1]),math.rad(v[2]),math.rad(v[3]))
                 end
             end
             if elapsed>4 and not checked then
                 checked=true
-                status(e.name..' / '..(exact and 'custom animation' or 'dance approximation')
-                    ..(not audio and ' / add music ID' or (q.sound and q.sound.IsLoaded and ' / music loaded' or ' / audio unavailable: check permissions')))
+                status(e.name..' / local dance'..(not audio and ' / add music ID' or
+                    (q.sound and q.sound.IsLoaded and ' / music loaded' or ' / audio unavailable: check permissions')))
             end
         end)
     end
@@ -15579,12 +15532,13 @@ function H.installDashboard()
                 H.round(box,7);paint(box,'TextColor3','ink');paint(box,'PlaceholderColor3','muted');paint(box,'BackgroundColor3','raised')
                 return box
             end
-            local anim=field(e.animation,'Animation ID (optional)',54)
+            local anim=field('','Local procedural dance',54)
+            anim.TextEditable=false
             local music=field(e.audio,'Permitted music asset ID',89)
             button(card,'Play / stop',UDim2.new(1,-106,0,54),UDim2.fromOffset(94,64),'raised',function()
-                e.animation=anim.Text;e.audio=music.Text;q.play(e)
+                e.audio=music.Text;q.play(e)
             end)
-            label(card,'Dance approximation unless accessible animation ID supplied.',10,UDim2.fromOffset(12,122),UDim2.new(1,-24,0,18),'muted')
+            label(card,'Local dance; movement takes priority over choreography.',10,UDim2.fromOffset(12,122),UDim2.new(1,-24,0,18),'muted')
         end
     end
     local appearance=section('Customize','Theme gallery','18 curated palettes. Select any theme to apply instantly.',314)
@@ -15811,7 +15765,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.2 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.3 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15971,7 +15925,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.2 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.2 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.3 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.3 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
