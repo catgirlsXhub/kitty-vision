@@ -1,4 +1,4 @@
--- Kitty Hub X universal edition loader
+-- Kitty Hub X universal edition loader | startup diagnostics
 -- Violence District (Orona) = script.lua; Mafia = mafia.lua.
 -- Never default to an unrelated edition.
 local BASE = "https://raw.githubusercontent.com/catgirlsXhub/kitty-vision/main/"
@@ -104,8 +104,9 @@ end)
 
 print(("[Kitty Hub X] Checking GameId=%s PlaceId=%s"):format(tostring(game.GameId), tostring(game.PlaceId)))
 local edition, reason
-local nextNotice = os.clock() + 10
--- Keep listening through lobby/intermission instead of silently abandoning startup.
+local nextNotice = os.clock() + 5
+local detectionDeadline = os.clock() + 30
+-- Bound detection so an unsupported place does not wait forever.
 repeat
     edition, reason = detect()
     if not edition then
@@ -116,7 +117,11 @@ repeat
         end
         task.wait(1)
     end
-until edition
+until edition or os.clock() >= detectionDeadline
+if not edition then
+    warn(("[Kitty Hub X] Startup stopped: %s. GameId=%s PlaceId=%s Title=%s. Verify the experience configuration in Studio."):format(tostring(reason), tostring(game.GameId), tostring(game.PlaceId), tostring(placeTitle or "unknown")))
+    return
+end
 
 local label = edition == "orona" and "Violence District" or "Mafia"
 print(("[Kitty Hub X] Detected %s edition (%s)."):format(label, reason))
@@ -138,6 +143,10 @@ if not source then
     return
 end
 
+if type(loadstring) ~= "function" then
+    warn("[Kitty Hub X] Compilation unavailable in this environment. Use an authorized Studio integration.")
+    return
+end
 local compiled, chunk, err = pcall(loadstring, source)
 if not compiled or type(chunk) ~= "function" then
     warn("[Kitty Hub X] Could not compile " .. label .. ": " .. tostring(err or chunk))
