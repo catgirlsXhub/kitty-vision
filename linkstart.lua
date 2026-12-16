@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.78 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.79 | Combat and Gathering | authorized testing use only
+-- V6.79: independent display range sliders for all six ESP categories.
 -- V6.78: prominent synchronized Mob range controls and render-synchronized local night lighting.
 -- V6.77: Mob ESP display-range slider and reversible client-side Night Mode.
 -- V6.76: optional team Deathblow contributions below the solo Parry threshold.
@@ -121,7 +122,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.78",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.79",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -141,7 +142,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.78",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.79",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4715,20 +4716,22 @@ startup.stage="Initializing visuals"
     directRange.track.Parent=page
     directRange.fill=directRange.track:FindFirstChild("RangeFill")
     directRange.knob=directRange.track:FindFirstChild("RangeKnob")
-    local dragInput,dragTrack=nil,nil
+    local dragInput,dragTrack,dragCategory=nil,nil,nil
     local scrollBeforeDrag=true
     local function endRangeDrag()
-        if dragInput then dragInput=nil;dragTrack=nil;page.ScrollingEnabled=scrollBeforeDrag end
+        if dragInput then dragInput=nil;dragTrack=nil;dragCategory=nil;page.ScrollingEnabled=scrollBeforeDrag end
     end
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
     local function paintRange()
-        local st=settings.Mob
-        if not st then return end
-        local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
-        local caption="Show distance: "..st.maxDistance.." studs"
-        rangeLabel.Text=caption;directRange.label.Text=caption
-        rangeFill.Size=UDim2.fromScale(fraction,1);directRange.fill.Size=UDim2.fromScale(fraction,1)
-        rangeKnob.Position=UDim2.fromScale(fraction,.5);directRange.knob.Position=UDim2.fromScale(fraction,.5)
+        local function paintOne(st,caption,fill,knob)
+            if not st then return end
+            local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
+            caption.Text="Show distance: "..st.maxDistance.." studs"
+            fill.Size=UDim2.fromScale(fraction,1)
+            knob.Position=UDim2.fromScale(fraction,.5)
+        end
+        paintOne(settings.Mob,directRange.label,directRange.fill,directRange.knob)
+        paintOne(open and settings[open],rangeLabel,rangeFill,rangeKnob)
     end
     local function paint()
         paintRange()
@@ -4744,9 +4747,8 @@ startup.stage="Initializing visuals"
         local healthOptions=open=="Mob" or open=="Player" or open=="NPC"
         hp.Visible=healthOptions;paintSwitch(hp,st.hp==true)
         percent.Visible=healthOptions;paintSwitch(percent,st.percent==true)
-        local mobOptions=open=="Mob"
-        rangeLabel.Visible=mobOptions;rangeTrack.Visible=mobOptions
-        local offset=mobOptions and 60 or 0
+        rangeLabel.Visible=true;rangeTrack.Visible=true
+        local offset=60
         studs.Position=UDim2.fromOffset(12,38+offset)
         outline.Position=UDim2.fromOffset(240,38+offset)
         for i,swatch in ipairs(swatches) do
@@ -4757,7 +4759,7 @@ startup.stage="Initializing visuals"
         plus.Position=UDim2.fromOffset(196,158+offset)
         hp.Position=UDim2.fromOffset(240,154+offset)
         percent.Position=UDim2.fromOffset(240,196+offset)
-        pop.Size=UDim2.fromOffset(474,mobOptions and 308 or (healthOptions and 244 or 200))
+        pop.Size=UDim2.fromOffset(474,healthOptions and 308 or 260)
         size.Text="Text size: "..st.size
     end
     for i,name in ipairs(categories) do
@@ -4765,7 +4767,7 @@ startup.stage="Initializing visuals"
         local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax};settings[name]=st
         local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
-        local dots=smallButton(page,name=="Mob" and "Edit" or "•••",432,y+6,48,34);rows[name]=b
+        local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
         connect(b.Activated,function() st.on=not st.on;paintSwitch(b,st.on) end)
         connect(dots.Activated,function()
@@ -4776,8 +4778,7 @@ startup.stage="Initializing visuals"
             -- Use logical canvas units when UIScale is below 1.
             local bottom=page.CanvasPosition.Y+page.AbsoluteWindowSize.Y/math.max(uiScale.Scale,.01)-8
             local ph=pop.Size.Y.Offset
-            local py=name=="Mob" and top or y+50
-            if py+ph>bottom and name~="Mob" then py=y-ph-6 end
+            local py=top
             py=math.clamp(py,top,math.max(top,bottom-ph))
             pop.Position=UDim2.fromOffset(6,py);pop.Visible=true
         end)
@@ -4786,16 +4787,18 @@ startup.stage="Initializing visuals"
     connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then endRangeDrag();open=nil;pop.Visible=false end end)
     paintRange()
     local function dragRange(x)
-        if not dragTrack or dragTrack.AbsoluteSize.X<=0 then return end
+        if not dragTrack or not dragCategory or not settings[dragCategory] or dragTrack.AbsoluteSize.X<=0 then return end
         local f=math.clamp((x-dragTrack.AbsolutePosition.X)/dragTrack.AbsoluteSize.X,0,1)
-        settings.Mob.maxDistance=normalizeRange(rangeMin+f*(rangeMax-rangeMin))
+        settings[dragCategory].maxDistance=normalizeRange(rangeMin+f*(rangeMax-rangeMin))
         paintRange()
     end
     local function bindRange(track)
         connect(track.InputBegan,function(input)
-            if dragInput or (track==rangeTrack and (open~="Mob" or not pop.Visible)) or (track==directRange.track and pop.Visible) then return end
+            if dragInput or (track==rangeTrack and (not open or not pop.Visible)) or (track==directRange.track and pop.Visible) then return end
+            local category=track==rangeTrack and open or "Mob"
+            if not settings[category] then return end
             if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-                dragInput=input;dragTrack=track;scrollBeforeDrag=page.ScrollingEnabled;page.ScrollingEnabled=false
+                dragInput=input;dragTrack=track;dragCategory=category;scrollBeforeDrag=page.ScrollingEnabled;page.ScrollingEnabled=false
                 dragRange(input.Position.X)
             end
         end)
@@ -5039,7 +5042,7 @@ startup.stage="Initializing visuals"
         local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
         if not part then return end
         local distance=(part.Position-origin).Magnitude
-        if category=="Mob" and distance>st.maxDistance then return end
+        if distance>st.maxDistance or distance~=distance then return end
         seen[key]=true
         local e=entries[key]
         if e and (e.model~=model or e.category~=category) then remove(key);e=nil end
@@ -5110,8 +5113,8 @@ startup.stage="Initializing visuals"
     local function updateFar(origin,nearNPCs,now)
         -- Remove duplicate or disabled markers immediately, even between distant refreshes.
         for key,e in pairs(farEntries) do
-            local mobOutside=e.category=="Mob" and ((e.anchor.Position-Vector3.new(0,3,0)-origin).Magnitude>settings.Mob.maxDistance)
-            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) or mobOutside then
+            local outside=(e.anchor.Position-Vector3.new(0,3,0)-origin).Magnitude>settings[e.category].maxDistance
+            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) or outside then
                 removeFar(key)
             end
         end
@@ -5121,7 +5124,7 @@ startup.stage="Initializing visuals"
         local function add(key,category,id,position,title)
             if typeof(position)~="Vector3" then return end
             local distance=(position-origin).Magnitude
-            local limit=category=="Mob" and settings.Mob.maxDistance or farRange[category]
+            local limit=math.min(settings[category].maxDistance,farRange[category])
             if distance>limit or distance~=distance then return end
             table.insert(candidates[category],{key=key,id=id,position=position,title=title,distance=distance})
         end
@@ -6418,10 +6421,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.78] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.79] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.78 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.79 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6442,7 +6445,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.78] Starting...")
+print("[Rin Hub V6.79] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
