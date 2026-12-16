@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.77 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.78 | Combat and Gathering | authorized testing use only
+-- V6.78: prominent synchronized Mob range controls and render-synchronized local night lighting.
 -- V6.77: Mob ESP display-range slider and reversible client-side Night Mode.
 -- V6.76: optional team Deathblow contributions below the solo Parry threshold.
 -- V6.75: Nerius Sword Skewer dodge, Heartbeat Pulse ring defense, Sword Tempest sequence, manual Blight Brand.
@@ -120,7 +121,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.76",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.78",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -140,7 +141,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.76",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.78",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4699,20 +4700,38 @@ startup.stage="Initializing visuals"
     local plus=smallButton(pop,"+",196,158,32,28)
     local hp=switch(pop,"Show health",240,154,222)
     local percent=switch(pop,"Show health %",240,196,222)
-    local rangeLabel=label(pop,"Show distance: 1200 studs",12,244,450,24,12,true)
-    local rangeTrack=new("TextButton",pop,{Position=UDim2.fromOffset(18,278),Size=UDim2.fromOffset(438,12),BackgroundColor3=COLORS.soft,BorderSizePixel=0,Text="",AutoButtonColor=false,Active=true})
+    local rangeLabel=label(pop,"Show distance: 1200 studs",12,35,450,24,12,true)
+    local rangeTrack=new("TextButton",pop,{Position=UDim2.fromOffset(18,64),Size=UDim2.fromOffset(438,22),BackgroundColor3=COLORS.soft,BorderSizePixel=0,Text="",AutoButtonColor=false,Active=true})
     round(rangeTrack,6)
-    local rangeFill=new("Frame",rangeTrack,{Size=UDim2.fromScale(1,1),BackgroundColor3=COLORS.accentStroke,BorderSizePixel=0,Active=false})
+    local rangeFill=new("Frame",rangeTrack,{Name="RangeFill",Size=UDim2.fromScale(1,1),BackgroundColor3=COLORS.accentStroke,BorderSizePixel=0,Active=false})
     round(rangeFill,6)
-    local rangeKnob=new("Frame",rangeTrack,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(1,.5),Size=UDim2.fromOffset(16,20),BackgroundColor3=COLORS.white,BorderSizePixel=0,Active=false})
+    local rangeKnob=new("Frame",rangeTrack,{Name="RangeKnob",AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(1,.5),Size=UDim2.fromOffset(16,20),BackgroundColor3=COLORS.white,BorderSizePixel=0,Active=false})
     round(rangeKnob,7)
-    local dragInput=nil
+    -- Duplicate the range control immediately under the Mob ESP switch.
+    local directRange={}
+    directRange.label=label(page,"Show distance: 1200 studs",12,234,450,24,12,true)
+    directRange.track=rangeTrack:Clone()
+    directRange.track.Position=UDim2.fromOffset(18,262)
+    directRange.track.Parent=page
+    directRange.fill=directRange.track:FindFirstChild("RangeFill")
+    directRange.knob=directRange.track:FindFirstChild("RangeKnob")
+    local dragInput,dragTrack=nil,nil
     local scrollBeforeDrag=true
     local function endRangeDrag()
-        if dragInput then dragInput=nil;page.ScrollingEnabled=scrollBeforeDrag end
+        if dragInput then dragInput=nil;dragTrack=nil;page.ScrollingEnabled=scrollBeforeDrag end
     end
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
+    local function paintRange()
+        local st=settings.Mob
+        if not st then return end
+        local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
+        local caption="Show distance: "..st.maxDistance.." studs"
+        rangeLabel.Text=caption;directRange.label.Text=caption
+        rangeFill.Size=UDim2.fromScale(fraction,1);directRange.fill.Size=UDim2.fromScale(fraction,1)
+        rangeKnob.Position=UDim2.fromScale(fraction,.5);directRange.knob.Position=UDim2.fromScale(fraction,.5)
+    end
     local function paint()
+        paintRange()
         local st=open and settings[open];if not st then return end
         popTitle.Text=open:upper().." ESP / SETTINGS";paintSwitch(studs,st.studs);paintSwitch(outline,st.outline)
         for i,swatch in ipairs(swatches) do
@@ -4727,21 +4746,26 @@ startup.stage="Initializing visuals"
         percent.Visible=healthOptions;paintSwitch(percent,st.percent==true)
         local mobOptions=open=="Mob"
         rangeLabel.Visible=mobOptions;rangeTrack.Visible=mobOptions
-        if mobOptions then
-            local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
-            rangeLabel.Text="Show distance: "..st.maxDistance.." studs"
-            rangeFill.Size=UDim2.fromScale(fraction,1)
-            rangeKnob.Position=UDim2.fromScale(fraction,.5)
+        local offset=mobOptions and 60 or 0
+        studs.Position=UDim2.fromOffset(12,38+offset)
+        outline.Position=UDim2.fromOffset(240,38+offset)
+        for i,swatch in ipairs(swatches) do
+            swatch.button.Position=UDim2.fromOffset(12+((i-1)%4)*114,84+math.floor((i-1)/4)*34+offset)
         end
+        minus.Position=UDim2.fromOffset(12,158+offset)
+        size.Position=UDim2.fromOffset(51,158+offset)
+        plus.Position=UDim2.fromOffset(196,158+offset)
+        hp.Position=UDim2.fromOffset(240,154+offset)
+        percent.Position=UDim2.fromOffset(240,196+offset)
         pop.Size=UDim2.fromOffset(474,mobOptions and 308 or (healthOptions and 244 or 200))
         size.Text="Text size: "..st.size
     end
     for i,name in ipairs(categories) do
-        local y=76+(i-1)*54
+        local y=76+(i-1)*54+(i>3 and 64 or 0)
         local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax};settings[name]=st
         local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
-        local b=switch(page,name.." ESP",6,y,430,sub,46)
-        local dots=smallButton(page,"•••",444,y+6,36,34);rows[name]=b
+        local b=switch(page,name.." ESP",6,y,422,sub,46)
+        local dots=smallButton(page,name=="Mob" and "Edit" or "•••",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
         connect(b.Activated,function() st.on=not st.on;paintSwitch(b,st.on) end)
         connect(dots.Activated,function()
@@ -4752,27 +4776,31 @@ startup.stage="Initializing visuals"
             -- Use logical canvas units when UIScale is below 1.
             local bottom=page.CanvasPosition.Y+page.AbsoluteWindowSize.Y/math.max(uiScale.Scale,.01)-8
             local ph=pop.Size.Y.Offset
-            local py=y+50
-            if py+ph>bottom then py=y-ph-6 end
+            local py=name=="Mob" and top or y+50
+            if py+ph>bottom and name~="Mob" then py=y-ph-6 end
             py=math.clamp(py,top,math.max(top,bottom-ph))
             pop.Position=UDim2.fromOffset(6,py);pop.Visible=true
         end)
     end
     connect(close.Activated,function() endRangeDrag();open=nil;pop.Visible=false end)
     connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then endRangeDrag();open=nil;pop.Visible=false end end)
+    paintRange()
     local function dragRange(x)
-        if open~="Mob" or not pop.Visible or rangeTrack.AbsoluteSize.X<=0 then return end
-        local f=math.clamp((x-rangeTrack.AbsolutePosition.X)/rangeTrack.AbsoluteSize.X,0,1)
+        if not dragTrack or dragTrack.AbsoluteSize.X<=0 then return end
+        local f=math.clamp((x-dragTrack.AbsolutePosition.X)/dragTrack.AbsoluteSize.X,0,1)
         settings.Mob.maxDistance=normalizeRange(rangeMin+f*(rangeMax-rangeMin))
-        paint()
+        paintRange()
     end
-    connect(rangeTrack.InputBegan,function(input)
-        if dragInput or open~="Mob" then return end
-        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
-            dragInput=input;scrollBeforeDrag=page.ScrollingEnabled;page.ScrollingEnabled=false
-            dragRange(input.Position.X)
-        end
-    end)
+    local function bindRange(track)
+        connect(track.InputBegan,function(input)
+            if dragInput or (track==rangeTrack and (open~="Mob" or not pop.Visible)) or (track==directRange.track and pop.Visible) then return end
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                dragInput=input;dragTrack=track;scrollBeforeDrag=page.ScrollingEnabled;page.ScrollingEnabled=false
+                dragRange(input.Position.X)
+            end
+        end)
+    end
+    bindRange(rangeTrack);bindRange(directRange.track)
     connect(UIS.InputChanged,function(input)
         if not dragInput then return end
         if input==dragInput or (dragInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then dragRange(input.Position.X) end
@@ -4796,12 +4824,14 @@ startup.stage="Initializing visuals"
     connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
-    heading(page,"CAMERA",6,410,474)
-    page.CanvasSize=UDim2.fromOffset(0,640)
-    heading(page,"ENVIRONMENT",6,536,474)
-    local nightBtn=switch(page,"Night Mode",6,566,474,"Local night sky and darker lighting",46)
-    local night={enabled=false,saved=nil,lighting=game:GetService("Lighting"),nextUpdate=0}
-    night.values={ClockTime=0,Brightness=.65,Ambient=Color3.fromRGB(30,33,55),OutdoorAmbient=Color3.fromRGB(24,28,48),ExposureCompensation=-.65}
+    heading(page,"CAMERA",6,474,474)
+    page.CanvasSize=UDim2.fromOffset(0,704)
+    heading(page,"ENVIRONMENT",6,600,474)
+    local nightBtn=switch(page,"Night Mode",6,630,474,"Local night sky and darker lighting",46)
+    local night={enabled=false,saved=nil,lighting=game:GetService("Lighting"),binding="RinHubLocalNight"}
+    -- Apply after normal game render updates, rather than visibly alternating every .25s.
+    -- A moderate ambient floor keeps the world readable at midnight.
+    night.values={ClockTime=0,Brightness=1.25,Ambient=Color3.fromRGB(62,65,86),OutdoorAmbient=Color3.fromRGB(52,58,80),ExposureCompensation=-.2}
     local function applyNight()
         for property,value in pairs(night.values) do
             if night.lighting[property]~=value then night.lighting[property]=value end
@@ -4813,9 +4843,11 @@ startup.stage="Initializing visuals"
         if value then
             night.saved={}
             for property in pairs(night.values) do night.saved[property]=night.lighting[property] end
-            night.enabled=true;night.nextUpdate=0;applyNight()
+            night.enabled=true;applyNight()
+            Run:BindToRenderStep(night.binding,Enum.RenderPriority.Last.Value+10,applyNight)
         else
             night.enabled=false
+            Run:UnbindFromRenderStep(night.binding)
             if night.saved then
                 for property,oldValue in pairs(night.saved) do night.lighting[property]=oldValue end
                 night.saved=nil
@@ -4825,13 +4857,8 @@ startup.stage="Initializing visuals"
     end
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    connect(Run.Heartbeat,function()
-        if night.enabled and os.clock()>=night.nextUpdate then
-            night.nextUpdate=os.clock()+.25;applyNight()
-        end
-    end)
-    local spectateBtn=switch(page,"Click to spectate",6,440,474,"Click a leaderboard player again to return",46)
-    local spectateStatus=label(page,"Spectate: off",6,492,474,28,11,false,COLORS.dim)
+    local spectateBtn=switch(page,"Click to spectate",6,504,474,"Click a leaderboard player again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,556,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
     local previousSubject,previousType,activeCamera=nil,nil,nil
@@ -6391,10 +6418,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.76] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.78] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.76 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.78 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6415,7 +6442,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.76] Starting...")
+print("[Rin Hub V6.78] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
