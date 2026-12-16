@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.79 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.80 | Combat and Gathering | authorized testing use only
+-- V6.80: isolate ordinary NPC multi-strike results; retain upcoming strikes after ambiguous player stagger.
 -- V6.79: independent display range sliders for all six ESP categories.
 -- V6.78: prominent synchronized Mob range controls and render-synchronized local night lighting.
 -- V6.77: Mob ESP display-range slider and reversible client-side Night Mode.
@@ -122,7 +123,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.79",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.80",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -142,7 +143,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.79",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.80",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -2752,10 +2753,14 @@ local function tap(key)
     end)
     return true
 end
-local function clearFor(handle)
+local function clearFor(handle,keepUnresolvedSequence)
     local model=mobState.resolve(handle)
+    local now=os.clock()
     local function same(e)
-        return not e.ringProjectile and (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model))
+        if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
+        -- A player-involved stagger does not establish that the NPC itself stopped attacking.
+        if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
+        return true
     end
     for i=#pending,1,-1 do if same(pending[i]) then table.remove(pending,i) end end
     for i=#previews,1,-1 do if same(previews[i]) then removePreview(i) end end
@@ -3377,7 +3382,7 @@ connect(event.OnClientEvent,function(kind,...)
         local interval=positive(a.interval)
         if not interval then count=1 end
         for swing=1,count do
-            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
+            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,swingCount=count,swingInterval=interval,sequenceStart=firstImpact,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
         end
     elseif kind=="NPCThrow" then
         -- Verified native MobClient -> ThrownRing.play payload.
@@ -3493,13 +3498,24 @@ connect(event.OnClientEvent,function(kind,...)
         queue(entry)
     elseif kind=="Feint" or kind=="NPCFeint" or kind=="NPCSkid" or kind=="Cancel" or kind=="Stagger" or kind=="Break" or kind=="Shatter" then
         local handle,other=...
+        local ambiguous=kind=="Stagger" or kind=="Break" or kind=="Shatter"
+        local character=player.Character
+        -- Only preserve ordinary NPC sequences when the local character is involved.
+        -- Explicit Cancel, Feint and NPCSkid still clear the interrupted attack.
+        local involvesLocal=ambiguous and character~=nil and (handle==character or other==character)
         if typeof(handle)=="Instance" then
-            clearFor(handle)
-            local model=mobState.resolve(handle);lastTell[(model and mobState.handleOf(model)) or handle]=nil
+            local keep=involvesLocal and handle~=character
+            clearFor(handle,keep)
+            if not keep then
+                local model=mobState.resolve(handle);lastTell[(model and mobState.handleOf(model)) or handle]=nil
+            end
         end
-        if (kind=="Stagger" or kind=="Break" or kind=="Shatter") and typeof(other)=="Instance" then
-            clearFor(other)
-            local model=mobState.resolve(other);lastTell[(model and mobState.handleOf(model)) or other]=nil
+        if ambiguous and typeof(other)=="Instance" then
+            local keep=involvesLocal and other~=character
+            clearFor(other,keep)
+            if not keep then
+                local model=mobState.resolve(other);lastTell[(model and mobState.handleOf(model)) or other]=nil
+            end
         end
     elseif kind=="Hit" then
         local hit=...
@@ -3508,13 +3524,29 @@ connect(event.OnClientEvent,function(kind,...)
                 local fighting=sprintState.fightActive and sprintState.fightActive()
                 local attacker=mobState.handleOf(hit.attacker) or hit.attacker
                 local best,delta=nil,math.huge
+                local receivedAt=os.clock()
+                local sequenceActive=false
+                for _,e in ipairs(pending) do
+                    if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker and e.swingCount and e.swingCount>1 then
+                        sequenceActive=true;break
+                    end
+                end
                 for _,e in ipairs(pending) do
                     if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker then
                         local deadline=e.impact
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
                         if deadline and not e.responded then
-                            local d=math.abs(os.clock()-deadline)
-                            if d<delta and d<.7 then best=e;delta=d end
+                            local d=math.abs(receivedAt-deadline)
+                            if e.swingCount and e.swingCount>1 then
+                                -- Never spend an upcoming swing on feedback from a previous swing.
+                                -- Allow only a small early clock tolerance and at most half the strike gap.
+                                local gap=e.swingInterval or .25
+                                local early=math.min(.025,gap*.2)
+                                local late=math.min(.35,gap*.5)
+                                if receivedAt>=deadline-early and receivedAt<=deadline+late and d<delta then best=e;delta=d end
+                            elseif not sequenceActive or e.ringProjectile or e.center then
+                                if d<delta and d<.7 then best=e;delta=d end
+                            end
                         end
                     end
                 end
@@ -3593,7 +3625,7 @@ connect(Run.Heartbeat,function(dt)
     local feintCandidate,feintAt
     for i=#pending,1,-1 do
         local e=pending[i]
-        if ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or not canQueue(e) or (e.other and (e.other.Character~=e.handle or not enemyAllowed(e.other))) or (e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true)) or (e.need and not feintState.deathblowEligible(e.need,e.deathblowBoss) and not fighting) or now>e.impact+(e.duration or 0)+((e.attempt or e.dispatched) and .35 or .035) then
+        if ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or not canQueue(e) or (e.other and (e.other.Character~=e.handle or not enemyAllowed(e.other))) or (e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true)) or (e.need and not feintState.deathblowEligible(e.need,e.deathblowBoss) and not fighting) or now>e.impact+(e.duration or 0)+((e.attempt or e.dispatched or (e.swingCount and e.swingCount>1)) and .35 or .035) then
             table.remove(pending,i)
         else
             -- A successful input dispatch is not proof the native controller accepted it.
@@ -6421,10 +6453,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.79] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.80] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.79 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.80 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6445,7 +6477,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.79] Starting...")
+print("[Rin Hub V6.80] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
