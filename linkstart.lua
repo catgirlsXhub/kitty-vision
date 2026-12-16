@@ -1,0 +1,6339 @@
+-- Link Start edition: refuse execution outside the Link Start universe.
+if game.GameId ~= 10773025436 then
+    warn("[Rin Hub] Link Start universe required.")
+    return
+end
+-- Rin Hub V6.76 | Combat and Gathering | authorized testing use only
+-- V6.76: optional team Deathblow contributions below the solo Parry threshold.
+-- V6.75: Nerius Sword Skewer dodge, Heartbeat Pulse ring defense, Sword Tempest sequence, manual Blight Brand.
+-- Tempest and Skewer timing/geometry are client-data estimates; server collision and live behavior unverified.
+-- V6.73: Floor 2 door-edge destination, resilient route continuation, and Gilded Eclipse UI.
+-- V6.72: Add explicit NPCThrow ring path handling for authorized combat tests.
+-- Preserves V6.71 boss preview and Patch 3.2 Parry capacity changes.
+-- Patch 3.2: Deathblow eligibility uses native trained + gear Parry and Iron Guard.
+-- NPC/boss telegraphs; uses existing F/Q input handling, not replacement combat code.
+-- Run only in an environment where automated input is authorized.
+local startup={stage="Preparing client",ready=false}
+local function startRinHub()
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local UIS = game:GetService("UserInputService")
+local Run = game:GetService("RunService")
+local player = Players.LocalPlayer
+if not player then error("LocalPlayer is not available; run in a loaded client session.") end
+startup.stage="Waiting for PlayerGui"
+local pg = player:WaitForChild("PlayerGui",15)
+if not pg then error("PlayerGui did not load within 15 seconds.") end
+startup.stage="Replacing previous menu"
+local GUI_NAME = "RinHubV54"
+-- Replace a previous Rin Hub instance instead of silently returning.
+-- Destroying triggers the previous version's own cleanup handlers.
+do
+    local diagnostic=pg:FindFirstChild("RinHubStartupDiagnostic")
+    if diagnostic then diagnostic:Destroy() end
+    local previous = pg:FindFirstChild(GUI_NAME)
+    if previous then
+        previous:Destroy()
+        task.wait()
+    end
+end
+startup.stage="Building menu"
+local function new(class, parent, props)
+    local obj = Instance.new(class)
+    for k,v in pairs(props or {}) do obj[k] = v end
+    obj.Parent = parent
+    return obj
+end
+
+local COLORS = {
+    panel=Color3.fromRGB(13,14,20), surface=Color3.fromRGB(32,34,43),
+    soft=Color3.fromRGB(49,51,63), stroke=Color3.fromRGB(68,67,77),
+    text=Color3.fromRGB(249,246,239), dim=Color3.fromRGB(177,178,190),
+    active=Color3.fromRGB(47,39,33), white=Color3.fromRGB(255,219,153),
+    black=Color3.fromRGB(17,17,23), red=Color3.fromRGB(255,156,171),
+    row=Color3.fromRGB(25,27,36), rowHover=Color3.fromRGB(40,40,48),
+    rowStroke=Color3.fromRGB(55,55,66), accentStroke=Color3.fromRGB(183,145,91),
+}
+local gui=new("ScreenGui",pg,{Name=GUI_NAME,ResetOnSpawn=false,DisplayOrder=90,IgnoreGuiInset=true})
+local panel=new("Frame",gui,{Size=UDim2.fromOffset(744,660),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Active=true,ClipsDescendants=true})
+local function round(obj,n) new("UICorner",obj,{CornerRadius=UDim.new(0,n)}) end
+local function stroke(obj,color) return new("UIStroke",obj,{Color=color or COLORS.stroke,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
+round(panel,21)
+local uiScale=new("UIScale",panel,{Scale=1})
+do
+    local rim=stroke(panel,Color3.fromRGB(170,142,104));rim.Thickness=2
+    new("UIGradient",rim,{Rotation=115,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(255,237,198)),ColorSequenceKeypoint.new(.46,Color3.fromRGB(104,75,145)),ColorSequenceKeypoint.new(1,Color3.fromRGB(222,177,111))})})
+    new("UIGradient",panel,{Rotation=105,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(177,154,211))})
+    local inner=new("Frame",panel,{Position=UDim2.fromOffset(5,5),Size=UDim2.new(1,-10,1,-10),BackgroundTransparency=1,BorderSizePixel=0,Active=false})
+    round(inner,17);local inset=stroke(inner,Color3.fromRGB(194,161,105));inset.Transparency=.64
+end
+local function label(parent,text,x,y,w,h,size,bold,color,align)
+    local menu=parent==panel or parent:IsDescendantOf(panel)
+    local px=size or 12
+    local font=bold and Enum.Font.GothamMedium or Enum.Font.Gotham
+    if menu then
+        if px==19 then px=29;font=Enum.Font.GothamMedium
+        elseif px>=10 and px<=13 then px=px+1 end
+        if bold and px>=16 then font=Enum.Font.GothamBold end
+    end
+    return new("TextLabel",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundTransparency=1,Text=text,TextColor3=color or COLORS.text,Font=font,TextSize=px,TextXAlignment=align or Enum.TextXAlignment.Left,TextWrapped=true})
+end
+local function line(parent,x,y,w,h) return new("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=COLORS.stroke,BorderSizePixel=0}) end
+local topBar=new("Frame",panel,{Size=UDim2.new(1,0,0,78),BackgroundTransparency=1,Active=true})
+do
+    local wash=new("Frame",topBar,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(55,45,35),BorderSizePixel=0,Active=false})
+    round(wash,19)
+    new("UIGradient",wash,{Rotation=0,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(158,115,186)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.18),NumberSequenceKeypoint.new(.55,.52),NumberSequenceKeypoint.new(1,.8)})})
+end
+-- Eclipse crest, cut-metal rays, and compact wordmark.
+local mark=new("Frame",topBar,{Position=UDim2.fromOffset(22,16),Size=UDim2.fromOffset(46,46),BackgroundColor3=COLORS.black,BorderSizePixel=0})
+round(mark,12)
+do
+    local crestRim=stroke(mark,COLORS.white);crestRim.Thickness=1.5
+    new("UIGradient",crestRim,{Rotation=125,Color=ColorSequence.new(Color3.fromRGB(255,246,218),Color3.fromRGB(155,99,65))})
+end
+do
+    local diamond=new("Frame",mark,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(30,30),Rotation=45,BackgroundColor3=COLORS.active,BorderSizePixel=0,Active=false})
+    round(diamond,5);local rim=stroke(diamond,COLORS.white);rim.Transparency=.25
+    new("UIGradient",diamond,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(155,119,181))})
+    local monogram=label(mark,"R",0,-2,46,48,32,true,COLORS.white,Enum.TextXAlignment.Center)
+    monogram.Font=Enum.Font.Garamond
+end
+do
+    local word=label(topBar,"RIN",84,7,94,43,36,true,COLORS.text);word.Font=Enum.Font.Garamond
+    local hub=label(topBar,"HUB",175,12,100,36,26,false,COLORS.white);hub.Font=Enum.Font.Garamond
+    label(topBar,"G I L D E D   E C L I P S E",86,49,240,15,10,true,COLORS.dim)
+    -- Short radial strokes, layered behind the decorative central crest.
+    for i=1,7 do
+        local ray=line(topBar,330+i*22,38,18,1);ray.Rotation=(i-4)*11;ray.BackgroundColor3=COLORS.accentStroke;ray.BackgroundTransparency=.40+math.abs(i-4)*.12
+    end
+    for i=1,3 do
+        local d=new("Frame",topBar,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(418,39),Size=UDim2.fromOffset(12+i*10,12+i*10),Rotation=45,BackgroundTransparency=1,BorderSizePixel=0,Active=false})
+        local rim=stroke(d,COLORS.white);rim.Transparency=.38+i*.15
+    end
+    local gem=new("Frame",topBar,{Position=UDim2.fromOffset(415,36),Size=UDim2.fromOffset(6,6),Rotation=45,BackgroundColor3=COLORS.white,BorderSizePixel=0,Active=false})
+    local left=line(topBar,316,39,54,1);left.BackgroundColor3=COLORS.accentStroke;left.BackgroundTransparency=.38
+    local right=line(topBar,466,39,65,1);right.BackgroundColor3=COLORS.accentStroke;right.BackgroundTransparency=.38
+end
+do
+    local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
+    round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
+    label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
+    label(version,"V6.76",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+end
+local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
+round(hideBtn,10);stroke(hideBtn)
+do
+    local rail=line(panel,0,77,744,1)
+    new("UIGradient",rail,{Color=ColorSequence.new(Color3.fromRGB(245,214,163),Color3.fromRGB(93,93,98))})
+end
+local side=new("Frame",panel,{Position=UDim2.fromOffset(0,78),Size=UDim2.fromOffset(200,582),BackgroundColor3=Color3.fromRGB(18,20,28),BorderSizePixel=0})
+new("UIGradient",side,{Rotation=105,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(168,142,204))})
+line(panel,200,78,1,582)
+label(side,"N A V I G A T I O N",22,14,156,22,10,true,COLORS.white)
+line(side,20,42,160,1)
+do
+    local plate=new("Frame",side,{Position=UDim2.fromOffset(14,430),Size=UDim2.fromOffset(172,105),BackgroundColor3=COLORS.row,BorderSizePixel=0,Active=false})
+    round(plate,12);local rim=stroke(plate,COLORS.accentStroke);rim.Transparency=.65
+    new("UIGradient",plate,{Rotation=125,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(186,165,137))})
+    label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
+    label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
+    local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
+    label(plate,"PATCH 3.2  /  V6.76",12,68,148,20,10,false,COLORS.dim)
+end
+local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
+local function smallButton(parent,text,x,y,w,h,dropdown)
+    if parent:IsA("ScrollingFrame") and x==0 then x=4;w=w-4 end
+    local b=new("TextButton",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text=text,TextColor3=COLORS.text,Font=Enum.Font.GothamMedium,TextSize=w>=100 and 13 or 11,TextTruncate=Enum.TextTruncate.AtEnd,AutoButtonColor=true})
+    round(b,9);local edge=stroke(b)
+    edge.Transparency=.18
+    new("UIGradient",b,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(183,157,211))})
+    b.MouseEnter:Connect(function() edge.Transparency=0;edge.Color=COLORS.accentStroke end)
+    b.MouseLeave:Connect(function() edge.Transparency=.18;edge.Color=COLORS.stroke end)
+    if dropdown then
+        -- Draw the icon with frames, rather than a font-dependent glyph.
+        b.TextTransparency=1
+        local caption=label(b,text,13,0,w-49,h,12,true)
+        caption.TextWrapped=false;caption.TextTruncate=Enum.TextTruncate.AtEnd
+        b:GetPropertyChangedSignal("Text"):Connect(function() caption.Text=b.Text end)
+        local icon=new("Frame",b,{Name="Chevron",Position=UDim2.fromOffset(w-31,(h-20)/2),Size=UDim2.fromOffset(20,20),BackgroundColor3=COLORS.active,BorderSizePixel=0})
+        round(icon,6);stroke(icon,COLORS.accentStroke)
+        local arrow=new("Frame",icon,{Name="Arrow",Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
+        for i=1,2 do
+            local arm=new("Frame",arrow,{Position=UDim2.fromOffset(i==1 and 5 or 9,9),Size=UDim2.fromOffset(6,2),Rotation=i==1 and 45 or -45,BackgroundColor3=COLORS.white,BorderSizePixel=0})
+            round(arm,1)
+        end
+    end
+    return b
+end
+local tabs,pages,tabMarks={},{},{}
+for i,name in ipairs({"Combat","Visuals","Movement","Life Skills","Experimental","Config"}) do
+    local b=new("TextButton",side,{Position=UDim2.fromOffset(13,56+(i-1)*58),Size=UDim2.fromOffset(174,48),BackgroundColor3=COLORS.active,BackgroundTransparency=1,BorderSizePixel=0,Text="",AutoButtonColor=false})
+    round(b,12)
+    new("UIGradient",b,{Rotation=15,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(191,166,222))})
+    local edge=stroke(b,COLORS.accentStroke);edge.Name="TabEdge";edge.Transparency=1
+    local token=new("Frame",b,{Name="TabToken",Position=UDim2.fromOffset(11,8),Size=UDim2.fromOffset(32,32),BackgroundColor3=COLORS.soft,BorderSizePixel=0})
+    round(token,9);local tokenRim=stroke(token,COLORS.accentStroke);tokenRim.Transparency=.72
+    local num=label(token,({"C","V","M","L","E","S"})[i],0,-1,32,32,22,true,COLORS.dim,Enum.TextXAlignment.Center);num.Name="Number";num.Visible=false
+    -- Crisp vector icons built from native frames, no external image assets.
+    local glyph=new("Frame",token,{Name="Glyph",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Active=false})
+    local function segment(x,y,w,h,angle)
+        local f=new("Frame",glyph,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),Rotation=angle or 0,BackgroundColor3=COLORS.dim,BorderSizePixel=0,Active=false});round(f,1);return f
+    end
+    if i==1 then -- crossed blades
+        segment(6,14,20,2,45);segment(6,14,20,2,-45);segment(6,20,9,2,45);segment(17,20,9,2,-45)
+    elseif i==2 then -- viewfinder
+        for _,x in ipairs({7,19}) do for _,y in ipairs({7,23}) do segment(x,y,6,2,0) end end
+        for _,x in ipairs({7,23}) do for _,y in ipairs({7,19}) do segment(x,y,2,6,0) end end
+        segment(14,14,4,4,45)
+    elseif i==3 then -- double forward arrows
+        segment(6,11,10,2,45);segment(6,18,10,2,-45);segment(14,11,10,2,45);segment(14,18,10,2,-45)
+    elseif i==4 then -- botanical sprig
+        segment(15,7,2,19,0);segment(8,10,9,3,45);segment(16,14,9,3,-45);segment(8,19,9,3,45)
+    elseif i==5 then -- faceted diamond
+        segment(8,9,12,2,-45);segment(14,9,12,2,45);segment(8,20,12,2,45);segment(14,20,12,2,-45);segment(14,14,4,4,45)
+    else -- controls
+        for j=1,3 do local y=7+(j-1)*8;segment(6,y,20,2,0);segment(j==2 and 19 or 10,y-2,4,6,0) end
+    end
+    local title=label(b,name,52,3,119,24,13,true);title.Name="TabTitle";title.TextWrapped=false;title.TextTruncate=Enum.TextTruncate.AtEnd;title.Font=Enum.Font.GothamMedium
+    local sub=label(b,({"Combat controls","Visual settings","Movement tools","Life & gathering","Advanced tools","Saved settings"})[i],52,27,119,15,10,false,COLORS.dim);sub.Name="TabSubtitle";sub.TextWrapped=false;sub.TextTruncate=Enum.TextTruncate.AtEnd
+    local m=new("Frame",b,{Position=UDim2.fromOffset(0,7),Size=UDim2.fromOffset(3,34),BackgroundColor3=COLORS.white,BorderSizePixel=0,Visible=false})
+    round(m,2);tabs[name]=b;tabMarks[name]=m
+    b.MouseEnter:Connect(function() if not m.Visible then b.BackgroundTransparency=.55;edge.Transparency=.55 end end)
+    b.MouseLeave:Connect(function() b.BackgroundTransparency=m.Visible and 0 or 1;edge.Transparency=m.Visible and .16 or 1 end)
+    pages[name]=new("ScrollingFrame",contentWrap,{Position=UDim2.fromOffset(22,12),Size=UDim2.fromOffset(504,514),CanvasSize=UDim2.fromOffset(0,442),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=COLORS.accentStroke,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=name=="Combat"})
+end
+do
+    for index,name in ipairs({"Combat","Visuals","Movement","Life Skills","Experimental","Config"}) do
+        local page=pages[name]
+        local caption=label(page,string.format("%02d / 06",index),392,0,88,27,10,true,COLORS.dim,Enum.TextXAlignment.Right)
+        caption.TextWrapped=false
+    end
+end
+local combat,life,config=pages.Combat,pages["Life Skills"],pages.Config
+local switches={}
+local function switch(parent,name,x,y,w,sub,rowHeight)
+    local h=rowHeight or (parent==combat and 54 or (sub and 38 or 36))
+    -- Combat cards use more vertical breathing room; other tabs retain their layout.
+    local displayNames={
+        ["Auto parry"]="Auto Parry",["Parry while tabbed"]="Background Parry",
+        ["Auto dodge"]="Auto Dodge",["Auto feint"]="Auto Feint",
+        ["Show hitboxes"]="Show Hitboxes",["Ignore players"]="Ignore Players",
+        ["Ignore allies"]="Ignore Allies",["Auto clash"]="Auto Clash",
+        ["Auto sprint"]="Auto Sprint",["Auto fish"]="Auto Fish",
+        ["Auto skill check"]="Auto Skill Check",["Auto gather"]="Auto Gather",
+        ["Auto travel"]="Auto Travel",["Route indicator"]="Route Indicator",
+        ["Show studs"]="Show Distance",["Show outline"]="Show Outline",
+        ["Show health"]="Show Health",["Show health %"]="Show Health %",
+        ["Click to spectate"]="Click to Spectate",
+    }
+    local descriptions={
+        ["Auto parry"]="Timed defense",["Parry while tabbed"]="Unfocused window",
+        ["Auto dodge"]="Evade incoming hits",["Auto feint"]="Cancel into defense",
+        ["Show hitboxes"]="Attack area previews",["Ignore players"]="Exclude player attacks",
+        ["Ignore allies"]="Exclude allied attacks",["Auto clash"]="Clash timing",
+        ["Auto sprint"]="Automatic sprint",["Agility Spoofer"]="Agility speed preview",
+        ["Show studs"]="Distance in studs",["Show outline"]="Entity outline",
+        ["Show health"]="Current health",["Show health %"]="Health percentage",
+        ["Player ESP"]="Character, username and level",["NPC ESP"]="Non-player characters",
+        ["Mob ESP"]="Enemy names and health",["Ore ESP"]="Ore deposits",
+        ["Tree ESP"]="Harvestable trees",["Plant ESP"]="Gatherable plants",
+        ["Fly"]="Smooth, stabilized flight",["Noclip"]="Free movement through walls and floors",
+    }
+    local displayName=displayNames[name] or name
+    sub=descriptions[name] or sub
+    if parent:IsA("ScrollingFrame") and x==0 then x=4;w=w-4 end
+    local b=new("TextButton",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=COLORS.row,BorderSizePixel=0,Text="",AutoButtonColor=false})
+    round(b,13);local border=stroke(b,COLORS.rowStroke)
+    border.Thickness=1; border.Transparency=parent==combat and .38 or .12
+    local accent=new("Frame",b,{Position=UDim2.fromOffset(5,10),Size=UDim2.fromOffset(2,h-20),BackgroundColor3=COLORS.accentStroke,BackgroundTransparency=.82,BorderSizePixel=0,Active=false})
+    round(accent,1)
+    new("UIGradient",b,{Rotation=95,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(210,211,222))})
+    local wide=w>=300
+    local roomy=parent==combat
+    local titleHeight=wide and 20 or (roomy and 19 or 17)
+    local descHeight=wide and 15 or (roomy and 14 or 13)
+    local titleY=sub and math.floor((h-titleHeight-descHeight-1)/2) or 0
+    local text=label(b,displayName,13,titleY,w-67,sub and titleHeight or h,12,true)
+    text.TextSize=wide and 16 or (roomy and 14 or 13)
+    text.Font=Enum.Font.GothamMedium
+    local description=sub and label(b,sub,13,titleY+titleHeight+1,w-67,descHeight,10,false,COLORS.dim) or nil
+    text.TextWrapped=false;text.TextTruncate=Enum.TextTruncate.AtEnd
+    if description then
+        description.TextSize=wide and 12 or (roomy and 11 or 10)
+        description.Font=Enum.Font.Gotham
+        description.TextWrapped=false;description.TextTruncate=Enum.TextTruncate.AtEnd
+    end
+    local track=new("Frame",b,{Position=UDim2.fromOffset(w-51,math.floor((h-22)/2)),Size=UDim2.fromOffset(42,22),BackgroundColor3=COLORS.soft,BorderSizePixel=0})
+    round(track,11);local trackBorder=stroke(track,COLORS.stroke);trackBorder.Thickness=1.2
+    new("UIGradient",track,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(213,177,147))})
+    local knob=new("Frame",track,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=COLORS.dim,BorderSizePixel=0})
+    round(knob,8);new("UIGradient",knob,{Rotation=100,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(189,168,204))})
+    local knobRim=stroke(knob,Color3.fromRGB(253,233,191));knobRim.Transparency=.65
+    local state=label(track,"",0,0,42,22,9,true,COLORS.dim,Enum.TextXAlignment.Center)
+    state.TextSize=8;state.TextWrapped=false
+    switches[b]={track=track,knob=knob,text=text,description=description,name=displayName,sub=sub,border=border,trackBorder=trackBorder,accent=accent,state=state}
+    b.MouseEnter:Connect(function() b.BackgroundColor3=COLORS.rowHover;border.Transparency=0 end)
+    b.MouseLeave:Connect(function() b.BackgroundColor3=switches[b].on and COLORS.active or COLORS.row;border.Transparency=roomy and .38 or .12 end)
+    return b
+end
+local function heading(parent,text,x,y,w)
+    local diamond=new("Frame",parent,{Position=UDim2.fromOffset(x+3,y+6),Size=UDim2.fromOffset(6,6),Rotation=45,BackgroundColor3=COLORS.white,BorderSizePixel=0})
+    round(diamond,1)
+    local section=label(parent,text,x+16,y,w-16,18,10,true,COLORS.white)
+    section.Font=Enum.Font.GothamBold;section.TextSize=11;section.TextWrapped=false;section.TextTruncate=Enum.TextTruncate.AtEnd
+    local rule=line(parent,x,y+23,w,1)
+    rule.BackgroundColor3=COLORS.white
+    local cap=line(parent,x,y+23,48,2);cap.BackgroundColor3=COLORS.white;round(cap,1)
+    new("UIGradient",rule,{Color=ColorSequence.new(Color3.fromRGB(255,245,213),Color3.fromRGB(134,90,171)),Transparency=NumberSequence.new(0,.66)})
+end
+label(combat,"Combat",0,0,480,28,19,true)
+heading(combat,"DEFENSE",4,48,232)
+heading(combat,"FILTERS & VISUALS",260,48,224)
+local parryBtn=switch(combat,"Auto parry",4,84,194)
+local parryDots=smallButton(combat,"•••",206,96,30,30)
+parryDots.TextSize=12
+local backgroundBtn=switch(combat,"Parry while tabbed",4,212,232)
+local dodgeBtn=switch(combat,"Auto dodge",4,276,194)
+local dodgeDots=smallButton(combat,"•••",206,288,30,30)
+local feintBtn=switch(combat,"Auto feint",4,340,232,"Feints to parry or dodge")
+dodgeDots.TextSize=12
+-- Separate, layered popovers keep the main settings rows compact.
+local function bindingPopover(name,y)
+    local pop=new("Frame",combat,{Position=UDim2.fromOffset(0,y),Size=UDim2.fromOffset(226,76),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Visible=false,Active=true,ZIndex=20})
+    round(pop,12);stroke(pop,COLORS.accentStroke)
+    label(pop,name.."  /  KEYBIND",10,4,206,22,10,true,COLORS.dim)
+    local key=smallButton(pop,"Key: Unbound",8,30,100,30)
+    local mode=smallButton(pop,"Toggle",113,30,52,30)
+    local clear=smallButton(pop,"Unbind",170,30,48,30)
+    for _,child in ipairs(pop:GetDescendants()) do
+        if child:IsA("GuiObject") then child.ZIndex=21 end
+    end
+    return pop,key,mode,clear
+end
+local parryPop,parryBind,parryMode,parryClear=bindingPopover("PARRY",144)
+local dodgePop,dodgeBind,dodgeMode,dodgeClear=bindingPopover("DODGE",336)
+line(combat,248,78,1,316).BackgroundTransparency=.45
+local hitboxBtn=switch(combat,"Show hitboxes",260,84,224)
+local ignorePlayersBtn=switch(combat,"Ignore players",260,148,224)
+local ignoreAlliesBtn=switch(combat,"Ignore allies",260,212,224)
+local clashBtn=switch(combat,"Auto clash",260,276,224)
+label(life,"Life Skills",0,0,480,28,19,true)
+heading(life,"GATHERING",0,40,480)
+local fishBtn=switch(life,"Auto fish",0,70,480,"Equip a fishing rod first")
+line(life,0,115,480,1)
+local gatherBtn=switch(life,"Auto skill check",0,128,480,"Trees, ores and plants")
+label(config,"Config",0,0,480,28,19,true)
+heading(config,"KEYBINDS",0,40,480)
+label(config,"Menu",0,72,260,30,12,true)
+local menuKeyPill=smallButton(config,"Right Shift",354,72,126,30)
+menuKeyPill.Active=false;menuKeyPill.AutoButtonColor=false
+label(config,"Open the three-dot menu next to Auto Parry or Auto Dodge.",0,115,480,20,11,false,COLORS.dim)
+local resetBinds=smallButton(config,"Reset defense keybinds",0,152,200,32)
+line(panel,201,610,543,1)
+do
+    local keycap=new("Frame",panel,{Position=UDim2.fromOffset(224,623),Size=UDim2.fromOffset(94,25),BackgroundColor3=COLORS.surface,BorderSizePixel=0})
+    round(keycap,6);stroke(keycap)
+    label(keycap,"Right Shift",0,0,94,25,10,true,COLORS.text,Enum.TextXAlignment.Center)
+    label(panel,"Hide menu",328,621,130,28,11,false,COLORS.dim)
+end
+local unloadBtn=smallButton(panel,"Unload",614,620,108,32)
+unloadBtn.TextColor3=COLORS.red
+unloadBtn.BackgroundColor3=Color3.fromRGB(49,30,40)
+unloadBtn:FindFirstChildOfClass("UIStroke").Color=Color3.fromRGB(111,66,79)
+local function paintSwitch(b,on,holdKey)
+    local v=switches[b];if not v then return end
+    v.text.Text=v.name..(holdKey and ("  ["..holdKey.."]") or "")
+    if v.on==on then return end
+    local initial=v.on==nil;v.on=on
+    v.border.Color=on and Color3.fromRGB(137,112,75) or COLORS.rowStroke
+    v.border.Thickness=b.Parent==combat and 1 or (on and 1.4 or 1)
+    v.trackBorder.Color=on and COLORS.white or COLORS.stroke
+    b.BackgroundColor3=on and COLORS.active or COLORS.row
+    v.text.TextColor3=COLORS.text
+    if v.description then v.description.TextColor3=on and Color3.fromRGB(208,194,171) or COLORS.dim end
+    v.accent.BackgroundTransparency=on and (b.Parent==combat and .23 or 0) or .82
+    v.state.Text=on and "ON" or "OFF"
+    v.state.Position=UDim2.fromOffset(on and 0 or 20,0)
+    v.state.Size=UDim2.fromOffset(22,22)
+    v.state.TextColor3=on and COLORS.black or COLORS.text
+    local position=UDim2.fromOffset(on and 23 or 3,3)
+    local trackColor=on and COLORS.white or COLORS.soft
+    local knobColor=on and COLORS.black or COLORS.dim
+    if v.trackTween then v.trackTween:Cancel();v.knobTween:Cancel() end
+    if initial then
+        v.track.BackgroundColor3=trackColor;v.knob.BackgroundColor3=knobColor;v.knob.Position=position
+    else
+        local tween=game:GetService("TweenService")
+        local timing=TweenInfo.new(.15,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+        v.trackTween=tween:Create(v.track,timing,{BackgroundColor3=trackColor})
+        v.knobTween=tween:Create(v.knob,timing,{BackgroundColor3=knobColor,Position=position})
+        v.trackTween:Play();v.knobTween:Play()
+    end
+end
+local binds={parry={key=nil,mode="Toggle",held=false,button=parryBind,modeButton=parryMode,clear=parryClear},dodge={key=nil,mode="Toggle",held=false,button=dodgeBind,modeButton=dodgeMode,clear=dodgeClear}}
+local capture=nil
+local function paintBindings()
+    for which,b in pairs(binds) do
+        b.button.Text=capture==which and "Press a key..." or ("Key: "..(b.key and b.key.Name or "Unbound"))
+        b.modeButton.Text=b.mode
+        b.button.BackgroundColor3=capture==which and COLORS.active or COLORS.surface
+        b.modeButton.BackgroundColor3=COLORS.surface
+        b.clear.BackgroundColor3=COLORS.surface
+    end
+end
+local connections={}
+local unloaded=false
+local autoParry,autoDodge,showHitboxes=false,false,false
+local backgroundParry,ignorePlayers,ignoreAllies,autoClash,autoGather=false,true,true,false,false
+local directParryDown,directParryUp,directDodge,directAttackDown,directAttackUp,directGather
+local feintState={enabled=false,heavy=nil,m1=nil,attempt=-math.huge,teamDeathblows=false}
+feintState.teamButton=switch(combat,"Team Deathblows",4,148,232,"Attempt below solo req.")
+local sprintState={enabled=false,owned=false,nextTry=0}
+local agilityState={enabled=false,value=0}
+local movementState={active=nil}
+local fishCleanup
+local lastTell={}
+local clashSchedule,gatherBeat=nil,nil
+local combatHUD,clashRingState
+local clashMouse={held=false,releaseAt=0,serial=0}
+function clashMouse.release()
+    if not clashMouse.held then return end
+    clashMouse.held=false
+    if clashMouse.up then
+        local ok,err=pcall(clashMouse.up)
+        if not ok then warn("[Rin Clash] Mouse-up failed: "..tostring(err)) end
+    end
+end
+function clashMouse.init()
+    if clashMouse.down or clashMouse.click then return true end
+    if type(mouse1press)=="function" and type(mouse1release)=="function" then
+        clashMouse.down=mouse1press;clashMouse.up=mouse1release;clashMouse.mode="host left mouse"
+    elseif type(mouse1click)=="function" then
+        clashMouse.click=mouse1click;clashMouse.mode="host left click"
+    else
+        local ok,virtual=pcall(function() return UIS:CreateVirtualInput() end)
+        if ok and virtual then
+            clashMouse.down=function()
+                clashMouse.point=UIS:GetMouseLocation()
+                virtual:SendMouseButton(clashMouse.point,Enum.UserInputType.MouseButton1,true,0)
+            end
+            clashMouse.up=function()
+                virtual:SendMouseButton(clashMouse.point,Enum.UserInputType.MouseButton1,false,0)
+            end
+            clashMouse.mode="virtual left mouse"
+        end
+    end
+    return clashMouse.down~=nil or clashMouse.click~=nil
+end
+function clashMouse.press()
+    if clashMouse.held or not clashMouse.init() then return false end
+    if clashMouse.click then return pcall(clashMouse.click) end
+    clashMouse.held=true
+    clashMouse.serial=clashMouse.serial+1
+    local serial=clashMouse.serial
+    clashMouse.releaseAt=math.huge
+    local ok,err=pcall(clashMouse.down)
+    if not ok then clashMouse.release();return false,err end
+    clashMouse.releaseAt=os.clock()+.024
+    task.delay(.024,function()
+        if clashMouse.serial==serial then clashMouse.release() end
+    end)
+    return true
+end
+local function paintToggle(b,labelText,on)
+    paintSwitch(b,on)
+end
+local pending={}
+local previews={}
+local hitboxFolder
+local function clearVisuals()
+    if hitboxFolder then hitboxFolder:Destroy();hitboxFolder=nil end
+    for _,e in ipairs(previews) do e.part=nil end
+end
+local function clearPreviews()
+    clearVisuals();table.clear(previews)
+end
+local focus=true
+local sendKey
+local activeKeys={}
+local directHeld={}
+local function connect(signal,callback)
+    local c=signal:Connect(function(...) if not unloaded then callback(...) end end)
+    table.insert(connections,c)
+    return c
+end
+-- Experimental travel. Normal humanoid movement only; gates remain manual.
+local travelCleanup,travelStop,resourceStop,espCleanup
+local visualProfiles={}
+local autoResourceActive=false
+local travelSprintToggle
+sprintState.button=switch(combat,"Auto sprint",260,340,224)
+ do
+    local PathfindingService=game:GetService("PathfindingService")
+    local experimental=pages.Experimental
+    label(experimental,"Experimental",0,0,480,28,19,true)
+    heading(experimental,"NAVIGATION",0,40,480)
+    label(experimental,"Destination",0,69,160,28,12,true)
+    local destination=smallButton(experimental,"Labyrinth entrance",258,69,222,28)
+    local auto=switch(experimental,"Auto travel",0,109,480,"Sprint along the computed route")
+    local guide=switch(experimental,"Route indicator",0,155,480,"Highlighted path and direction arrow")
+    line(experimental,0,200,480,1)
+    local status=label(experimental,"Choose a destination to begin.",0,207,480,45,11,false,COLORS.dim)
+    local cancel=smallButton(experimental,"Cancel route",0,262,140,29)
+    local entries={
+        [126607615038559]={floor=1,at=Vector3.new(0,47,-1538)},
+        [79696697291467]={floor=2,at=Vector3.new(124,-0.3,2151.3)},
+        [95274786237968]={floor=3,at=Vector3.new(0,11.08,-677.8)},
+    }
+    local maps,heartwood
+    local function getMaps()
+        if maps then return maps end
+        local sh=RS:FindFirstChild("Shared")
+        local mod=sh and sh:FindFirstChild("LabyrinthMaps")
+        if mod then local ok,m=pcall(require,mod);if ok then maps=m end end
+        return maps
+    end
+    -- Floor 3's newer labyrinth is in a separate world-space region and
+    -- contains three stacked grids connected by gated halls.
+    local function getHeartwood()
+        if heartwood then return heartwood end
+        local sh=RS:FindFirstChild("Shared")
+        local mod=sh and sh:FindFirstChild("HeartwoodData")
+        if mod then local ok,m=pcall(require,mod);if ok then heartwood=m end end
+        return heartwood
+    end
+    local function heartwoodLevel(pos)
+        local hw=getHeartwood()
+        if not hw then return nil,nil end
+        local ok,level=pcall(hw.levelAt,pos)
+        if not ok then level=nil end
+        local good,hall=pcall(hw.hallAt,pos)
+        return level,good and hall or nil
+    end
+    local function mapAt(floor,pos)
+        local m=getMaps()
+        if not m then return nil end
+        local ok,map,col,row=pcall(m.at,floor,pos)
+        if ok and map then return map,col,row end
+        if floor~=3 then return nil end
+        -- A ramp or tall character can exceed the map's vertical bounds.
+        -- Use the game's level classifier, not the closest stacked grid.
+        local level=heartwoodLevel(pos)
+        if not level then return nil end
+        for _,candidate in ipairs(m.list or {}) do
+            if candidate.floor==3 and candidate.level==level and candidate.cell then
+                local x=math.floor((pos.X-candidate.origin.X)/candidate.cell)
+                local z=math.floor((pos.Z-candidate.origin.Z)/candidate.cell)
+                if m.walkable(candidate,x,z) then return candidate,x,z end
+            end
+        end
+        return nil
+    end
+    local walk,show,boss=false,false,false
+    local insideThird=false
+    sprintState.travelActive=function() return walk end
+    local revision=0
+    local path,points,blocked,goal,goalName=nil,nil,nil,nil,nil
+    local index=1
+    local calculating=false
+    local nextPlan,lastProgress,bestDistance,lastVisual,lastGoalCheck=0,0,math.huge,0,0
+    local failed=0
+    local folder,arrow,arrowText,detail
+    local visual={oct=nil,turnText=nil,cache=nil}
+    local manualRoute={checkAt=0,replanAt=0,lastPos=nil,path=nil,backSince=nil,checkedBackAt=0}
+    local movingHumanoid
+    local segmentGoal,blockedAt
+    local prefetched,prefetchBusy=nil,false
+    local dots={}
+    local nextPrefetch=0
+    local routeEpoch=0
+    local wallRetries,lastWallRetry,wallCheckAt,wallCheckIndex,wallCheckClear=0,0,0,0,true
+    local sprintOwned,sprintKeyHeld,sprintBusy=false,false,false
+    local sprintEpoch,nextSprint,syntheticUntil=0,0,0
+    local function stopSprint()
+        sprintEpoch=sprintEpoch+1;sprintBusy=false
+        if sprintKeyHeld and sendKey then
+            syntheticUntil=os.clock()+.2
+            pcall(sendKey,Enum.KeyCode.W,false)
+        elseif sprintOwned and travelSprintToggle and player:GetAttribute("Sprinting")==true then
+            pcall(travelSprintToggle)
+        end
+        sprintKeyHeld=false;sprintOwned=false;nextSprint=0
+    end
+    local function requestSprint(now)
+        if not walk or (focus and UIS:GetFocusedTextBox()) or sprintBusy or now<nextSprint then return end
+        if player:GetAttribute("Sprinting")==true then return end
+        nextSprint=now+.85
+        if travelSprintToggle then
+            local ok=pcall(travelSprintToggle)
+            if ok and player:GetAttribute("Sprinting")==true then sprintOwned=true;return end
+        end
+        -- Never simulate a keyboard press when another application has focus.
+        if not focus or not sendKey or (UIS:IsKeyDown(Enum.KeyCode.W) and not sprintKeyHeld) then return end
+        sprintBusy=true;local token=sprintEpoch
+        task.spawn(function()
+            local function valid() return not unloaded and walk and focus and token==sprintEpoch end
+            syntheticUntil=os.clock()+.55
+            if sprintKeyHeld then pcall(sendKey,Enum.KeyCode.W,false);sprintKeyHeld=false;task.wait(.035) end
+            if not valid() then return end
+            local ok=pcall(sendKey,Enum.KeyCode.W,true)
+            if not ok then sprintBusy=false;return end
+            sprintKeyHeld=true
+            task.wait(.045)
+            if not valid() then return end
+            pcall(sendKey,Enum.KeyCode.W,false);sprintKeyHeld=false
+            task.wait(.045)
+            if not valid() then return end
+            ok=pcall(sendKey,Enum.KeyCode.W,true)
+            sprintKeyHeld=ok;sprintOwned=ok;sprintBusy=false
+        end)
+    end
+    local function setStatus(s) if not unloaded and status.Parent then status.Text=s end end
+    local function paint() paintSwitch(auto,walk);paintSwitch(guide,show);destination.Text=boss and "Boss room / next door" or (insideThird and "Auto: next door" or "Labyrinth entrance") end
+    local function characterParts()
+        local c=player.Character
+        local h=c and c:FindFirstChildOfClass("Humanoid")
+        local r=c and c:FindFirstChild("HumanoidRootPart")
+        if not h or not r or h.Health<=0 or h.Sit then return end
+        return c,h,r
+    end
+    local function clearVisuals()
+        if folder then folder:Destroy();folder=nil end
+        table.clear(dots)
+        visual.oct=nil;visual.turnText=nil;visual.cache=nil
+        if arrow then arrow:Destroy();arrow=nil;arrowText=nil;detail=nil end
+    end
+    local function stopMovement()
+        if movingHumanoid and movingHumanoid.Parent then pcall(function() movingHumanoid:Move(Vector3.zero,false) end) end
+        movingHumanoid=nil
+    end
+    local function invalidate()
+        revision=revision+1;routeEpoch=routeEpoch+1
+        if prefetched then prefetched.path:Destroy();prefetched=nil end
+        prefetchBusy=false;nextPrefetch=0
+        if blocked then blocked:Disconnect();blocked=nil end
+        if path then path:Destroy();path=nil end
+        points=nil;index=1;calculating=false;nextPlan=0;bestDistance=math.huge;segmentGoal=nil;blockedAt=nil
+        manualRoute.checkAt=0;manualRoute.lastPos=nil;manualRoute.path=nil;manualRoute.backSince=nil;manualRoute.checkedBackAt=0
+        clearVisuals()
+    end
+    local function stop(s)
+        wallRetries=0;wallCheckAt=0
+        walk=false;show=false;stopMovement();stopSprint();invalidate();paint();setStatus(s or "Route canceled.")
+    end
+    travelStop=stop
+    travelCleanup=function()
+        walk=false;show=false;stopMovement();stopSprint();invalidate()
+        pcall(function() Run:UnbindFromRenderStep("RinHubTravel") end)
+    end
+    local function selectGoal(pos)
+        local entry=entries[game.PlaceId]
+        if not entry then return nil,"Unsupported floor" end
+        local map=mapAt(entry.floor,pos)
+        local hw=entry.floor==3 and getHeartwood() or nil
+        local level,hall
+        if hw then level,hall=heartwoodLevel(pos) end
+        insideThird=entry.floor==3 and (map~=nil or level~=nil or hall~=nil)
+        -- Default navigation should head deeper once the player has entered
+        -- Floor 3, not attempt a path back to the distant exterior portal.
+        if boss or insideThird then
+            if map then
+                if map.kind=="graph" and map.nodes and map.nodes[map.goal] then
+                    local n=map.nodes[map.goal]
+                    return map.origin+Vector3.new(n.x,n.y,n.z),"Boss room"
+                elseif map.door and map.cell then
+                    local d=map.door
+                    local target=map.origin+Vector3.new((d.c+.5)*map.cell,0,(d.r+.5)*map.cell)
+                    -- Floor 2: the map marker is a cell, not the door itself.
+                    -- Aim at the marked side, inside the corridor so the closed gate stays manual.
+                    if map.floor==2 then
+                        local offset=map.cell*.5-5
+                        local direction=({N=Vector3.new(0,0,-1),S=Vector3.new(0,0,1),W=Vector3.new(-1,0,0),E=Vector3.new(1,0,0)})[d.side]
+                        if direction then target=target+direction*offset end
+                    end
+                    -- Map origins are at the bottom of each ramping level.
+                    -- The exit can be 39–45 studs higher than the origin.
+                    local data=hw and map.level and hw.Levels and hw.Levels[map.level]
+                    if data and data.exit then target=Vector3.new(target.X,hw.Origin.Y+data.exit.Y,target.Z) end
+                    return target,map.level and ("Next door: "..(map.levelName or map.name)) or "Boss door"
+                end
+            end
+            if hw and hall and hw.Halls and hw.Halls[hall] then
+                local data=hw.Halls[hall]
+                if data.landing then return hw.Origin+data.landing,data.last and "Boss door landing" or "Next hall landing" end
+            end
+            if hw and level and hw.Levels and hw.Levels[level] then
+                local data=hw.Levels[level]
+                if data.exit then return hw.Origin+data.exit,"Next door: "..data.name end
+            end
+        end
+        -- Never route to an exterior portal from an unrecognized position
+        -- within the separate Heartwood interior region.
+        if hw and hw.Origin then
+            local relative=pos-hw.Origin
+            if math.abs(relative.X)<650 and relative.Z>-60 and relative.Z<1300 and relative.Y>-15 and relative.Y<600 then
+                insideThird=true
+                if relative.Z<96 and math.abs(relative.X)<90 and relative.Y<40 and hw.Levels and hw.Levels[1] then
+                    return hw.Origin+hw.Levels[1].entry,"Roots entrance"
+                end
+                return nil,"Inside Floor 3: move into a mapped corridor or hall and retry."
+            end
+        end
+        return entry.at,boss and "Labyrinth entrance (enter manually)" or "Labyrinth entrance"
+    end
+    local function groundAt(pos,c,up,down)
+        local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude
+        ray.FilterDescendantsInstances=folder and {c,folder} or {c};ray.RespectCanCollide=true
+        return workspace:Raycast(pos+Vector3.new(0,up,0),Vector3.new(0,-down,0),ray)
+    end
+    local function travelGround(target,c)
+        if insideThird then
+            -- Start above a nearby ramp but below the typical ceiling.
+            local hit=groundAt(target,c,10,38)
+            if hit and hit.Normal.Y>.45 and hit.Material~=Enum.Material.Water then return hit.Position end
+        end
+        local hit=groundAt(target,c,8,24)
+        return hit and hit.Normal.Y>.45 and hit.Material~=Enum.Material.Water and hit.Position or target
+    end
+    local function flatDistance(a,b)
+        local d=a-b;return Vector2.new(d.X,d.Z).Magnitude
+    end
+    local function reached(pos,target,dist)
+        return flatDistance(pos,target)<=dist and math.abs(pos.Y-target.Y)<=8
+    end
+    local function corridorTarget(pos,raw)
+        local entry=entries[game.PlaceId];local m=getMaps()
+        if not entry or not m then return raw end
+        local map,col,row=mapAt(entry.floor,pos)
+        if not map then return raw end
+        if map.kind=="graph" then
+            -- The game has an explicit graph for some older maps.
+            if not (boss or insideThird) or not m.routeNodes then return raw end
+            local good,route=pcall(m.routeNodes,map,string.rep("1",#map.nodes),col)
+            if good and route and #route>1 then
+                local n=map.nodes[route[math.min(#route,3)]]
+                if n then return map.origin+Vector3.new(n.x,n.y,n.z) end
+            end
+            return raw
+        end
+        if not map.cell or not map.entrance or not map.door or not m.open then return raw end
+        local goalCol=math.floor((raw.X-map.origin.X)/map.cell)
+        local goalRow=math.floor((raw.Z-map.origin.Z)/map.cell)
+        if not m.walkable(map,goalCol,goalRow) then return raw end
+        local function id(c,r) return r*map.cols+c+1 end
+        local start,finish=id(col,row),id(goalCol,goalRow)
+        if start==finish then return raw end
+        local queue={start};local seen={[start]=0};local head=1
+        local dirs={{"N",0,-1},{"S",0,1},{"W",-1,0},{"E",1,0}}
+        while head<=#queue and seen[finish]==nil do
+            local k=queue[head];head=head+1
+            local x=(k-1)%map.cols;local z=math.floor((k-1)/map.cols)
+            for _,d in ipairs(dirs) do
+                if m.open(map,x,z,d[1]) then
+                    local n=id(x+d[2],z+d[3]);if seen[n]==nil then seen[n]=k;queue[#queue+1]=n end
+                end
+            end
+        end
+        if seen[finish]==nil then return raw end
+        local chain={};local n=finish
+        while n~=start do table.insert(chain,1,n);n=seen[n] end
+        -- Look several corridor cells ahead, but keep local pathfinding bounded.
+        local limit=math.min(#chain,math.max(1,math.floor(145/map.cell)))
+        -- Keep each mapped turn as a real destination. Never target a cell
+        -- diagonally across a wall simply because it is close in world space.
+        local count=1
+        local dx=(chain[1]-1)%map.cols-col
+        local dz=math.floor((chain[1]-1)/map.cols)-row
+        for j=2,limit do
+            local prev,cur=chain[j-1],chain[j]
+            if (cur-1)%map.cols-(prev-1)%map.cols~=dx or math.floor((cur-1)/map.cols)-math.floor((prev-1)/map.cols)~=dz then break end
+            count=j
+        end
+        n=chain[count]
+        if n==finish then return raw end
+        local x=(n-1)%map.cols;local z=math.floor((n-1)/map.cols)
+        local target=map.origin+Vector3.new((x+.5)*map.cell,0,(z+.5)*map.cell)
+        if map.floor==3 and map.level then
+            -- Intermediate cell centers use the local elevation. Ground
+            -- snapping below finds the ramp surface rather than the base.
+            target=Vector3.new(target.X,pos.Y,target.Z)
+        end
+        return target
+    end
+    local function flat(v) return Vector3.new(v.X,0,v.Z) end
+    -- Test the character's body width, not just a center ray. Waypoints are
+    -- floor-level, while HumanoidRootPart is above the floor.
+    local function clearLeg(pos,target,c,r)
+        if not c or not r then return false end
+        local d=flat(target-pos)
+        if d.Magnitude<.65 then return true end
+        local floorHit=groundAt(pos,c,1,10)
+        local height=floorHit and math.clamp(pos.Y-floorHit.Position.Y,1.8,4.5) or 2.7
+        local dest=target+Vector3.new(0,height,0)
+        local delta=dest-pos
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances=folder and {c,folder} or {c}
+        params.RespectCanCollide=true
+        params.CollisionGroup=r.CollisionGroup
+        local width=math.clamp(math.max(r.Size.X,r.Size.Z)+.6,2.4,4)
+        local ok,hit=pcall(function()
+            return workspace:Blockcast(CFrame.new(pos),Vector3.new(width,1.7,width),delta,params)
+        end)
+        if not ok then return false end
+        return hit==nil
+    end
+    local function atDestination(c,r)
+        if not goal then return false end
+        local target=travelGround(goal,c)
+        local entry=entries[game.PlaceId]
+        local radius=entry and entry.floor==2 and goalName=="Boss door" and 3 or 7
+        return reached(r.Position,target,radius) and clearLeg(r.Position,target,c,r)
+    end
+    local function advance(list,i,pos,speed,c,r)
+        -- A player may sprint past a waypoint between updates. Test along-track
+        -- progress as well as distance, but do not skip jumps or sharp corners.
+        while i<#list do
+            local here,nextP=list[i],list[i+1]
+            local d=flat(pos-here.Position)
+            if math.abs(pos.Y-here.Position.Y)>8 then break end
+            local nextDir=flat(nextP.Position-here.Position)
+            local prevDir=i>1 and flat(here.Position-list[i-1].Position) or nextDir
+            local turn=prevDir.Magnitude>.1 and nextDir.Magnitude>.1 and prevDir.Unit:Dot(nextDir.Unit)<.78
+            local radius=turn and 1.35 or math.clamp(1.8+speed*.055,2.2,3.4)
+            if here.Action==Enum.PathWaypointAction.Jump then radius=1.8 end
+            local passed=false
+            if here.Action~=Enum.PathWaypointAction.Jump and not turn and prevDir.Magnitude>.1 then
+                local along=d:Dot(prevDir.Unit)
+                passed=along>=0 and along<=math.max(10,prevDir.Magnitude+4) and (d-prevDir.Unit*along).Magnitude<=4.5
+            end
+            -- Manual runners can already be beyond a corner on the outgoing corridor.
+            if not walk and not passed and here.Action~=Enum.PathWaypointAction.Jump and nextDir.Magnitude>.1 then
+                local along=d:Dot(nextDir.Unit)
+                passed=along>=1.5 and along<=nextDir.Magnitude+3 and (d-nextDir.Unit*along).Magnitude<=3
+            end
+            if here.Action==Enum.PathWaypointAction.Jump and (d.Magnitude>radius or not r or math.abs(r.AssemblyLinearVelocity.Y)<1) then break end
+            if (d.Magnitude<=radius or passed) and nextP.Action~=Enum.PathWaypointAction.Jump and clearLeg(pos,nextP.Position,c,r) then
+                i=i+1
+            elseif here.Action==Enum.PathWaypointAction.Jump and d.Magnitude<=radius and r and r.AssemblyLinearVelocity.Y>1 then
+                i=i+1
+            elseif d.Magnitude<=.9 and nextP.Action==Enum.PathWaypointAction.Jump then
+                i=i+1
+            else break end
+        end
+        return i
+    end
+    -- Manual guidance is a route, not a checklist. Rejoin a later segment
+    -- only if we are physically close to it and can reach its forward end.
+    -- Keep the strict auto-travel waypoint advancement untouched.
+    local function manualRejoin(list,first,pos,c,r)
+        -- Only the manual guide uses this. A shortcut does not have to pass
+        -- through a waypoint or remain inside the old path's narrow ribbon.
+        local function groundedShortcut(target)
+            if not clearLeg(pos,target,c,r) then return false end
+            local startHit=groundAt(pos,c,1,10)
+            if not startHit then return false end
+            local start=startHit.Position
+            local delta=target-start
+            local count=math.max(1,math.ceil(flat(delta).Magnitude/4))
+            local last=start.Y
+            for k=1,count do
+                local sample=start+delta*(k/count)
+                local hit=groundAt(sample,c,3,8)
+                if not hit or hit.Normal.Y<.45 or hit.Material==Enum.Material.Water or math.abs(hit.Position.Y-last)>3.2 then return false end
+                last=hit.Position.Y
+            end
+            return true
+        end
+        local best=nil
+        local base=list[first]
+        if not base then return nil end
+        local via=flatDistance(pos,base.Position)
+        local last=base.Position
+        local velocity=flat(r.AssemblyLinearVelocity)
+        local moving=velocity.Magnitude>5
+        local radius=math.clamp(19+velocity.Magnitude*.32,20,34)
+        for j=math.max(2,first),#list do
+            local a,b=list[j-1],list[j]
+            if j>first then via=via+flatDistance(last,b.Position);last=b.Position end
+            local leg=flat(b.Position-a.Position)
+            if leg.Magnitude>.15 then
+                local rel=flat(pos-a.Position)
+                local t=rel:Dot(leg)/(leg.Magnitude*leg.Magnitude)
+                local clamped=math.clamp(t,0,1)
+                local cross=(rel-leg*clamped).Magnitude
+                local y=a.Position.Y+(b.Position.Y-a.Position.Y)*clamped
+                local toward=flat(b.Position-pos)
+                local distance=toward.Magnitude
+                local aligned=not moving or distance<2 or velocity.Unit:Dot(toward.Unit)>-.25
+                local onSegment=t>=-.2 and t<=1.15 and cross<=10
+                local shortcut=j>first and via-distance>=3.5 and distance<=radius and aligned
+                if (onSegment or shortcut) and math.abs(pos.Y-y)<=7
+                    and b.Action~=Enum.PathWaypointAction.Jump and groundedShortcut(b.Position) then
+                    best=j
+                end
+            end
+        end
+        return best
+    end
+    local function adopt(candidate,waypoints,target,r,token)
+        if blocked then blocked:Disconnect();blocked=nil end
+        if path then path:Destroy() end
+        path=candidate;points=waypoints;segmentGoal=target;index=advance(points,1,r.Position,flat(r.AssemblyLinearVelocity).Magnitude,player.Character,r)
+        lastProgress=os.clock();bestDistance=math.huge;lastVisual=0;blockedAt=nil;failed=0;wallCheckAt=0
+        blocked=path.Blocked:Connect(function(i)
+            if not unloaded and revision==token and i>=index then blockedAt=os.clock() end
+        end)
+    end
+    local function prefetch(c,r,raw)
+        if os.clock()<nextPrefetch or prefetchBusy or prefetched or not points or not segmentGoal or reached(segmentGoal,raw,6) then return end
+        local endpoint=points[#points].Position
+        if not reached(r.Position,endpoint,math.clamp(flat(r.AssemblyLinearVelocity).Magnitude*1.1,15,35)) then return end
+        local target=corridorTarget(endpoint+Vector3.new(0,3,0),raw)
+        if reached(endpoint,target,6) then return end
+        prefetchBusy=true;nextPrefetch=os.clock()+1;local token=revision;local epoch=routeEpoch
+        task.spawn(function()
+            local candidate
+            local ok=pcall(function()
+                local dest=travelGround(target,c)
+                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4,Costs={Water=math.huge}})
+                candidate:ComputeAsync(endpoint,dest)
+            end)
+            if unloaded or revision~=token or routeEpoch~=epoch or player.Character~=c then if candidate then candidate:Destroy() end;return end
+            prefetchBusy=false
+            if ok and candidate and candidate.Status==Enum.PathStatus.Success then
+                local list=candidate:GetWaypoints()
+                if #list>1 then prefetched={path=candidate,points=list,target=target};lastVisual=0;return end
+            end
+            if candidate then candidate:Destroy() end
+        end)
+    end
+    local function startPlan(c,h,r,raw,name)
+        if calculating or os.clock()<nextPlan then return end
+        if blocked then blocked:Disconnect();blocked=nil end
+        if path then path:Destroy();path=nil end
+        points=nil;index=1;stopMovement()
+        if arrowText then arrowText.Text="…";detail.Text="UPDATING ROUTE" end
+        visual.oct=nil;visual.cache=nil
+        if visual.turnText then visual.turnText.Text="" end
+        for _,dot in ipairs(dots) do dot.Transparency=1 end
+        calculating=true;revision=revision+1;local token=revision
+        local from=r.Position
+        local localTarget=corridorTarget(from,raw)
+        segmentGoal=localTarget;blockedAt=nil
+        goal=raw;goalName=name
+        setStatus("Finding a walkable route to "..name.."...")
+        task.spawn(function()
+            local candidate
+            local ok,err=pcall(function()
+                -- A streaming request loads destination geometry, not a movement request.
+                if workspace.StreamingEnabled and (from-localTarget).Magnitude>150 then
+                    pcall(function() player:RequestStreamAroundAsync(localTarget,3) end)
+                end
+                if unloaded or revision~=token or player.Character~=c then return end
+                local target=travelGround(localTarget,c)
+                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4,Costs={Water=math.huge}})
+                candidate:ComputeAsync(from,target)
+            end)
+            if unloaded or revision~=token or player.Character~=c then if candidate then candidate:Destroy() end;return end
+            calculating=false
+            if not ok or not candidate or candidate.Status~=Enum.PathStatus.Success then
+                if candidate then candidate:Destroy() end
+                stopSprint();failed=failed+1;nextPlan=os.clock()+3
+                local entry=entries[game.PlaceId]
+                if entry and entry.floor==2 and name=="Boss door" then
+                    nextPlan=os.clock()+math.min(10,2+failed)
+                    setStatus("Boss route blocked — move into a clear corridor; retrying.")
+                elseif failed>=3 then stop("No walkable route found. Move closer or enter the gate manually.")
+                else setStatus("Route unavailable; retrying from your position...") end
+                return
+            end
+            local waypoints=candidate:GetWaypoints()
+            if #waypoints==0 then candidate:Destroy();failed=failed+1;nextPlan=os.clock()+2;setStatus("No waypoints — retrying.");return end
+            local entry=entries[game.PlaceId]
+            if entry and entry.floor==2 and name=="Boss door" then
+                local target=travelGround(localTarget,c)
+                if flatDistance(waypoints[#waypoints].Position,target)>4 then
+                    candidate:Destroy();failed=failed+1;nextPlan=os.clock()+math.min(8,1+failed)
+                    setStatus("Route segment incomplete — retrying toward boss door.");return
+                end
+            end
+            adopt(candidate,waypoints,localTarget,r,token)
+            setStatus("Route ready: "..name)
+        end)
+    end
+    -- Manual-only synchronization. A shortcut may enter the next mapped
+    -- corridor without ever touching the old segment's center waypoint.
+    local function syncManual(c,h,r,now)
+        if walk or not show or not points or not goal then return false end
+        local state=manualRoute
+        local pos=r.Position
+        if state.path==points and now<state.checkAt and state.lastPos and flatDistance(pos,state.lastPos)<3 then return false end
+        state.path=points;state.checkAt=now+.12;state.lastPos=pos
+        local best=manualRejoin(points,index,pos,c,r)
+        if best and best>index then
+            index=best;bestDistance=math.huge;lastProgress=now;lastVisual=0
+            visual.cache=nil;visual.oct=nil
+        end
+        local desired=corridorTarget(pos,goal)
+        local changed=segmentGoal and (flatDistance(desired,segmentGoal)>7 or (not insideThird and math.abs(desired.Y-segmentGoal.Y)>8))
+        -- The next segment may already be computed. Join it directly from
+        -- our current position rather than returning to its first waypoint.
+        if prefetched and (not changed or reached(prefetched.target,desired,7)) then
+            local ahead=manualRejoin(prefetched.points,2,pos,c,r)
+            if ahead then
+                local nextRoute=prefetched;prefetched=nil
+                routeEpoch=routeEpoch+1;prefetchBusy=false;nextPrefetch=0
+                adopt(nextRoute.path,nextRoute.points,nextRoute.target,r,revision)
+                index=math.max(index,ahead);visual.cache=nil;visual.oct=nil
+                return false
+            end
+        end
+        local p=points[index]
+        local dist=p and flatDistance(pos,p.Position) or math.huge
+        local velocity=flat(r.AssemblyLinearVelocity)
+        local toPoint=p and flat(p.Position-pos)
+        local movingPast=toPoint and toPoint.Magnitude>3.5 and velocity.Magnitude>5
+            and velocity.Unit:Dot(toPoint.Unit)<-.45
+            and dist>bestDistance+1.5
+        if movingPast then state.backSince=state.backSince or now else state.backSince=nil end
+        local staleBack=state.backSince and now-state.backSince>=.14 and now-state.checkedBackAt>=1.3
+        if staleBack then state.checkedBackAt=now;state.backSince=nil end
+        local missedEnd=index==#points and p and dist>5 and movingPast
+        local offRoute=p and dist>12 and dist>bestDistance+7 and not best
+        local blockedGuide=p and p.Action~=Enum.PathWaypointAction.Jump and not clearLeg(pos,p.Position,c,r)
+        if now>=state.replanAt and (changed or missedEnd or offRoute or staleBack or (blockedGuide and now-lastWallRetry>.45)) then
+            state.replanAt=now+.45;lastWallRetry=now
+            -- Do not leave an obsolete arrow pointing backward while a fresh
+            -- path is computing. Keep the billboard, but clear stale dots.
+            revision=revision+1;routeEpoch=routeEpoch+1
+            if prefetched then prefetched.path:Destroy();prefetched=nil end
+            prefetchBusy=false;nextPrefetch=0
+            if blocked then blocked:Disconnect();blocked=nil end
+            if path then path:Destroy();path=nil end
+            points=nil;index=1;segmentGoal=nil;calculating=false;nextPlan=0;bestDistance=math.huge
+            startPlan(c,h,r,goal,goalName)
+            if arrowText then arrowText.Text="…";detail.Text="REJOINING ROUTE" end
+            return true
+        end
+        return false
+    end
+    -- Visual guide only: never modify the movement route or waypoint index.
+    local function turnKind(a,b,c)
+        local incoming,outgoing=flat(b-a),flat(c-b)
+        if incoming.Magnitude<1.5 or outgoing.Magnitude<1.5 then return nil end
+        local cosine=incoming.Unit:Dot(outgoing.Unit)
+        if cosine>math.cos(math.rad(38)) then return nil end
+        if cosine<-.80 then return "U-turn" end
+        local right=Vector3.new(-incoming.Unit.Z,0,incoming.Unit.X)
+        return outgoing.Unit:Dot(right)>0 and "Right turn" or "Left turn"
+    end
+    local function guidePoints()
+        local list={}
+        if not points then return list end
+        for i=index,#points do list[#list+1]=points[i] end
+        if prefetched and #list>0 and #prefetched.points>1 and reached(list[#list].Position,prefetched.points[1].Position,6) then
+            for i=2,#prefetched.points do list[#list+1]=prefetched.points[i] end
+        end
+        return list
+    end
+    local function makeArrow(c)
+        local head=c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart")
+        if not head then return end
+        arrow=new("BillboardGui",pg,{Name="RinRouteArrow",Adornee=head,Size=UDim2.fromOffset(206,76),StudsOffsetWorldSpace=Vector3.new(0,4.7,0),AlwaysOnTop=true,MaxDistance=90})
+        local back=new("Frame",arrow,{Position=UDim2.fromOffset(2,2),Size=UDim2.fromOffset(202,70),BackgroundColor3=Color3.fromRGB(11,19,25),BackgroundTransparency=.12,BorderSizePixel=0})
+        round(back,10)
+        local edge=stroke(back,Color3.fromRGB(57,102,113));edge.Transparency=.23
+        local iconBack=new("Frame",back,{Position=UDim2.fromOffset(8,10),Size=UDim2.fromOffset(46,46),BackgroundColor3=Color3.fromRGB(26,53,63),BorderSizePixel=0})
+        round(iconBack,9)
+        arrowText=label(iconBack,"↑",0,0,46,46,34,true,Color3.fromRGB(155,239,250),Enum.TextXAlignment.Center)
+        local titleText=label(back,"ROUTE GUIDE",64,7,128,12,9,true,Color3.fromRGB(127,160,170))
+        detail=label(back,"STRAIGHT",64,19,130,22,13,true,Color3.fromRGB(244,248,249))
+        detail.TextWrapped=false;detail.TextTruncate=Enum.TextTruncate.AtEnd
+        visual.turnText=label(back,"",64,41,130,20,10,false,Color3.fromRGB(155,239,250))
+        visual.turnText.TextWrapped=false;visual.turnText.TextTruncate=Enum.TextTruncate.AtEnd
+        local accent=new("Frame",back,{Position=UDim2.fromOffset(10,66),Size=UDim2.fromOffset(182,2),BackgroundColor3=Color3.fromRGB(77,188,210),BackgroundTransparency=.25,BorderSizePixel=0});round(accent,1)
+    end
+    local function drawRoute(c,r)
+        if not show then clearVisuals();return end
+        if not arrow then makeArrow(c) end
+        if not points then return end
+        if not folder then folder=new("Folder",workspace,{Name="RinRoutePreview"}) end
+        local floorHit=groundAt(r.Position,c,1,10)
+        local previous=floorHit and floorHit.Position+Vector3.new(0,.25,0) or r.Position-Vector3.new(0,2.5,0)
+        local budget,used=190,0
+        local list=guidePoints()
+        local cyan=Color3.fromRGB(103,213,236)
+        local amber=Color3.fromRGB(255,197,83)
+        local mint=Color3.fromRGB(110,245,166)
+        local function segmentTo(target,kind)
+            local delta=target-previous;local length=delta.Magnitude
+            if length>.2 and budget>0 then
+                local segment=math.min(length,budget)
+                local count=math.max(1,math.ceil(segment/4.4))
+                for j=1,count do
+                    local at=previous+delta.Unit*(segment*j/count)
+                    local hit=groundAt(at,c,2,6)
+                    -- Do not snap the guide down onto another floor or a wall.
+                    if hit and hit.Normal.Y>.45 and math.abs(hit.Position.Y-at.Y)<=1.8 then
+                        at=hit.Position+Vector3.new(0,.24,0)
+                    end
+                    used=used+1
+                    local dot=dots[used]
+                    if not dot then
+                        dot=new("Part",folder,{Name="RouteDot",Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,CastShadow=false,Size=Vector3.new(.66,.08,2.5),Color=cyan,Material=Enum.Material.Neon});dots[used]=dot
+                    end
+                    local marked=kind~=nil and j==count and segment>=length-.01
+                    dot.Color=marked and (kind=="destination" and mint or amber) or cyan
+                    dot.Size=marked and Vector3.new(1.55,.12,1.55) or Vector3.new(.66,.08,2.5)
+                    local dir=flat(delta)
+                    dot.CFrame=dir.Magnitude>.01 and CFrame.lookAt(at,at+dir) or CFrame.new(at)
+                    dot.Transparency=marked and .1 or math.min(.65,.25+(used/75)*.35)
+                end
+                budget=budget-segment
+            end
+            previous=target
+        end
+        local first=points[index]
+        if first and first.Action~=Enum.PathWaypointAction.Jump and not clearLeg(r.Position,first.Position,c,r) then
+            for _,dot in ipairs(dots) do dot.Transparency=1 end
+            return
+        end
+        for i,w in ipairs(list) do
+            local prior=i>1 and list[i-1].Position or previous
+            local kind=w.Action==Enum.PathWaypointAction.Jump and "jump" or (list[i+1] and turnKind(prior,w.Position,list[i+1].Position))
+            if not list[i+1] and goal and reached(w.Position,goal,7) then kind="destination" end
+            segmentTo(w.Position+Vector3.new(0,.25,0),kind);if budget<=0 then break end
+        end
+        for i=used+1,#dots do dots[i].Transparency=1 end
+    end
+    local function updateArrow(c,r)
+        if not show then return end
+        if not arrow then makeArrow(c) end
+        if not arrowText or not points then return end
+        local p=points[index];if not p then return end
+        local now=os.clock()
+        local cache=visual.cache
+        -- Cache clearance/look-ahead briefly, but still rotate the displayed
+        -- direction on every update as the player turns the camera.
+        if not cache or cache.points~=points or cache.index~=index or cache.prefetched~=prefetched or now-cache.at>.08 or (r.Position-cache.pos).Magnitude>1.25 then
+            if not cache or cache.points~=points or cache.index~=index then visual.oct=nil end
+            cache={points=points,index=index,prefetched=prefetched,at=now,pos=r.Position,clear=p.Action==Enum.PathWaypointAction.Jump or clearLeg(r.Position,p.Position,c,r),target=p.Position}
+            visual.cache=cache
+            if cache.clear then
+                local dir=flat(cache.target-r.Position)
+                for i=index+1,math.min(#points,index+5) do
+                    local step=flat(points[i].Position-cache.target)
+                    if p.Action==Enum.PathWaypointAction.Jump or points[i].Action==Enum.PathWaypointAction.Jump or step.Magnitude<.1 or (dir.Magnitude>.1 and dir.Unit:Dot(step.Unit)<.88) or not clearLeg(r.Position,points[i].Position,c,r) then break end
+                    cache.target=points[i].Position;dir=flat(cache.target-r.Position)
+                    if dir.Magnitude>=20 then break end
+                end
+                local list=guidePoints()
+                local distance=0;local prev=r.Position
+                for i,w in ipairs(list) do
+                    distance=distance+(w.Position-prev).Magnitude
+                    local kind=w.Action==Enum.PathWaypointAction.Jump and "Jump" or (list[i+1] and turnKind(prev,w.Position,list[i+1].Position))
+                    if kind then cache.hint=kind;cache.distance=distance;break end
+                    prev=w.Position
+                end
+                if not cache.hint then
+                    cache.hint=goal and #list>0 and reached(list[#list].Position,goal,7) and "Destination" or "Continue"
+                    cache.distance=distance
+                end
+            end
+        end
+        if not cache.clear then
+            visual.oct=nil;arrowText.Text="…";detail.Text="FINDING CLEAR PATH";visual.turnText.Text="";return
+        end
+        local dir=flat(cache.target-r.Position)
+        if not walk and manualRoute.backSince and dir.Magnitude>2 then
+            local v=flat(r.AssemblyLinearVelocity)
+            if v.Magnitude>5 and v.Unit:Dot(dir.Unit)<-.45 then
+                visual.oct=nil;arrowText.Text="…";detail.Text="CHECKING ROUTE";visual.turnText.Text="Rejoining path";return
+            end
+        end
+        if dir.Magnitude<.1 then visual.oct=nil;arrowText.Text="↑";detail.Text="FOLLOW PATH"
+        else
+            local camera=workspace.CurrentCamera
+            local forward=flat(camera and camera.CFrame.LookVector or r.CFrame.LookVector)
+            if forward.Magnitude<.01 then forward=flat(r.CFrame.LookVector) end
+            if forward.Magnitude<.01 then return end
+            forward=forward.Unit
+            local right=Vector3.new(-forward.Z,0,forward.X)
+            local angle=math.atan2(dir.Unit:Dot(right),dir.Unit:Dot(forward))
+            local oct=math.floor((angle+math.pi/8)/(math.pi/4))%8+1
+            if visual.oct then
+                local center=(visual.oct-1)*math.pi/4
+                local diff=(angle-center+math.pi)%(2*math.pi)-math.pi
+                if math.abs(diff)<math.rad(28) then oct=visual.oct end
+            end
+            visual.oct=oct
+            local arrows={"↑","↗","→","↘","↓","↙","←","↖"}
+            local names={"STRAIGHT","BEAR RIGHT","RIGHT","BACK RIGHT","BACK","BACK LEFT","LEFT","BEAR LEFT"}
+            arrowText.Text=arrows[oct];detail.Text=names[oct]
+        end
+        local progress=flat(cache.target-cache.pos)
+        local moved=progress.Magnitude>.1 and flat(r.Position-cache.pos):Dot(progress.Unit) or 0
+        local distance=math.max(0,(cache.distance or 0)-moved)
+        if cache.hint=="Continue" then visual.turnText.Text="Follow the trail";visual.turnText.TextColor3=Color3.fromRGB(150,244,255)
+        elseif cache.hint=="Destination" then visual.turnText.Text="Door · "..math.floor(distance+.5).." studs";visual.turnText.TextColor3=Color3.fromRGB(110,245,166)
+        else visual.turnText.Text=cache.hint.." · "..math.floor(distance+.5).." studs";visual.turnText.TextColor3=Color3.fromRGB(255,197,83) end
+    end
+    local manual={ [Enum.KeyCode.W]=true,[Enum.KeyCode.A]=true,[Enum.KeyCode.S]=true,[Enum.KeyCode.D]=true,[Enum.KeyCode.Up]=true,[Enum.KeyCode.Down]=true,[Enum.KeyCode.Left]=true,[Enum.KeyCode.Right]=true,[Enum.KeyCode.Space]=true }
+    connect(UIS.InputBegan,function(input,processed)
+        if input.KeyCode==Enum.KeyCode.W and os.clock()<syntheticUntil then return end
+        if not processed and not UIS:GetFocusedTextBox() and walk and manual[input.KeyCode] then
+            walk=false;stopMovement();stopSprint();paint();if not show then invalidate() end;setStatus("Manual movement — auto travel stopped.")
+        end
+    end)
+    connect(destination.Activated,function() boss=not boss;goal=nil;failed=0;invalidate();stopMovement();stopSprint();paint();setStatus("Destination changed.") end)
+    connect(auto.Activated,function()
+        if not walk and movementState.active and movementState.stop then movementState.stop("Auto travel selected.") end
+        if not walk and autoResourceActive and resourceStop then resourceStop("Boss travel selected.") end
+        walk=not walk;failed=0;paint()
+        if not walk then stopMovement();stopSprint();if not show then invalidate() end;setStatus("Auto travel stopped.") else nextPlan=0 end
+    end)
+    connect(guide.Activated,function()
+        show=not show;failed=0;paint();lastVisual=0
+        if not show then clearVisuals();if not walk then invalidate() end else nextPlan=0 end
+    end)
+    connect(cancel.Activated,function() stop() end)
+    connect(player.CharacterAdded,function() stop("Respawned. Select a route again.") end)
+    connect(UIS.WindowFocusReleased,function()
+        -- Cancel only the keyboard-based sprint fallback. Native sprint and
+        -- the humanoid movement loop can continue without window focus.
+        sprintEpoch=sprintEpoch+1;sprintBusy=false;nextSprint=0
+        if sprintKeyHeld and sendKey then
+            syntheticUntil=os.clock()+.2;pcall(sendKey,Enum.KeyCode.W,false)
+            sprintKeyHeld=false;sprintOwned=false
+        end
+        lastProgress=os.clock()
+    end)
+    connect(UIS.WindowFocused,function() lastProgress=os.clock();nextSprint=0 end)
+    connect(Run.Heartbeat,function()
+        if not walk and not show then return end
+        local c,h,r=characterParts()
+        if not r or player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then
+            stop("Navigation stopped: unavailable character state.");return
+        end
+        local now=os.clock()
+        if now-lastGoalCheck>.75 or not goal then
+            lastGoalCheck=now
+            local target,name=selectGoal(r.Position)
+            paint()
+            if not target then stop(name);return end
+            if not goal or (target-goal).Magnitude>2 then
+                invalidate();stopMovement();goal=target;goalName=name;failed=0
+            end
+        end
+        if not goal then return end
+        if atDestination(c,r) then
+            stop("Arrived at "..goalName..". Use the entrance or door normally.");return
+        end
+        if not points then
+            if show then
+                if not arrow then makeArrow(c) end
+                if arrowText then arrowText.Text="…";detail.Text="UPDATING ROUTE" end
+                if visual.turnText then visual.turnText.Text="" end
+            end
+            startPlan(c,h,r,goal,goalName);return
+        end
+        if walk and (not focus or not UIS:GetFocusedTextBox()) then requestSprint(now)
+        elseif sprintOwned or sprintKeyHeld or sprintBusy then stopSprint() end
+        local originalIndex=index
+        index=advance(points,index,r.Position,flat(r.AssemblyLinearVelocity).Magnitude,c,r)
+        if index~=originalIndex then bestDistance=math.huge;lastProgress=now;lastVisual=0 end
+        if not walk and syncManual(c,h,r,now) then return end
+        prefetch(c,r,goal)
+        local nextPoint=points[index]
+        if not nextPoint then invalidate();return end
+        local distance=(r.Position-nextPoint.Position).Magnitude
+        if index==#points and reached(r.Position,nextPoint.Position,5) then
+            if atDestination(c,r) then stop("Arrived at "..goalName..". Use the door normally.");return end
+            -- The final door approach is not a segment hand-off. Keep walking to
+            -- the exact endpoint instead of waiting for a nonexistent prefetch.
+            local entry=entries[game.PlaceId]
+            local finalDoor=entry and entry.floor==2 and goalName=="Boss door" and segmentGoal and flatDistance(segmentGoal,goal)<1
+            if finalDoor and not reached(r.Position,nextPoint.Position,1.6) then
+                if show then if now-lastVisual>.15 then lastVisual=now;drawRoute(c,r) end;updateArrow(c,r) end
+                return
+            end
+            if prefetched and reached(r.Position,nextPoint.Position,walk and 1.6 or 5) and
+                (not prefetched.points[2] or prefetched.points[2].Action==Enum.PathWaypointAction.Jump or clearLeg(r.Position,prefetched.points[2].Position,c,r)) then
+                local nextRoute=prefetched;prefetched=nil
+                adopt(nextRoute.path,nextRoute.points,nextRoute.target,r,revision)
+                nextPoint=points[index];distance=(r.Position-nextPoint.Position).Magnitude
+            else
+                -- Keep existing visuals until the next computation succeeds.
+                if prefetched and reached(r.Position,nextPoint.Position,walk and 1.6 or 5) then
+                    prefetched.path:Destroy();prefetched=nil
+                end
+                if prefetchBusy or prefetched or not reached(r.Position,nextPoint.Position,walk and 1.6 or 5) then
+                    if show then updateArrow(c,r) end
+                    return
+                end
+                if blocked then blocked:Disconnect();blocked=nil end
+                if path then path:Destroy();path=nil end
+                points=nil;index=1;segmentGoal=nil;nextPlan=0
+                startPlan(c,h,r,goal,goalName);return
+            end
+        end
+        if not walk and now>=wallCheckAt and nextPoint.Action~=Enum.PathWaypointAction.Jump then
+            wallCheckAt=now+.2
+            if not clearLeg(r.Position,nextPoint.Position,c,r) and now-lastWallRetry>1.2 then
+                lastWallRetry=now;invalidate();nextPlan=now+.15;return
+            end
+        end
+        if distance<bestDistance-.5 then bestDistance=distance;lastProgress=now;blockedAt=nil end
+        if (walk and (not focus or not UIS:GetFocusedTextBox()) and now-lastProgress>(blockedAt and 2.2 or 5)) or (not walk and distance>35 and distance>bestDistance+22) then
+            invalidate();stopMovement();nextPlan=now+.5;return
+        end
+        if show then
+            if now-lastVisual>.15 then lastVisual=now;drawRoute(c,r) end
+            updateArrow(c,r)
+        end
+        local remaining=distance
+        for i=index+1,#points do remaining=remaining+(points[i].Position-points[i-1].Position).Magnitude end
+        setStatus((walk and (player:GetAttribute("Sprinting")==true and "Sprinting" or "Traveling") or "Guiding").." to "..goalName.." · "..math.floor(remaining+.5).." studs (current segment)")
+    end)
+    -- Move through the standard Humanoid controller after the default input step.
+    -- Sprint uses the existing controls, never a WalkSpeed override.
+    local function moveTravel()
+        if unloaded or not walk then return end
+        local c,h,r=characterParts()
+        if not points then if h then h:Move(Vector3.zero,false) end;return end
+        if not h or not r or (focus and UIS:GetFocusedTextBox()) then stopMovement();return end
+        local before=index
+        index=advance(points,index,r.Position,flat(r.AssemblyLinearVelocity).Magnitude,c,r)
+        if index~=before then bestDistance=math.huge;lastProgress=os.clock();lastVisual=0 end
+        local p=points[index]
+        if not p then stopMovement();return end
+        if player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then stopMovement();return end
+        local delta=p.Position-r.Position;local flat=Vector3.new(delta.X,0,delta.Z)
+        -- Do not drive into a wall while waiting for the progress watchdog.
+        local now=os.clock()
+        if p.Action~=Enum.PathWaypointAction.Jump and (now>=wallCheckAt or wallCheckIndex~=index) then
+            wallCheckIndex=index;wallCheckAt=now+.08
+            wallCheckClear=clearLeg(r.Position,p.Position,c,r)
+        elseif p.Action==Enum.PathWaypointAction.Jump then wallCheckClear=true end
+        if not wallCheckClear then
+            h:Move(Vector3.zero,false);stopMovement();stopSprint()
+            if now-lastWallRetry>1.2 then
+                if now-lastWallRetry>12 then wallRetries=0 end
+                lastWallRetry=now;wallRetries=wallRetries+1
+                if wallRetries>=4 then stop("Route obstructed repeatedly. Move clear of the obstacle and retry.");return end
+                invalidate();nextPlan=now+.15;setStatus("Wall detected — finding a clear route…")
+            end
+            return
+        end
+        if p.Action==Enum.PathWaypointAction.Jump and flat.Magnitude<9 and h.FloorMaterial~=Enum.Material.Air then h.Jump=true end
+        if flat.Magnitude>.6 then movingHumanoid=h;h:Move(flat.Unit,false) else h:Move(Vector3.zero,false) end
+    end
+    Run:BindToRenderStep("RinHubTravel",Enum.RenderPriority.Last.Value-1,function()
+        if focus then moveTravel() end
+    end)
+    -- Rendering can be throttled/minimized; use the physics step in the background.
+    connect(Run.PreSimulation,function() if not focus then moveTravel() end end)
+    connect(Run.Heartbeat,function() if not focus then moveTravel() end end)
+    paint()
+end
+-- Only one binding menu can be open. Closing it cancels key capture.
+local openedBinding=nil
+local function showBinding(which)
+    capture=nil
+    openedBinding=which
+    parryPop.Visible=which=="parry"
+    dodgePop.Visible=which=="dodge"
+    parryDots.BackgroundColor3=parryPop.Visible and COLORS.active or COLORS.surface
+    dodgeDots.BackgroundColor3=dodgePop.Visible and COLORS.active or COLORS.surface
+    paintBindings()
+end
+connect(parryDots.Activated,function() showBinding(openedBinding~="parry" and "parry" or nil) end)
+connect(dodgeDots.Activated,function() showBinding(openedBinding~="dodge" and "dodge" or nil) end)
+local function within(obj,point)
+    local p,sz=obj.AbsolutePosition,obj.AbsoluteSize
+    return point.X>=p.X and point.X<=p.X+sz.X and point.Y>=p.Y and point.Y<=p.Y+sz.Y
+end
+connect(UIS.InputBegan,function(input)
+    if not openedBinding then return end
+    local t=input.UserInputType
+    if t~=Enum.UserInputType.MouseButton1 and t~=Enum.UserInputType.Touch then return end
+    local p=Vector2.new(input.Position.X,input.Position.Y)
+    if within(openedBinding=="parry" and parryPop or dodgePop,p) or within(parryDots,p) or within(dodgeDots,p) then return end
+    showBinding(nil)
+end)
+connect(panel:GetPropertyChangedSignal("Visible"),function() if not panel.Visible then showBinding(nil) end end)
+local lastStatus
+local function message(s) lastStatus=s; if s:find("failed",1,true) or s:find("unavailable",1,true) or s:find("Missing",1,true) then warn("[Rin Auto Defense] "..s) end end
+local function refresh()
+    paintBindings()
+    paintSwitch(parryBtn,autoParry,binds.parry.key and binds.parry.mode=="Hold" and binds.parry.key.Name or nil)
+    paintSwitch(feintState.teamButton,feintState.teamDeathblows)
+    paintSwitch(dodgeBtn,autoDodge,binds.dodge.key and binds.dodge.mode=="Hold" and binds.dodge.key.Name or nil)
+    paintSwitch(hitboxBtn,showHitboxes)
+    paintToggle(backgroundBtn,"PARRY WHILE TABBED",backgroundParry)
+    paintToggle(ignorePlayersBtn,"IGNORE PLAYERS",ignorePlayers)
+    paintToggle(ignoreAlliesBtn,"IGNORE ALLIES",ignoreAllies)
+    paintToggle(clashBtn,"AUTO CLASH",autoClash)
+    paintSwitch(feintBtn,feintState.enabled)
+    paintSwitch(sprintState.button,sprintState.enabled)
+    if agilityState.paint then agilityState.paint() end
+    paintToggle(gatherBtn,"AUTO SKILL CHECK",autoGather)
+end
+local function releaseKeys()
+    for key in pairs(activeKeys) do
+        if directHeld[key] then if directParryUp then pcall(directParryUp) end
+        elseif sendKey then pcall(sendKey,key,false) end
+    end
+    table.clear(activeKeys);table.clear(directHeld)
+end
+local function unload(destroying)
+    if unloaded then return end
+    if sprintState.fightStop then pcall(sprintState.fightStop,"Unloaded") end
+    unloaded=true; autoParry=false;autoDodge=false;showHitboxes=false;clearPreviews()
+    if espCleanup then pcall(espCleanup) end
+    if resourceStop then pcall(resourceStop,"Unloaded") end
+    if travelCleanup then pcall(travelCleanup) end
+    if sprintState.stop then pcall(sprintState.stop) end
+    if agilityState.restore then pcall(agilityState.restore) end
+    if movementState.stop then pcall(movementState.stop,"Unloaded") end
+    releaseKeys();table.clear(pending);table.clear(lastTell)
+    clashSchedule=nil;gatherBeat=nil
+    clashMouse.release()
+    if fishCleanup then pcall(fishCleanup) end
+    for _,c in ipairs(connections) do c:Disconnect() end
+    if not destroying then gui:Destroy() end
+end
+connect(gui.Destroying,function() unload(true) end)
+connect(unloadBtn.Activated,function() unload(false) end)
+-- UI-only tab state, drag handling, and viewport fitting.
+local function selectTab(name)
+    for n,page in pairs(pages) do
+        local entering=n==name and not page.Visible
+        page.Visible=n==name
+        if entering then
+            page.Position=UDim2.fromOffset(28,12)
+            game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(22,12)}):Play()
+        end
+        tabs[n].BackgroundTransparency=n==name and 0 or 1
+        tabMarks[n].Visible=n==name
+        local token=tabs[n]:FindFirstChild("TabToken")
+        local title=tabs[n]:FindFirstChild("TabTitle")
+        token.BackgroundColor3=n==name and COLORS.white or COLORS.soft
+        token:FindFirstChildOfClass("UIStroke").Transparency=n==name and .10 or .72
+        token.Number.TextColor3=n==name and COLORS.black or COLORS.dim
+        for _,part in ipairs(token.Glyph:GetChildren()) do
+            if part:IsA("Frame") then part.BackgroundColor3=n==name and COLORS.black or COLORS.dim end
+        end
+        title.TextColor3=n==name and COLORS.white or COLORS.text
+        tabs[n].TabEdge.Transparency=n==name and .16 or 1
+        tabs[n].TabSubtitle.TextColor3=n==name and COLORS.text or COLORS.dim
+    end
+end
+for name,button in pairs(tabs) do
+    connect(button.Activated,function() showBinding(nil);selectTab(name) end)
+end
+selectTab("Combat")
+connect(hideBtn.Activated,function() panel.Visible=false end)
+local dragging,dragInput,dragStart,dragCenter=false,nil,nil,nil
+local function fitPanel()
+    local view=gui.AbsoluteSize
+    if view.X<=0 or view.Y<=0 then return end
+    uiScale.Scale=math.min(1,math.max(0.2,math.min((view.X-24)/744,(view.Y-24)/660)))
+    local half=Vector2.new(372,330)*uiScale.Scale
+    local pos=panel.Position
+    local center=Vector2.new(pos.X.Scale*view.X+pos.X.Offset,pos.Y.Scale*view.Y+pos.Y.Offset)
+    center=Vector2.new(math.clamp(center.X,half.X,math.max(half.X,view.X-half.X)),math.clamp(center.Y,half.Y,math.max(half.Y,view.Y-half.Y)))
+    panel.Position=UDim2.fromOffset(center.X,center.Y)
+end
+connect(gui:GetPropertyChangedSignal("AbsoluteSize"),fitPanel)
+fitPanel()
+connect(topBar.InputBegan,function(input)
+    local t=input.UserInputType
+    if t~=Enum.UserInputType.MouseButton1 and t~=Enum.UserInputType.Touch then return end
+    local point=Vector2.new(input.Position.X,input.Position.Y)
+    local hidePos,hideSize=hideBtn.AbsolutePosition,hideBtn.AbsoluteSize
+    if point.X>=hidePos.X and point.X<=hidePos.X+hideSize.X and point.Y>=hidePos.Y and point.Y<=hidePos.Y+hideSize.Y then return end
+    dragging=true;dragInput=input;dragStart=point
+    dragCenter=panel.AbsolutePosition+panel.AbsoluteSize/2
+end)
+connect(UIS.InputChanged,function(input)
+    if not dragging or not panel.Visible then return end
+    if dragInput.UserInputType==Enum.UserInputType.Touch then
+        if input~=dragInput then return end
+    elseif input.UserInputType~=Enum.UserInputType.MouseMovement then return end
+    local center=dragCenter+Vector2.new(input.Position.X,input.Position.Y)-dragStart
+    local half=panel.AbsoluteSize/2;local view=gui.AbsoluteSize
+    panel.Position=UDim2.fromOffset(math.clamp(center.X,half.X,math.max(half.X,view.X-half.X)),math.clamp(center.Y,half.Y,math.max(half.Y,view.Y-half.Y)))
+end)
+connect(UIS.InputEnded,function(input)
+    if dragging and (input==dragInput or input.UserInputType==Enum.UserInputType.MouseButton1) then dragging=false;dragInput=nil end
+end)
+connect(UIS.WindowFocusReleased,function() dragging=false;dragInput=nil end)
+startup.stage="Loading combat modules"
+local shared=RS:WaitForChild("Shared",10)
+local remotes=RS:WaitForChild("Remotes",10)
+local ps=player:WaitForChild("PlayerScripts",10)
+local function loadModule(parent,name)
+    if not parent then return nil end
+    local obj=parent:WaitForChild(name,10)
+    if not obj then return nil end
+    local ok,result=pcall(require,obj)
+    if ok then return result end
+    warn("[Auto Defense] "..name..": "..tostring(result))
+end
+local cfg=loadModule(shared,"CombatConfig")
+local data=loadModule(shared,"MobData")
+local mobState=loadModule(ps,"MobState")
+local parryProgression=loadModule(shared,"ProgressionConfig")
+sprintState.throwPath=loadModule(shared,"ThrowPath")
+local event=remotes and remotes:WaitForChild("CombatEvent",10)
+if unloaded then return end
+if not (cfg and data and mobState and event) then error("Missing combat modules: CombatConfig, MobData, MobState or CombatEvent") end
+startup.stage="Initializing combat and movement"
+-- Agility speed preview and Studio-only movement test. No live stat writes.
+do
+    local stat=loadModule(shared,"StatSkills")
+    local progression=loadModule(shared,"ProgressionConfig")
+    local movement=loadModule(shared,"MoveSpeed")
+    local experiments=loadModule(shared,"Experiments")
+    local studio=Run:IsStudio()
+    local memories=experiments and experiments.on("Memories") == true
+    local divisor=progression and progression.SpeedPerWalk or 5
+    if type(divisor)~="number" or divisor<=0 then divisor=5 end
+    local per=1 -- legacy StatSkills.PerTen.Agility speed entry
+    local legacyEntry=false
+    for _,entry in ipairs(stat and stat.PerTen and stat.PerTen.Agility or {}) do
+        if entry.key=="speed" and type(entry.per)=="number" then per=entry.per;legacyEntry=true;break end
+    end
+    local button=switch(combat,"Agility Spoofer",4,460,480)
+    combat.CanvasSize=UDim2.fromOffset(0,600)
+    heading(combat,"MOVEMENT",4,424,480)
+    local readout=label(combat,"",4,526,480,24,12,true)
+    local track=new("TextButton",combat,{Position=UDim2.fromOffset(4,556),Size=UDim2.fromOffset(480,24),Text="",BackgroundColor3=COLORS.surface,BorderSizePixel=0,AutoButtonColor=false})
+    round(track,6);stroke(track)
+    local fill=new("Frame",track,{Position=UDim2.fromOffset(5,9),Size=UDim2.new(0,0,0,6),BackgroundColor3=COLORS.white,BorderSizePixel=0})
+    round(fill,3)
+    local knob=new("Frame",track,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(5,12),Size=UDim2.fromOffset(13,13),BackgroundColor3=COLORS.white,BorderSizePixel=0})
+    round(knob,7)
+    local original,written=nil,nil
+    local writing=false
+    local interrupted=false
+    local draggingInput=nil
+    local function actualPoints()
+        local v=player:GetAttribute("StatAgility")
+        return type(v)=="number" and v==v and math.max(0,v) or 0
+    end
+    local function currentBonus()
+        -- A memory build has no ordinary legacy Agility contribution.
+        return legacyEntry and per*math.floor(actualPoints()/10) or 0
+    end
+    local function desiredBonus()
+        return per*math.floor(agilityState.value/10)
+    end
+    local function sprintMultiplier()
+        if movement and type(movement.run)=="function" then
+            local ok,v=pcall(movement.run,player:GetAttribute("Race"),cfg.Sprint.multiplier)
+            if ok and type(v)=="number" then return v end
+        end
+        return cfg.Sprint.multiplier or 1.6
+    end
+    function agilityState.restore()
+        if studio and written~=nil and player:GetAttribute("GearSpeed")==written then
+            writing=true;player:SetAttribute("GearSpeed",original);writing=false
+        end
+        original=nil;written=nil
+    end
+    local function applyTest()
+        if not studio or not agilityState.enabled or interrupted then return end
+        agilityState.restore()
+        local value=player:GetAttribute("GearSpeed")
+        -- Preserve other gear bonuses and the game's normal movement restrictions.
+        original=value
+        local baseline=type(value)=="number" and value or 0
+        written=baseline-currentBonus()+desiredBonus()
+        writing=true;player:SetAttribute("GearSpeed",written);writing=false
+    end
+    function agilityState.paint()
+        paintSwitch(button,agilityState.enabled)
+        local ratio=agilityState.value/100
+        fill.Size=UDim2.new(ratio,-10*ratio,0,6)
+        knob.Position=UDim2.new(ratio,5-10*ratio,0,12)
+        readout.Text=string.format("Agility: %d",agilityState.value)
+    end
+    function agilityState.set(value,enabled)
+        if type(value)~="number" or value~=value then value=0 end
+        agilityState.value=math.clamp(math.floor(value+.5),0,100)
+        agilityState.enabled=enabled==true
+        interrupted=false
+        if agilityState.enabled then applyTest() else agilityState.restore() end
+        agilityState.paint()
+    end
+    agilityState.value=math.clamp(math.floor(actualPoints()),0,100)
+    connect(button.Activated,function() agilityState.set(agilityState.value,not agilityState.enabled) end)
+    local function selectAt(x)
+        local width=math.max(1,track.AbsoluteSize.X-10*uiScale.Scale)
+        local ratio=math.clamp((x-track.AbsolutePosition.X-5*uiScale.Scale)/width,0,1)
+        agilityState.set(ratio*100,agilityState.enabled)
+    end
+    connect(track.InputBegan,function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            draggingInput=input;selectAt(input.Position.X)
+        end
+    end)
+    connect(UIS.InputChanged,function(input)
+        if draggingInput and (input==draggingInput or (draggingInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then selectAt(input.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(input) if draggingInput and (input==draggingInput or input.UserInputType==Enum.UserInputType.MouseButton1) then draggingInput=nil end end)
+    connect(UIS.WindowFocusReleased,function() draggingInput=nil end)
+    connect(player:GetAttributeChangedSignal("GearSpeed"),function()
+        if writing or not studio or written==nil then return end
+        if player:GetAttribute("GearSpeed")~=written then
+            -- Respect server/game updates rather than overwriting them repeatedly.
+            original=nil;written=nil;interrupted=true;agilityState.enabled=false;agilityState.paint()
+        end
+    end)
+    connect(player.CharacterAdded,function() if studio then agilityState.restore();agilityState.enabled=false;agilityState.paint() end end)
+    agilityState.paint()
+end
+-- Use the configured keyboard bindings. The supplied game uses F and Q.
+local partyState=loadModule(ps,"PartyState")
+local guildState=loadModule(ps,"GuildState")
+local lifeState=loadModule(ps,"LifeSkillState")
+local skillData=loadModule(shared,"SkillData")
+local friendCache={}
+local function updateFriend(other)
+    if other==player then return end
+    task.spawn(function()
+        local ok,value=pcall(function() return player:IsFriendsWith(other.UserId) end)
+        if not unloaded and ok then friendCache[other.UserId]=value end
+    end)
+end
+for _,other in ipairs(Players:GetPlayers()) do updateFriend(other) end
+connect(Players.PlayerAdded,updateFriend)
+connect(Players.PlayerRemoving,function(other) friendCache[other.UserId]=nil end)
+local function isAlly(other)
+    if friendCache[other.UserId] then return true end
+    if partyState and (partyState.leader==other or table.find(partyState.members or {},other)) then return true end
+    if guildState and guildState.roleOf and guildState.roleOf(other.UserId) then return true end
+    return false
+end
+local function enemyAllowed(other)
+    return other~=player and not ignorePlayers and not (ignoreAllies and isAlly(other))
+end
+-- NPC allegiance is separate from the player-only Ignore Allies preference.
+-- Use the game's current standing and honor explicit hostility/foes.
+do
+    local standing=loadModule(shared,"FighterStanding")
+    local fighters=loadModule(shared,"FighterData")
+    function sprintState.friendlyNPC(handle)
+        if typeof(handle)~="Instance" then return false end
+        local model=handle:IsA("Model") and handle or mobState.resolve(handle)
+        local subject=model or handle
+        local kind=subject:GetAttribute("Fighter") or handle:GetAttribute("Fighter")
+        if kind==nil then return false end
+        if Players:GetPlayerFromCharacter(subject) then return false end
+        local foes=subject:GetAttribute("Foes")
+        if type(foes)=="string" then
+            for id in string.gmatch(foes,"[^,]+") do
+                if tonumber(id)==player.UserId then return false end
+            end
+        end
+        if standing and type(standing.of)=="function" then
+            local ok,value=pcall(standing.of,subject,player)
+            if ok and value=="hostile" then return false end
+            if ok and value=="ally" then return true end
+        end
+        local stance=subject:GetAttribute("Stance")
+        if stance=="hostile" then return false end
+        if stance=="ally" then return true end
+        local def=fighters and fighters.Kinds and fighters.Kinds[kind]
+        local faction=subject:GetAttribute("Faction") or handle:GetAttribute("Faction") or (def and def.faction)
+        local own=player:GetAttribute("Faction")
+        if type(faction)~="string" or type(own)~="string" or own=="" then return false end
+        local rules=fighters and fighters.Factions and fighters.Factions[faction]
+        if rules and rules.sworn then return rules.sworn[own]=="ally" end
+        -- Same-side fallback only for the two verified elf factions.
+        return faction==own and (own=="ForestElves" or own=="DarkElves")
+    end
+end
+-- Use the original controller callbacks when the authorized test host exposes them.
+-- Select a unique callback from the expected source, rather than invoking all
+-- touch listeners (the Attack button is also shared by the fishing controller).
+local function callback(signal,sourceName,line)
+    if not signal or type(getconnections)~="function" then return nil end
+    local ok,list=pcall(getconnections,signal)
+    if not ok or type(list)~="table" then return nil end
+    local matches,exact={},{}
+    for _,c in pairs(list) do
+        local success,fn=pcall(function() return c.Function end)
+        if success and type(fn)=="function" then
+            local src,ln
+            if debug and type(debug.info)=="function" then
+                local good,a,b=pcall(debug.info,fn,"sl");if good then src,ln=a,b end
+            end
+            if debug and (not src or not ln or ln<0) and type(debug.getinfo)=="function" then
+                local good,info=pcall(debug.getinfo,fn);if good and type(info)=="table" then src,ln=info.source or info.short_src,info.linedefined end
+            end
+            if type(src)=="string" and src:lower():find(sourceName:lower(),1,true) then matches[#matches+1]=fn end
+            if type(ln)=="number" and math.abs(ln-line)<=1 then exact[#exact+1]=fn end
+        end
+    end
+    if #matches==1 then return matches[1] end
+    if #exact==1 then return exact[1] end
+end
+-- Read-only controller state; never manufacture a feint or overwrite cooldowns.
+function feintState.upvalues(fn)
+    if type(fn)~="function" or not debug then return nil end
+    if type(debug.getupvalues)=="function" then
+        local ok,v=pcall(debug.getupvalues,fn)
+        if ok and type(v)=="table" then return v end
+    end
+    if type(debug.getupvalue)=="function" then
+        local result={}
+        for i=1,64 do
+            local ok,a,b=pcall(debug.getupvalue,fn,i)
+            if not ok then break end
+            if type(a)=="string" and b~=nil then result[a]=b;result[i]=b
+            elseif a~=nil then result[i]=a end
+        end
+        return result
+    end
+end
+function feintState.find(fn,name,lineNo,depth,seen)
+    if type(fn)~="function" or depth<0 or seen[fn] then return nil end
+    seen[fn]=true
+    if debug and type(debug.info)=="function" then
+        local ok,n,l=pcall(debug.info,fn,"nl")
+        if ok and (n==name or l==lineNo) then return fn end
+    end
+    if debug and type(debug.getinfo)=="function" then
+        local ok,info=pcall(debug.getinfo,fn)
+        if ok and type(info)=="table" and (info.name==name or info.linedefined==lineNo) then return fn end
+    end
+    local v=feintState.upvalues(fn)
+    if not v then return nil end
+    if type(v[name])=="function" then return v[name] end
+    for _,f in pairs(v) do
+        if type(f)=="function" then
+            local found=feintState.find(f,name,lineNo,depth-1,seen)
+            if found then return found end
+        end
+    end
+end
+function feintState.discover(touch)
+    local f=touch and touch:FindFirstChild("FeintButton")
+    local entry=f and callback(f.MouseButton1Down,"CombatClient",4146)
+    local keyboard=callback(UIS.InputBegan,"CombatClient",4052)
+    for _,source in pairs({touch=entry,keyboard=keyboard}) do
+        feintState.heavy=feintState.find(source,"tryFeint",2674,6,{}) or feintState.heavy
+        feintState.m1=feintState.find(source,"tryFeintM1",2723,6,{}) or feintState.m1
+    end
+end
+function feintState.read(now)
+    local heavy=feintState.upvalues(feintState.heavy)
+    local m1=feintState.upvalues(feintState.m1)
+    -- Layout verified against the supplied combat controller. Refuse unknown layouts.
+    if not heavy or not m1 or (heavy.LocalPlayer or heavy[1])~=player or (m1.LocalPlayer or m1[1])~=player then return nil end
+    local function field(t,k,i) if t[k]~=nil then return t[k] end;return t[i] end
+    local cd=field(heavy,"u679",5)
+    local mcd=field(m1,"u679",4)
+    if type(cd)~="table" or cd~=mcd or type(cd.m1)~="number" or type(cd.skill)~="number" or type(cd.heavy)~="number" then return nil end
+    local charged=field(heavy,"u22",3)
+    local skill=field(heavy,"u48",4)
+    local mode=field(m1,"u27",2)
+    local ends=field(m1,"u7",10)
+    local m1close=field(m1,"u30",3)
+    if type(charged)~="boolean" or type(mode)~="string" or type(ends)~="number" or type(m1close)~="number" then return nil end
+    if field(heavy,"u37",2)==true then return {busy=true} end
+    if charged then return {busy=true,fn=cd.heavy<=now and feintState.heavy or nil,hit=math.huge,kind="charge"} end
+    if type(skill)=="table" and type(skill.skill)=="table" then
+        local move=skill.skill
+        local first=type(move.hits)=="table" and move.hits[1] or nil
+        local at=tonumber(skill.windupEnd) or math.huge
+        if first then at=at+(tonumber(first.at) or 0) end
+        return {busy=true,fn=move.feint~=false and cd.skill<=now and feintState.heavy or nil,hit=at,kind="skill"}
+    end
+    if mode=="basic" and now<ends then
+        return {busy=true,fn=now<m1close and cd.m1<=now and feintState.m1 or nil,hit=m1close+(tonumber(cfg.TimingTolerance) or 0)/2,kind="m1"}
+    end
+    if mode=="skill" and now<ends then return {busy=true} end
+    if mode=="feint" and now<ends then return {recovery=ends} end
+    return {busy=false}
+end
+function feintState.defense(now)
+    local function field(t,k,i) if not t then return nil end;if t[k]~=nil then return t[k] end;return t[i] end
+    local b=feintState.upvalues(feintState.blockNative)
+    local d=feintState.upvalues(feintState.dodgeNative)
+    local out={}
+    if field(b,"LocalPlayer",4)==player and field(b,"CombatConfig",18)==cfg then
+        local ready,held,stun=field(b,"u40",16),field(b,"u55",1),field(b,"u32",9)
+        if type(ready)=="number" and type(held)=="boolean" then out.parryAt=ready;out.block=held end
+        local started,parrying=field(b,"u56",25),field(b,"u57",26)
+        if type(started)=="number" and type(parrying)=="boolean" then out.parryStarted=started;out.parrying=parrying end
+        if type(stun)=="number" then out.stunAt=stun end
+    end
+    if field(d,"LocalPlayer",1)==player and field(d,"CombatConfig",6)==cfg then
+        local ready,started=field(d,"u64",2),field(d,"u66",5)
+        if type(ready)=="number" then out.dodgeAt=ready end
+        if type(started)=="number" then out.dodgeStarted=started end
+    end
+    return out
+end
+local function discoverCallbacks()
+    local hud=pg:FindFirstChild("HUD")
+    local touch=hud and hud:FindFirstChild("TouchButtons")
+    feintState.discover(touch)
+    local block=touch and touch:FindFirstChild("BlockButton")
+    local dodge=touch and touch:FindFirstChild("DodgeButton")
+    local attack=touch and touch:FindFirstChild("AttackButton")
+    local sprint=touch and touch:FindFirstChild("SprintButton")
+    if sprint then travelSprintToggle=callback(sprint.Activated,"CombatClient",3737) end
+    local gather=pg:FindFirstChild("Gather")
+    gather=gather and gather:FindFirstChild("GatherButton",true)
+    local keyboard=callback(UIS.InputBegan,"CombatClient",4052)
+    local blockEntry=block and callback(block.MouseButton1Down,"CombatClient",4146)
+    local dodgeEntry=dodge and callback(dodge.Activated,"CombatClient",4175)
+    for _,source in pairs({keyboard=keyboard,block=blockEntry,dodge=dodgeEntry}) do
+        feintState.blockNative=feintState.find(source,"startBlock",2994,6,{}) or feintState.blockNative
+        feintState.dodgeNative=feintState.find(source,"tryDodge",3186,6,{}) or feintState.dodgeNative
+    end
+    if block then
+        directParryDown=callback(block.MouseButton1Down,"CombatClient",4146)
+        directParryUp=callback(block.MouseButton1Up,"CombatClient",4168)
+    end
+    if dodge then directDodge=callback(dodge.Activated,"CombatClient",4175) end
+    if attack then
+        local entry=callback(attack.MouseButton1Down,"CombatClient",4146)
+        -- Resolve the actual attackDown closure (also handles clashes), not a
+        -- mouse injection or an unrelated fishing listener.
+        directAttackDown=feintState.find(keyboard,"attackDown",3760,5,{})
+            or feintState.find(entry,"attackDown",3760,4,{}) or entry or directAttackDown
+        directAttackUp=callback(attack.MouseButton1Up,"CombatClient",3975) or directAttackUp
+    end
+    if gather then directGather=callback(gather.MouseButton1Down,"GatherClient",1819) end
+    local heavy=touch and touch:FindFirstChild("FeintButton")
+    if heavy then
+        sprintState.heavyDown=callback(heavy.MouseButton1Down,"CombatClient",4146)
+        sprintState.heavyUp=callback(heavy.MouseButton1Up,"CombatClient",3982)
+    end
+    local hotbarInput=callback(UIS.InputBegan,"HotbarClient",1087)
+    -- HotbarClient connects useHeld directly to AttackButton.Activated.
+    -- Prefer the exact native function, never fire the whole button signal.
+    local heldEntry=attack and callback(attack.Activated,"HotbarClient",762)
+    sprintState.useHeld=feintState.find(hotbarInput,"useHeld",762,5,{})
+        or feintState.find(heldEntry,"useHeld",762,2,{}) or heldEntry or sprintState.useHeld
+end
+discoverCallbacks()
+-- Manual sprint uses the same native controller as travel. It does not
+-- write WalkSpeed, spoof input, or override the controller's cooldowns.
+function sprintState.stop()
+    if sprintState.owned and not autoResourceActive and not sprintState.travelActive()
+        and travelSprintToggle and player:GetAttribute("Sprinting")==true then
+        pcall(travelSprintToggle)
+    end
+    sprintState.owned=false
+    sprintState.nextTry=0
+end
+connect(sprintState.button.Activated,function()
+    sprintState.enabled=not sprintState.enabled
+    if sprintState.enabled then
+        discoverCallbacks()
+        if not travelSprintToggle then message("Auto Sprint: native sprint callback unavailable in this environment.") end
+    else sprintState.stop() end
+    refresh()
+end)
+connect(Run.Heartbeat,function()
+    if not sprintState.enabled or movementState.active then return end
+    -- Let existing route and gathering controllers own automated movement.
+    if autoResourceActive or sprintState.travelActive() or (sprintState.fightActive and sprintState.fightActive()) then sprintState.owned=false;return end
+    local c=player.Character
+    local h=c and c:FindFirstChildOfClass("Humanoid")
+    local moving=focus and not UIS:GetFocusedTextBox() and h and h.Health>0
+        and player:GetAttribute("InWorld")==true
+        and not player:GetAttribute("IntroPlaying") and player:GetAttribute("CutsceneClock")==nil
+        and player:GetAttribute("Riding")==nil
+        and not (lifeState and (lifeState.gathering or lifeState.fishing))
+        and UIS:IsKeyDown(Enum.KeyCode.W) and not UIS:IsKeyDown(Enum.KeyCode.S)
+        and h.MoveDirection.Magnitude>.1
+    if not moving then
+        if sprintState.owned then sprintState.stop() end
+        return
+    end
+    if player:GetAttribute("Sprinting")==true then return end
+    local now=os.clock()
+    if now<sprintState.nextTry then return end
+    sprintState.nextTry=now+.25
+    if not travelSprintToggle then
+        sprintState.nextTry=now+2;discoverCallbacks()
+        if not travelSprintToggle then return end
+    end
+    local ok=pcall(travelSprintToggle)
+    if ok and player:GetAttribute("Sprinting")==true then sprintState.owned=true end
+end)
+connect(UIS.WindowFocusReleased,function() sprintState.stop() end)
+connect(player.CharacterAdded,function() sprintState.owned=false;sprintState.nextTry=0 end)
+local parryKey=cfg.Keys.Block
+local dodgeKey=cfg.Keys.Dodge
+-- Movement tools for authorized Studio and published-game testing. Server rules still apply.
+do
+    local page=pages.Movement
+    local modes={Fly={speed=30},Noclip={speed=20}}
+    local combined="Fly + Noclip"
+    local rig=nil
+    local drag=nil
+    local waiting=nil
+    local minSpeed,maxSpeed=5,80
+    label(page,"Movement",4,0,476,32,19,true)
+    heading(page,"FREE MOVEMENT",4,40,476)
+    local notice=label(page,"WASD to move  ·  Space to rise  ·  Left Ctrl to descend",4,64,476,36,11,false,COLORS.dim)
+    local status=label(page,"Ready — select a movement mode.",4,392,476,36,11,false,COLORS.dim)
+    page.CanvasSize=UDim2.fromOffset(0,438)
+    local function setStatus(text) status.Text=text end
+    local function paint()
+        for name,m in pairs(modes) do
+            paintSwitch(m.toggle,movementState.active==name or movementState.active==combined)
+            m.bind.Text=waiting==name and "Press a key…" or (m.key and ("Key: "..m.key.Name) or "Unbound")
+            m.bind.BackgroundColor3=waiting==name and COLORS.active or COLORS.surface
+            m.readout.Text=string.format("Speed: %d studs/s",m.speed)
+            local t=(m.speed-minSpeed)/(maxSpeed-minSpeed)
+            m.fill.Size=UDim2.new(t,0,1,0)
+            m.knob.Position=UDim2.new(t,0,.5,0)
+        end
+    end
+    local function restoreRig()
+        local old=rig;rig=nil
+        if not old then return end
+        if old.added then old.added:Disconnect() end
+        if old.velocity then old.velocity:Destroy() end
+        if old.orientation then old.orientation:Destroy() end
+        if old.attachment then old.attachment:Destroy() end
+        for part,previous in pairs(old.collision) do
+            if part.Parent then part.CanCollide=previous end
+        end
+        if old.root.Parent then
+            old.root.AssemblyLinearVelocity=Vector3.zero
+            old.root.AssemblyAngularVelocity=Vector3.zero
+        end
+        if old.hum.Parent and old.hum.Health>0 then
+            old.hum.AutoRotate=old.autoRotate
+            old.hum.PlatformStand=old.platform
+            if not old.platform then
+                old.hum:ChangeState(Enum.HumanoidStateType.Freefall)
+            end
+        end
+    end
+    function movementState.stop(reason)
+        movementState.active=nil
+        restoreRig()
+        if reason and not unloaded then setStatus(reason) end
+        if not unloaded then paint() end
+    end
+    local function eligible()
+        if player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then return end
+        local c=player.Character
+        local h=c and c:FindFirstChildOfClass("Humanoid")
+        local r=c and c:FindFirstChild("HumanoidRootPart")
+        if h and h.Health>0 and not h.SeatPart and r and not r.Anchored then return c,h,r end
+    end
+    local function enable(name)
+        if movementState.active==name then movementState.stop("Movement disabled.");return end
+        movementState.stop()
+        local c,h,r=eligible()
+        if not c then setStatus("Movement unavailable in this character state.");return end
+        if autoResourceActive and resourceStop then resourceStop("Movement test selected.") end
+        if travelStop then travelStop("Movement test selected.") end
+        if sprintState.stop then sprintState.stop() end
+        local ok,err=pcall(function()
+            rig={character=c,hum=h,root=r,platform=h.PlatformStand,autoRotate=h.AutoRotate,collision={}}
+            local current=rig
+            current.attachment=new("Attachment",r,{Name="RinMovementAttachment"})
+            current.velocity=new("LinearVelocity",r,{Name="RinMovementVelocity",Attachment0=current.attachment,RelativeTo=Enum.ActuatorRelativeTo.World,VelocityConstraintMode=Enum.VelocityConstraintMode.Vector,VectorVelocity=Vector3.zero,ForceLimitsEnabled=false})
+            -- Keep the assembly upright while the velocity actuator handles translation.
+            local look=r.CFrame.LookVector
+            local forward=Vector3.new(look.X,0,look.Z)
+            current.forward=forward.Magnitude>.001 and forward.Unit or Vector3.new(0,0,-1)
+            current.orientation=new("AlignOrientation",r,{Name="RinMovementOrientation",Attachment0=current.attachment,Mode=Enum.OrientationAlignmentMode.OneAttachment,CFrame=CFrame.lookAt(Vector3.zero,current.forward),RigidityEnabled=false,Responsiveness=35,MaxTorque=math.huge,MaxAngularVelocity=20})
+            r.AssemblyAngularVelocity=Vector3.zero
+            h.AutoRotate=false
+            h.PlatformStand=true
+            if name=="Noclip" or name==combined then
+                local function disableCollision(part)
+                    if rig==current and part:IsA("BasePart") then
+                        -- Record ALL parts, even ones that start non-collidable.
+                        -- The Humanoid/controller can turn those on later.
+                        if current.collision[part]==nil then current.collision[part]=part.CanCollide end
+                        if part.CanCollide then part.CanCollide=false end
+                    end
+                end
+                for _,part in ipairs(c:GetDescendants()) do disableCollision(part) end
+                current.added=c.DescendantAdded:Connect(disableCollision)
+            end
+            movementState.active=name
+        end)
+        if not ok then movementState.stop("Movement initialization failed.");warn("[Rin Movement] "..tostring(err));return end
+        setStatus(name==combined and "Fly + Noclip active — using Fly speed." or (name.." active — toggle again to stop."));paint()
+    end
+    local function toggleMode(name)
+        if movementState.active==combined then
+            enable(name=="Fly" and "Noclip" or "Fly")
+        elseif movementState.active and movementState.active~=name then
+            enable(combined)
+        else
+            enable(name)
+        end
+    end
+    local function validKey(k)
+        if not k or k==Enum.KeyCode.Unknown or k==Enum.KeyCode.Escape or k==Enum.KeyCode.RightShift or k==Enum.KeyCode.F6 or k==parryKey or k==dodgeKey then return false end
+        local reserved={W=true,A=true,S=true,D=true,Space=true,LeftControl=true,RightControl=true,LeftShift=true,Up=true,Down=true,Left=true,Right=true}
+        if reserved[k.Name] then return false end
+        for _,b in pairs(binds) do if b.key==k then return false end end
+        return true
+    end
+    function movementState.isBound(key)
+        for _,m in pairs(modes) do if m.key==key then return true end end
+        return false
+    end
+    function movementState.cancelCapture()
+        if waiting then waiting=nil;paint() end
+    end
+    function movementState.handleKey(key,processed)
+        if waiting then
+            if key==Enum.KeyCode.Escape then movementState.cancelCapture();return true end
+            if not validKey(key) then setStatus("Reserved or already bound key — choose another.");return true end
+            modes[waiting].key=key;waiting=nil;paint()
+            setStatus(modes.Fly.key==key and modes.Noclip.key==key and "Shared keybind — toggles Fly + Noclip together." or "Keybind updated.");return true
+        end
+        if processed then return false end
+        local fly=modes.Fly.key==key
+        local noclip=modes.Noclip.key==key
+        if fly and noclip then enable(combined);return true end
+        if fly then toggleMode("Fly");return true end
+        if noclip then toggleMode("Noclip");return true end
+        return false
+    end
+    local function setSpeed(m,x)
+        local track=m.track
+        local t=math.clamp((x-track.AbsolutePosition.X)/math.max(1,track.AbsoluteSize.X),0,1)
+        m.speed=math.floor(minSpeed+t*(maxSpeed-minSpeed)+.5);paint()
+    end
+    for i,name in ipairs({"Fly","Noclip"}) do
+        local m=modes[name];local y=110+(i-1)*140
+        local toggle=switch(page,name,4,y,476,name=="Fly" and "Stabilized upright flight with collisions" or "Free movement through walls and floors",46)
+        m.toggle=toggle
+        m.readout=label(page,"",10,y+52,220,24,12,true)
+        m.bind=smallButton(page,"Unbound",238,y+53,158,28)
+        local clear=smallButton(page,"Unbind",402,y+53,78,28)
+        local track=new("TextButton",page,{Position=UDim2.fromOffset(10,y+90),Size=UDim2.fromOffset(464,20),Text="",BackgroundColor3=COLORS.surface,BorderSizePixel=0,AutoButtonColor=false})
+        m.track=track;round(track,8);stroke(track)
+        local rail=new("Frame",track,{Position=UDim2.new(0,8,.5,-3),Size=UDim2.new(1,-16,0,6),BackgroundColor3=COLORS.soft,BorderSizePixel=0})
+        round(rail,3)
+        m.fill=new("Frame",rail,{Size=UDim2.fromScale(0,1),BackgroundColor3=COLORS.white,BorderSizePixel=0});round(m.fill,3)
+        m.knob=new("Frame",rail,{AnchorPoint=Vector2.new(.5,.5),Size=UDim2.fromOffset(14,14),BackgroundColor3=COLORS.white,BorderSizePixel=0});round(m.knob,7)
+        connect(toggle.Activated,function() toggleMode(name) end)
+        connect(m.bind.Activated,function() showBinding(nil);waiting=name;paint() end)
+        connect(clear.Activated,function() m.key=nil;waiting=nil;paint();setStatus(name.." keybind removed.") end)
+        connect(track.InputBegan,function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then drag={mode=m,input=input};setSpeed(m,input.Position.X) end
+        end)
+    end
+    connect(UIS.InputChanged,function(input)
+        if drag and (input==drag.input or (drag.input.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then setSpeed(drag.mode,input.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(input) if drag and (input==drag.input or input.UserInputType==Enum.UserInputType.MouseButton1) then drag=nil end end)
+    connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then drag=nil;movementState.cancelCapture() end end)
+    connect(panel:GetPropertyChangedSignal("Visible"),function() if not panel.Visible then drag=nil;movementState.cancelCapture() end end)
+    connect(UIS.WindowFocusReleased,function() drag=nil;movementState.cancelCapture();if movementState.active then movementState.stop("Paused when window lost focus.") end end)
+    connect(player.CharacterRemoving,function() movementState.stop("Character changed — movement disabled.") end)
+    connect(player:GetAttributeChangedSignal("BossFight"),function() if movementState.active and player:GetAttribute("BossFight")~=nil then movementState.stop("Boss encounter — movement disabled.") end end)
+    connect(Run.PreSimulation,function()
+        if not rig or not movementState.active then return end
+        local c,h,r=eligible()
+        if c~=rig.character or h~=rig.hum or r~=rig.root or not rig.velocity.Parent or not rig.orientation.Parent then movementState.stop("Movement stopped: character unavailable.");return end
+        if h.AutoRotate then h.AutoRotate=false end
+        if not h.PlatformStand then h.PlatformStand=true end
+        if movementState.active=="Noclip" or movementState.active==combined then
+            for part in pairs(rig.collision) do if part.Parent and part.CanCollide then part.CanCollide=false end end
+        end
+        local camera=workspace.CurrentCamera
+        local direction=Vector3.zero
+        if camera and focus and not UIS:GetFocusedTextBox() then
+            local function down(k) return UIS:IsKeyDown(Enum.KeyCode[k]) and 1 or 0 end
+            local look=camera.CFrame.LookVector
+            local right=camera.CFrame.RightVector
+            local forward=Vector3.new(look.X,0,look.Z)
+            local side=Vector3.new(right.X,0,right.Z)
+            if forward.Magnitude>.01 then
+                forward=forward.Unit
+                rig.forward=forward
+            else
+                forward=rig.forward
+            end
+            if side.Magnitude>.01 then side=side.Unit else side=forward:Cross(Vector3.yAxis) end
+            direction=forward*(down("W")-down("S"))+side*(down("D")-down("A"))+Vector3.yAxis*(down("Space")-math.max(down("LeftControl"),down("RightControl")))
+        end
+        if direction.Magnitude>1 then direction=direction.Unit end
+        local speedMode=movementState.active==combined and "Fly" or movementState.active
+        rig.orientation.CFrame=CFrame.lookAt(Vector3.zero,rig.forward)
+        rig.velocity.VectorVelocity=direction*modes[speedMode].speed
+    end)
+    function movementState.snapshot()
+        local out={}
+        for name,m in pairs(modes) do out[name]={speed=m.speed,key=m.key and m.key.Name or ""} end
+        return out
+    end
+    function movementState.apply(profile)
+        movementState.stop();waiting=nil
+        if type(profile)=="table" then
+            for _,m in pairs(modes) do m.key=nil end
+            for _,name in ipairs({"Fly","Noclip"}) do
+                local m=modes[name];local v=profile[name]
+                if type(v)=="table" then
+                    local n=tonumber(v.speed)
+                    if n and n==n then m.speed=math.clamp(math.floor(n+.5),minSpeed,maxSpeed) end
+                    local ok,key=pcall(function() return Enum.KeyCode[v.key or ""] end)
+                    if ok and validKey(key) then m.key=key end
+                end
+            end
+        else
+            for _,m in pairs(modes) do if m.key and not validKey(m.key) then m.key=nil end end
+        end
+        paint()
+    end
+    paint()
+end
+local function virtualKeyCode(key)
+    if typeof(key)~="EnumItem" then return nil end
+    local s=key.Name
+    if #s==1 and s:match("^[A-Z]$") then return string.byte(s) end
+    return nil
+end
+local inputMode
+if type(keypress)=="function" and type(keyrelease)=="function" and virtualKeyCode(parryKey) and virtualKeyCode(dodgeKey) then
+    sendKey=function(key,down)
+        local code=assert(virtualKeyCode(key))
+        if down then keypress(code) else keyrelease(code) end
+    end
+    inputMode="Host keyboard"
+else
+    local ok,virtual=pcall(function() return UIS:CreateVirtualInput() end)
+    if ok and virtual then
+        sendKey=function(key,down) virtual:SendKey(down,key,false) end
+        inputMode="Virtual input"
+    end
+end
+local function setDefense(which,on)
+    if on then
+        discoverCallbacks()
+        if not sendKey and not (which=="parry" and directParryDown and directParryUp) and not (which=="dodge" and directDodge) then message("Keyboard input unavailable in this environment.");return false end
+    end
+    if which=="parry" then autoParry=on else autoDodge=on end
+    if not autoParry and not autoDodge then table.clear(pending);releaseKeys() end
+    refresh()
+    return true
+end
+local function isEnabled(which)
+    if which=="parry" then return autoParry end
+    return autoDodge
+end
+local function releaseHold(which)
+    local b=binds[which]
+    if b.held then b.held=false;setDefense(which,false) end
+end
+local function resetBinding(which)
+    releaseHold(which)
+    local b=binds[which]
+    b.key=nil;b.mode="Toggle"
+    if capture==which then capture=nil end
+    refresh()
+end
+local function toggle(which)
+    local b=binds[which]
+    if b.key and b.mode=="Hold" then
+        -- A mouse click must not latch a hold-only feature on.
+        releaseHold(which);return
+    end
+    setDefense(which,not isEnabled(which))
+end
+connect(parryBtn.Activated,function() toggle("parry") end)
+connect(dodgeBtn.Activated,function() toggle("dodge") end)
+for which,b in pairs(binds) do
+    connect(b.button.Activated,function() if movementState.cancelCapture then movementState.cancelCapture() end;capture=which;paintBindings() end)
+    connect(b.modeButton.Activated,function()
+        releaseHold(which)
+        b.mode=b.mode=="Toggle" and "Hold" or "Toggle"
+        if b.mode=="Hold" and b.key then setDefense(which,false) end
+        refresh()
+    end)
+    connect(b.clear.Activated,function() resetBinding(which) end)
+end
+connect(resetBinds.Activated,function() resetBinding("parry");resetBinding("dodge") end)
+connect(UIS.InputBegan,function(input,processed)
+    if input.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
+    local key=input.KeyCode
+    if not capture and movementState.handleKey and movementState.handleKey(key,processed) then return end
+    if capture then
+        if key==Enum.KeyCode.Escape then capture=nil;paintBindings();return end
+        -- Reserve existing menu, fishing and game defense keys to prevent self-triggering.
+        if key==Enum.KeyCode.Unknown or key==Enum.KeyCode.RightShift or key==Enum.KeyCode.F6 or key==parryKey or key==dodgeKey or (movementState.isBound and movementState.isBound(key)) then return end
+        local which=capture;capture=nil
+        for other,b in pairs(binds) do if other~=which and b.key==key then resetBinding(other) end end
+        releaseHold(which);local b=binds[which];b.key=key
+        if b.mode=="Hold" then setDefense(which,false) end
+        refresh();return
+    end
+    if processed then return end
+    if key==Enum.KeyCode.RightShift then panel.Visible=not panel.Visible;return end
+    for which,b in pairs(binds) do
+        if b.key==key then
+            if b.mode=="Toggle" then setDefense(which,not isEnabled(which))
+            elseif not b.held then b.held=setDefense(which,true) end
+        end
+    end
+end)
+connect(UIS.InputEnded,function(input)
+    for which,b in pairs(binds) do if b.key==input.KeyCode then releaseHold(which) end end
+end)
+connect(UIS.TextBoxFocused,function() for which in pairs(binds) do releaseHold(which) end end)
+connect(hitboxBtn.Activated,function()
+    showHitboxes=not showHitboxes
+    if not showHitboxes then clearVisuals() end
+    refresh()
+end)
+connect(feintState.teamButton.Activated,function()
+    feintState.teamDeathblows=not feintState.teamDeathblows
+    message(feintState.teamDeathblows and "Team Deathblows: attempt boss parries below solo requirement; native server rules still apply." or "Team Deathblows: solo Parry requirement restored.")
+    refresh()
+end)
+connect(backgroundBtn.Activated,function()
+    discoverCallbacks()
+    if not backgroundParry and not (directParryDown and directParryUp) then message("Background input unavailable: original block callbacks not exposed by host.");return end
+    backgroundParry=not backgroundParry;refresh()
+end)
+connect(ignorePlayersBtn.Activated,function() ignorePlayers=not ignorePlayers;refresh() end)
+connect(ignoreAlliesBtn.Activated,function() ignoreAllies=not ignoreAllies;refresh() end)
+connect(feintBtn.Activated,function()
+    if not feintState.enabled then discoverCallbacks() end
+    feintState.enabled=not feintState.enabled;refresh()
+    if feintState.enabled and not feintState.read(os.clock()) then message("Auto Feint: controller state unavailable in this environment.") end
+end)
+connect(clashBtn.Activated,function()
+    if not autoClash and not clashMouse.init() then
+        warn("[Rin Clash] Left mouse input unavailable in this environment.");return
+    end
+    autoClash=not autoClash
+    if autoClash then print("[Rin Clash] Enabled: "..clashMouse.mode) else clashMouse.release() end
+    refresh()
+end)
+connect(UIS.InputBegan,function(input,processed)
+    if autoClash and input.UserInputType==Enum.UserInputType.MouseButton1 and (clashMouse.held or (clashMouse.sentAt and os.clock()-clashMouse.sentAt<.05)) then
+        print("[Rin Clash] Mouse InputBegan; gameProcessed="..tostring(processed))
+    end
+end)
+connect(gatherBtn.Activated,function() discoverCallbacks();if not autoGather and not directGather and not sendKey then message("Gather input unavailable in this environment.");return end;autoGather=autoResourceActive or not autoGather;refresh() end)
+connect(player:GetAttributeChangedSignal("Trait"),refresh)
+connect(UIS.WindowFocusReleased,function() focus=false;clashMouse.release();capture=nil;for which in pairs(binds) do releaseHold(which) end;paintBindings();releaseKeys();if not backgroundParry and not (sprintState.fightActive and sprintState.fightActive()) then table.clear(pending) end end)
+connect(UIS.WindowFocused,function() focus=true;if autoParry or autoDodge then message("Watching NPC attacks") end end)
+connect(player.CharacterAdded,function() clashMouse.release();table.clear(pending);table.clear(lastTell);clashSchedule=nil;gatherBeat=nil;clearPreviews();releaseKeys() end)
+local function getRoot()
+    local c=player.Character
+    local h=c and c:FindFirstChildOfClass("Humanoid")
+    if not h or h.Health<=0 then return nil end
+    return c:FindFirstChild("HumanoidRootPart")
+end
+local function capacity()
+    -- Match the Patch 3.2 character sheet: trained Parry + gear (including
+    -- shields), then the trait modifier. Never assume the legacy 1/2 rule.
+    local base=player:GetAttribute("Parry")
+    local gear=player:GetAttribute("GearParry")
+    if type(base)~="number" or base~=base or base<0 or base==math.huge then return 0 end
+    if gear==nil then gear=0 end
+    if type(gear)~="number" or gear~=gear or math.abs(gear)==math.huge then return 0 end
+    if not parryProgression or type(parryProgression.parryOf)~="function" then return 0 end
+    local ok,total=pcall(parryProgression.parryOf,base,gear,player:GetAttribute("Trait"))
+    if not ok or type(total)~="number" or total~=total or total<0 or total==math.huge then return 0 end
+    return math.floor(total)
+end
+local function attackOf(handle,id)
+    if typeof(handle)~="Instance" or type(id)~="string" then return nil end
+    local model=mobState.resolve(handle)
+    local replicated=mobState.handleOf(handle)
+    local mobId=handle:GetAttribute("MobId") or (replicated and replicated:GetAttribute("MobId")) or (model and model:GetAttribute("MobId"))
+    local mob=data[mobId]
+    if not mob then return nil end
+    local boss=mob.boss
+    local phase=boss and boss.finalPhase and boss.finalPhase.attacks or mob.phase and mob.phase.attacks
+    local flood=boss and boss.flood and boss.flood.attacks
+    local function find(list)
+        for _,a in pairs(list or {}) do if type(a)=="table" and a.id==id then return a end end
+    end
+    if handle:GetAttribute("FinalPhase")==true or (replicated and replicated:GetAttribute("FinalPhase")==true) or (model and model:GetAttribute("FinalPhase")==true) then return find(phase) or find(mob.attacks) or find(flood),mob end
+    return find(mob.attacks) or find(phase) or find(flood),mob
+end
+-- This only relaxes the hub's optional solo-capacity filter. It does not
+-- change stats, cooldowns, native inputs, or the server's team calculation.
+function feintState.deathblowEligible(need,isBoss)
+    return not need or need<=capacity() or (isBoss==true and feintState.teamDeathblows)
+end
+function feintState.isBoss(handle,mob)
+    if mob and mob.boss~=nil then return true end
+    if typeof(handle)~="Instance" then return false end
+    if handle:GetAttribute("Boss")==true then return true end
+    local model=mobState.resolve(handle)
+    return model~=nil and model:GetAttribute("Boss")==true
+end
+local function classification(a,tell,area,isBoss)
+    if not a then return nil end
+    if a.feint or a.id=="BlightBrand" then return nil end
+    local need=tonumber(a.deathblow)
+    if need and need>0 then
+        if not feintState.deathblowEligible(need,isBoss) then return "manual",need end
+        if a.parryable==false or a.unparryable==true or a.noAutoParry then return "manual",need end
+        return "parry",need
+    end
+    if a.deathblow or tell=="deathblow" then return "manual" end
+    -- An unblockable guard warning is not a prohibition on parrying.
+    if a.parryable==false or a.unparryable==true then return "dodge" end
+    if a.noAutoParry and a.id~="SwordTempest" then return nil end
+    if a.id=="SwordTempest" and area then return "parry" end
+    -- Do not guess projectile or complex multi-hit impact timing from a generic windup.
+    if a.kind=="melee" or a.kind=="charge" or area then return "parry" end
+    return nil
+end
+-- Predict only shapes supported by the exported client data. The server's
+-- actual collision volume, facing at impact, and terrain rules can differ.
+-- One geometry function drives both visualization and the defensive gate.
+local function positive(n)
+    return type(n)=="number" and n>0 and n<math.huge and n or nil
+end
+-- Raw replicated pose avoids the 160 ms presentation interpolation in MobState.
+local function rawPose(handle)
+    local h=handle:IsA("CFrameValue") and handle or mobState.handleOf(handle)
+    if h and h:IsA("CFrameValue") then return h.Value end
+    if handle:IsA("Model") and Players:GetPlayerFromCharacter(handle) then
+        local root=handle:FindFirstChild("HumanoidRootPart")
+        if root then return root.CFrame end
+    end
+    return mobState.cframeOf(handle)
+end
+local function flatPose(cf)
+    if typeof(cf)~="CFrame" then return nil end
+    local look=Vector3.new(cf.LookVector.X,0,cf.LookVector.Z)
+    if look.Magnitude<.001 then return nil end
+    return CFrame.lookAt(cf.Position,cf.Position+look.Unit)
+end
+local function bodyHalf(e)
+    local h=e.handle:IsA("CFrameValue") and e.handle or mobState.handleOf(e.handle)
+    local size=h and h:GetAttribute("Size")
+    return typeof(size)=="Vector3" and math.clamp(size.Z/2,.5,8) or 1.5
+end
+-- Boss roots can be many studs above the floor (Illfang hipHeight = 12.6).
+-- Match the game's own scaled root-height convention; place ground strikes
+-- above the feet, not in the air at the boss's torso. Preserve regular mobs.
+local function bossStrikePose(e, pose, height)
+    if not pose then return pose end
+    local mob=e.bossData or e.mobData
+    if not mob then return pose end
+    local hip=tonumber(mob.hipHeight)
+    -- Tall ordinary mobs also have elevated roots; their melee attacks hit the floor.
+    if not e.bossData and (not hip or hip<3.5) then return pose end
+    if not hip or hip<=0 then return pose end
+    local model=mobState.resolve(e.handle)
+    local part=model and (model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart)
+    if part and part:IsA("BasePart") then
+        -- Retain the measured offset if the drawn model disappears during a warning.
+        e.bossRootHeight=hip+part.Size.Y*.5
+    end
+    local rootHeight=e.bossRootHeight
+    if not rootHeight and e.bossData and e.bossData.id=="TheIndolentTreent" then
+        local h=mobState.handleOf(e.handle) or e.handle
+        local size=h:GetAttribute("Size")
+        if typeof(size)=="Vector3" and size.Y>0 then rootHeight=hip+math.clamp(size.Y*.5,.5,12) end
+    end
+    if not rootHeight and not e.bossData then rootHeight=hip+1 end
+    if not rootHeight then return nil end
+    return pose*CFrame.new(0,height*.5-rootHeight,0)
+end
+-- The same curved path the native ThrownRing visual uses, sampled separately
+-- for each outbound/return leg. No defense from generic windup alone.
+function sprintState.ringPosition(e,when)
+    local r=e.ringProjectile
+    if not r or not sprintState.throwPath or type(sprintState.throwPath.at)~="function" then return nil end
+    return sprintState.throwPath.at(r.origin,r.destination,r.side,r.bend,math.clamp((when-r.start)/r.travel,0,2))
+end
+function sprintState.ringContact(e,root,now)
+    local r=e.ringProjectile
+    if not r then return nil end
+    local from=math.max(r.start+r.leg*r.travel,now-.025)
+    local finish=r.start+(r.leg+1)*r.travel
+    if from>finish then return nil end
+    local pad=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+    local steps=math.max(1,math.ceil((finish-from)/.01))
+    for i=0,steps do
+        local at=from+(finish-from)*i/steps
+        local pos=sprintState.ringPosition(e,at)
+        if pos then
+            local d=root.Position-pos
+            if d.X*d.X+d.Z*d.Z<=(r.radius+pad)^2 and math.abs(d.Y)<=r.top*.5+root.Size.Y*.5+0.5 then
+                return at
+            end
+        end
+    end
+    return nil
+end
+local function geometry(e, useRaw)
+    if e.pulseRing then return nil end -- native ring FX is the visual reference
+    if e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true) then return nil end
+    if e.ringProjectile then
+        local r=e.ringProjectile
+        local now=os.clock()
+        if now<r.start+r.leg*r.travel or now>r.start+(r.leg+1)*r.travel then return nil end
+        local pos=sprintState.ringPosition(e,now)
+        if not pos then return nil end
+        return "cylinder",CFrame.new(pos),Vector3.new(r.radius*2,r.top,r.radius*2)
+    end
+    if e.skewer or e.tempestRadial then
+        local pose=flatPose(rawPose(e.handle))
+        if not pose then return nil end
+        local height=e.attack.top or 14
+        local base=bossStrikePose(e,pose,height)
+        if not base then return nil end
+        return "cylinder",base,Vector3.new(e.radius*2,height,e.radius*2)
+    end
+    if e.special then
+        local pose=flatPose(rawPose(e.handle))
+        if not pose then return nil end
+        local a=e.attack
+        if e.special=="roll" then
+            local r=a.roll
+            local base=bossStrikePose(e,pose,r.top)
+            if not base then return nil end
+            return "box",base*CFrame.new((r.from+r.to)/2,0,0),Vector3.new(r.to-r.from,r.top,r.depth)
+        end
+        local r=e.special=="whirl" and a.whirl or a.snore
+        local base=bossStrikePose(e,pose,r.top)
+        if not base then return nil end
+        local radius=e.radius or r.radius
+        return "cylinder",base,Vector3.new(radius*2,r.top,radius*2)
+    end
+    if e.center then
+        local center=e.center
+        if e.handle and e.follow then
+            local pose=useRaw and rawPose(e.handle) or mobState.cframeOf(e.handle)
+            if typeof(pose)=="CFrame" then
+                local p=pose*e.follow
+                center=Vector3.new(p.X,center.Y,p.Z)
+            end
+        end
+        local r=positive(e.radius)
+        if not r then return nil end
+        if e.sphere then return "sphere",CFrame.new(center),Vector3.new(r*2,r*2,r*2) end
+        return "cylinder",CFrame.new(center),Vector3.new(r*2,positive(cfg.HitboxHeight) or 7,r*2)
+    end
+    if e.neriusLunge then
+        local v=e.neriusLunge
+        local length=v.length+v.front+v.back
+        return "box",v.pose*CFrame.new(0,0,-(length/2-v.back)),Vector3.new(v.width,v.top,length)
+    end
+    local a=e.attack
+    if not e.handle or not a or a.anyFacing then return nil end
+    local cf=flatPose(useRaw and rawPose(e.handle) or mobState.cframeOf(e.handle))
+    if not cf then return nil end
+    local width=positive(a.width)
+    local height=positive(a.top) or positive(cfg.HitboxHeight) or 7
+    if not width then return nil end
+    if e.charge then
+        local speed,duration=positive(a.speed),positive(e.duration)
+        if not speed or not duration then return nil end
+        local origin=bossStrikePose(e,e.chargeOrigin or cf,height)
+        if not origin then return nil end
+        local length=speed*duration
+        local half=bodyHalf(e)
+        return "box",origin*CFrame.new(0,0,-length/2),Vector3.new(width,height,length+2*half)
+    end
+    local reach=positive(a.range)
+    if a.kind~="melee" or not reach then return nil end
+    cf=bossStrikePose(e,cf,height)
+    if not cf then return nil end
+    -- Some boss strikes (e.g. AxeChop) are offset to the left.
+    local left=e.bossData and (tonumber(a.left) or 0) or 0
+    return "box",cf*CFrame.new(-left,0,-reach/2),Vector3.new(width,height,reach)
+end
+-- Include the player's root volume rather than only its center. For melee,
+-- do not count a character whose center is behind the attacking monster.
+local function inside(shape,cf,size,root,pos)
+    local q=cf:PointToObjectSpace(pos or root.Position)
+    local half=size/2
+    local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+    local y=math.clamp(root.Size.Y*.5,.5,2)
+    if shape=="sphere" then return q.Magnitude<=half.X+r end
+    if shape=="cylinder" then
+        return q.X*q.X+q.Z*q.Z<=(half.X+r)^2 and math.abs(q.Y)<=half.Y+y
+    end
+    return math.abs(q.X)<=half.X+r and math.abs(q.Y)<=half.Y+y and math.abs(q.Z)<=half.Z+r
+end
+-- Lobbed AoE attacks use the launch direction for Auto Fight facing.
+-- The client FX schedules the lob in the final min(lob.flight, duration)
+-- seconds of the AoE warning. Keep the impact deadline from that warning.
+function sprintState.markLob(e)
+    local flight=e.attack and e.attack.lob and positive(e.attack.lob.flight)
+    if not (e.center and flight) then return end
+    e.lobFlight=flight
+    e.launchAt=e.impact-flight
+end
+function sprintState.parrySource(e)
+    if not e then return nil end
+    if e.lobFlight and e.lobOrigin then return e.lobOrigin end
+    local pose=e.handle and e.handle.Parent and rawPose(e.handle)
+    return pose and pose.Position or nil
+end
+-- Directional parry checks the character's horizontal facing, not camera aim.
+-- Ordinary radial AoE circles remain exempt; lobbed AoE is directional in Auto Fight.
+local function facingForParry(e,root)
+    local fighting=sprintState.fightActive and sprintState.fightActive()
+    if e.tempestRadial or (e.center and not (fighting and e.lobFlight)) then return true end
+    if not e.handle or not e.handle.Parent then return false end
+    local pose=rawPose(e.handle)
+    if not pose then return false end
+    local point=(fighting and sprintState.parrySource(e)) or pose.Position
+    local delta=point-root.Position
+    local forward=root.CFrame.LookVector
+    local to=Vector3.new(delta.X,0,delta.Z)
+    local look=Vector3.new(forward.X,0,forward.Z)
+    if to.Magnitude<.15 then
+        -- An overlapping center is ambiguous: use the opposite of attack direction.
+        local v=pose.LookVector;to=Vector3.new(-v.X,0,-v.Z)
+    end
+    if to.Magnitude<.001 or look.Magnitude<.001 then return false end
+    return look.Unit:Dot(to.Unit)>=math.cos(math.rad(75))
+end
+local function threatened(e,root,action)
+    if e.pulseRing then
+        local r=e.pulseRing
+        local delta=root.Position-r.center
+        local distance=Vector3.new(delta.X,0,delta.Z).Magnitude
+        local serverNow=workspace:GetServerTimeNow()
+        local rad=(serverNow-r.starts)*r.speed
+        return distance<=r.reach+r.band and math.abs(delta.Y)<12
+            and rad<=distance+r.band/2+1 and e.impact>=os.clock()-.04
+    end
+    if e.ringProjectile then return sprintState.ringContact(e,root,os.clock())~=nil end
+    local shape,cf,size=geometry(e,true)
+    if not shape then return false end
+    if e.skewer or e.tempestRadial then return inside(shape,cf,size,root) end
+    if e.special then
+        if e.contact then return e.contact(e,root,os.clock())~=nil end
+        -- Snore is a ground-centered radial blast, not a frontal swing.
+        return inside(shape,cf,size,root)
+    end
+    if e.neriusLunge then
+        local v=e.neriusLunge
+        local q=v.pose:PointToObjectSpace(root.Position)
+        local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+        return -q.Z>=-v.back-r and -q.Z<=v.length+v.front+r and math.abs(q.X)<=v.width/2+r and math.abs(q.Y)<=v.top+root.Size.Y
+    end
+    if not e.center and not e.charge then
+        local origin=flatPose(rawPose(e.handle))
+        if not origin then return false end
+        -- The visible box is an estimate. Give forward melee strikes a small
+        -- detection-only cushion for movement/replication and root-size error.
+        -- Never extend behind the mob: teammates facing it can still fight safely.
+        local q=origin:PointToObjectSpace(root.Position)
+        local indolentSwat=e.bossData and e.bossData.id=="TheIndolentTreent" and e.name=="Swat"
+        local fighting=sprintState.fightActive and sprintState.fightActive()
+        local rearMargin=fighting and 2.5 or (indolentSwat and .75 or 0)
+        if q.Z>rearMargin then
+            if fighting and not e.bossData and math.abs(q.Y)<6 and Vector3.new(q.X,0,q.Z).Magnitude<=4.5 then return true end
+            return false
+        end
+        -- Use the same grounded/offset strike volume as the preview for
+        -- horizontal and vertical clearance; keep the forward-only gate.
+        local volumeQ=cf:PointToObjectSpace(root.Position)
+        local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+        local y=math.clamp(root.Size.Y*.5,.5,2)
+        -- Extra edge tolerance for parrying melee only; keep dodge and display thresholds unchanged.
+        local forwardBuffer=action=="parry" and 4.5 or 2.5
+        local sideBuffer=action=="parry" and 2.5 or 1.5
+        if fighting and not e.bossData then forwardBuffer=forwardBuffer+1;sideBuffer=sideBuffer+1 end
+        local heightBuffer=indolentSwat and 2.5 or 1.0
+        return -q.Z<=size.Z+r+forwardBuffer
+            and math.abs(volumeQ.X)<=size.X*.5+r+sideBuffer
+            and math.abs(volumeQ.Y)<=size.Y*.5+y+heightBuffer
+    end
+    if e.center and not e.sphere then
+        if e.groundY then
+            -- Match the ground-projected circle rather than the elevated event origin.
+            local delta=root.Position-Vector3.new(cf.Position.X,e.groundY,cf.Position.Z)
+            local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+            return delta.X*delta.X+delta.Z*delta.Z<=(size.X*.5+r+.75)^2
+                and delta.Y>=-3 and delta.Y<=math.max(8,root.Size.Y*.5+6)
+        end
+        -- Circular floor telegraphs are planar. Allow modest vertical tolerance
+        -- for root height above the floor but don't defend across floors.
+        local q=cf:PointToObjectSpace(root.Position)
+        local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+        return q.X*q.X+q.Z*q.Z<=(size.X*.5+r+.5)^2 and math.abs(q.Y)<=size.Y*.5+root.Size.Y*.5+2
+    end
+    return inside(shape,cf,size,root)
+end
+-- Charge timing is based on estimated first contact along the dash, not
+-- simply the windup end. Refresh against the player's current position.
+local function chargeContact(e,root,now)
+    if e.ringProjectile then return sprintState.ringContact(e,root,now) end
+    if e.special and e.contact then return e.contact(e,root,now) end
+    if not threatened(e,root) then return nil end
+    if e.neriusLunge then
+        local v=e.neriusLunge
+        local forward=-v.pose:PointToObjectSpace(root.Position).Z
+        local r=math.clamp(root.Size.Z*.5,.5,1.5)
+        -- First possible contact of the announced dash and blade footprint.
+        -- Client geometry is an estimate; server contact may differ.
+        local entry=math.clamp((forward-v.front-r)/v.length,0,1)*e.duration
+        local exit=math.clamp((forward+v.back+r)/v.length,0,1)*e.duration
+        if now>e.impact+exit+.035 then return nil end
+        return e.impact+entry
+    end
+    local origin=e.chargeOrigin or flatPose(rawPose(e.handle))
+    if not origin then return nil end
+    local speed=positive(e.attack.speed)
+    if not speed then return nil end
+    local q=origin:PointToObjectSpace(root.Position)
+    local half=bodyHalf(e)+math.clamp(root.Size.Z/2,.5,1.5)
+    local forward=-q.Z
+    if forward< -half or forward>speed*e.duration+half then return nil end
+    local entry=math.clamp((forward-half)/speed,0,e.duration)
+    local exit=math.clamp((forward+half)/speed,0,e.duration)
+    local at=e.impact+entry
+    -- If player steps into a still-active charge, allow contact until its body passes.
+    if now>e.impact+exit+.04 then return nil end
+    return at
+end
+local function removePreview(i)
+    local e=previews[i]
+    if e.part then e.part:Destroy();e.part=nil end
+    table.remove(previews,i)
+end
+local function addPreview(e)
+    if #previews>=96 then removePreview(1) end
+    table.insert(previews,e)
+end
+-- This is a display-only filter. Do not change queued defensive actions.
+local HITBOX_DISPLAY_DISTANCE = 40
+local function renderPreview(e,root)
+    -- Keep optional attack previews visible in boss encounters.
+    if not showHitboxes or not root or e.other then
+        if e.part then e.part:Destroy();e.part=nil end
+        return
+    end
+    local pose=e.handle and e.handle.Parent and rawPose(e.handle)
+    local nearby=typeof(pose)=="CFrame" and (pose.Position-root.Position).Magnitude<=HITBOX_DISPLAY_DISTANCE
+    -- Preserve warnings from distant attackers if their attack actually reaches us.
+    if not nearby and not threatened(e,root) then
+        if e.part then e.part:Destroy();e.part=nil end
+        return
+    end
+    local shape,cf,size=geometry(e,true)
+    if not shape then
+        if e.part then e.part:Destroy();e.part=nil end
+        return
+    end
+    if not hitboxFolder or not hitboxFolder.Parent then
+        hitboxFolder=new("Folder",workspace,{Name="KittyAttackPreviews"})
+    end
+    if not e.part or not e.part.Parent then
+        e.part=new("Part",hitboxFolder,{Name="Estimated_"..tostring(e.name or "Attack"),Anchored=true,CanCollide=false,CanTouch=false,CanQuery=false,CastShadow=false,Material=Enum.Material.SmoothPlastic,Transparency=.80})
+    end
+    local p=e.part
+    local inDanger=root and threatened(e,root)
+    local purple=e.need or e.tell=="deathblow"
+    -- Visual styling only; geometry and defense timing are unchanged.
+    local fill=purple and Color3.fromRGB(222,184,255) or Color3.fromRGB(255,48,48)
+    local outline=purple and Color3.fromRGB(174,79,255) or Color3.fromRGB(235,42,58)
+    p.Color=fill
+    p.Transparency=purple and (inDanger and .72 or .82) or (inDanger and .95 or .97)
+    local edge=p:FindFirstChild("AttackOutline")
+    if not edge then
+        edge=new("SelectionBox",p,{Name="AttackOutline",Adornee=p,LineThickness=.035,SurfaceTransparency=1})
+    end
+    edge.Color3=outline
+    edge.Visible=shape~="cylinder" and shape~="sphere"
+    -- Curved volumes use a silhouette outline rather than a rectangular cage.
+    local curved=p:FindFirstChild("CurvedOutline")
+    if not curved then
+        curved=new("Highlight",p,{Name="CurvedOutline",Adornee=p,FillTransparency=1,OutlineTransparency=.08,DepthMode=Enum.HighlightDepthMode.Occluded})
+    end
+    curved.OutlineColor=outline
+    curved.Enabled=not edge.Visible
+    if shape=="cylinder" then
+        p.Shape=Enum.PartType.Cylinder;p.Size=Vector3.new(size.Y,size.X,size.Z);p.CFrame=cf*CFrame.Angles(0,0,math.pi/2)
+    else
+        p.Shape=shape=="sphere" and Enum.PartType.Ball or Enum.PartType.Block;p.Size=size;p.CFrame=cf
+    end
+end
+local lastParry,lastDodge,lastAction=-math.huge,-math.huge,-math.huge
+connect(player.CharacterAdded,function() lastParry,lastDodge,lastAction=-math.huge,-math.huge,-math.huge end)
+-- Adaptive timing: Roblox documents GetNetworkPing as round-trip seconds.
+-- Telegraph deadlines are receipt-relative, so estimate both network legs.
+-- This is a heuristic: the exact server hit timestamp is not exposed here.
+local smoothedPing, jitter, frameTime = nil, 0, 1/60
+local sampleAt, lastGoodPing = -math.huge, -math.huge
+local function updatePing(now, dt)
+    if type(dt)=="number" and dt>0 then
+        frameTime=frameTime+0.12*(math.clamp(dt,1/240,0.10)-frameTime)
+    end
+    if now-sampleAt<0.25 then return end
+    sampleAt=now
+    local ok,value=pcall(function() return player:GetNetworkPing() end)
+    if ok and type(value)=="number" and value==value and value>=0 and value<math.huge then
+        value=math.clamp(value,0,1)
+        if smoothedPing==nil or now-lastGoodPing>3 then
+            smoothedPing=value; jitter=0
+        else
+            local delta=value-smoothedPing
+            jitter=jitter+0.2*(math.abs(delta)-jitter)
+            -- Respond quickly to rising latency, relax more slowly on recovery.
+            smoothedPing=smoothedPing+(delta>0 and 0.5 or 0.2)*delta
+        end
+        lastGoodPing=now
+    end
+end
+local function leadFor(action,area)
+    local window=action=="parry" and cfg.Block.parryWindow or cfg.Dodge.perfectWindow
+    window=math.max(0.02,tonumber(window) or 0.12)
+    local fresh=smoothedPing~=nil and os.clock()-lastGoodPing<=3
+    local ping=fresh and smoothedPing or 0
+    -- Aim near the middle of the defensive window. Bound the added
+    -- jitter/frame cushion so it cannot consume the entire window.
+    local margin=math.min(window*0.20,frameTime+math.min(fresh and jitter*0.5 or 0,0.025))
+    if area and action=="parry" then
+        -- Circle expiry is the impact deadline, not the beginning of its windup.
+        -- Aim closer to impact than melee, retaining RTT/frame compensation.
+        return math.clamp(ping+window*0.30+margin,0.015,1.25)
+    end
+    return math.clamp(ping+window*0.5+margin,0.015,1.25)
+end
+function sprintState.fightBackground()
+    return not focus and sprintState.fightActive and sprintState.fightActive()
+        and directParryDown and directParryUp and directDodge
+end
+function sprintState.combatFocus() return focus or sprintState.fightBackground() end
+function sprintState.nativeAttackReady()
+    return type(directAttackDown)=="function" and type(directAttackUp)=="function"
+end
+function sprintState.attackInput()
+    if not sprintState.nativeAttackReady() then return false,"Native attack unavailable (mouse injection disabled)" end
+    local ok,err=pcall(directAttackDown)
+    local released,releaseErr=pcall(directAttackUp)
+    return ok and released,err or releaseErr
+end
+local function tap(key)
+    if (sprintState.fightActive and sprintState.fightActive()) or not focus or not sendKey then
+        if key==parryKey and (focus or backgroundParry or sprintState.fightBackground()) and directParryDown and directParryUp and not activeKeys[key] then
+            local ok=pcall(directParryDown)
+            if not ok then message("Controller parry input failed");return false end
+            activeKeys[key]=true;directHeld[key]=true
+            task.delay(.045,function() if activeKeys[key] and directHeld[key] then pcall(directParryUp);activeKeys[key]=nil;directHeld[key]=nil end end)
+            return true
+        elseif sprintState.combatFocus() and key==dodgeKey and directDodge then return pcall(directDodge) end
+        return false
+    end
+    if activeKeys[key] or UIS:IsKeyDown(key) then return false end
+    local ok,err=pcall(sendKey,key,true)
+    if not ok then message("Input failed: "..tostring(err));autoParry=false;autoDodge=false;refresh();return false end
+    activeKeys[key]=true
+    task.delay(.045,function()
+        if activeKeys[key] and not directHeld[key] then
+            pcall(sendKey,key,false);activeKeys[key]=nil
+        end
+    end)
+    return true
+end
+local function clearFor(handle)
+    local model=mobState.resolve(handle)
+    local function same(e)
+        return not e.ringProjectile and (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model))
+    end
+    for i=#pending,1,-1 do if same(pending[i]) then table.remove(pending,i) end end
+    for i=#previews,1,-1 do if same(previews[i]) then removePreview(i) end end
+end
+-- Keep classification immutable; weapon state can change during a windup.
+local function weaponAway()
+    local c=player.Character
+    return not c or c:GetAttribute("Sheathed")==true or typeof(player:GetAttribute("WeaponId"))~="string"
+end
+local function canQueue(e)
+    if e.name=="BlightBrand" or (e.attack and e.attack.id=="BlightBrand") then return false end
+    if sprintState.friendlyNPC(e.handle) then return false end
+    if sprintState.fightActive and sprintState.fightActive() and not e.other and e.handle
+        and (e.center or e.action=="manual") then return true end
+    if e.action=="parry" then
+        return (sprintState.combatFocus() and (autoParry or autoDodge)) or (backgroundParry and autoParry)
+    end
+    return e.action=="dodge" and autoDodge and sprintState.combatFocus()
+end
+function feintState.readyAt(action,native)
+    local v=native and (action=="parry" and native.parryAt or action=="dodge" and native.dodgeAt)
+    if type(v)=="number" then return v end
+    return action=="parry" and lastParry+cfg.Block.parryCooldown or lastDodge+cfg.Dodge.cooldown
+end
+local function effectiveAction(e,away,root)
+    if e.need and (away or not feintState.deathblowEligible(e.need,e.deathblowBoss)) then return nil end
+    -- Shrinking circles are impact warnings, not automatic dodge instructions.
+    -- A guard-unblockable attack may still be parryable. Preserve its parry
+    -- when the native cooldown permits, even before defensive facing locks.
+    if e.action=="parry" and e.center and not away and autoParry and sprintState.combatFocus()
+        and not (e.attack and (e.attack.parryable==false or e.attack.unparryable==true or (e.attack.noAutoParry and e.attack.id~="SwordTempest"))) then
+        local now=os.clock()
+        local native=feintState.defense(now)
+        local ready=feintState.readyAt("parry",native)
+        if ready<=math.max(now,e.impact-leadFor("parry",true)*.5) then return "parry" end
+    end
+    -- Deathblow lunge is not a normal dodge if parry is unavailable.
+    if e.neriusLunge and away then return nil end
+    if e.action=="parry" then
+        local nerius=e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")
+        local indolent=e.bossData and e.bossData.id=="TheIndolentTreent"
+        if (nerius or indolent) and not e.need and not e.neriusLunge and e.attack and (not e.attack.noAutoParry or e.attack.id=="SwordTempest") and not e.attack.noAutoDodge and sprintState.combatFocus() and autoDodge and not e.charge then
+            local native=feintState.defense(os.clock())
+            local ready=nerius and feintState.readyAt("parry",native) or lastParry+(tonumber(cfg.Block.parryCooldown) or 1.2)
+            local area=e.center~=nil
+            local parryLead=leadFor("parry",area)
+            local dodgeLead=leadFor("dodge",area)
+            local now=os.clock()
+            local dodgeReady=nerius and feintState.readyAt("dodge",native) or lastDodge+(tonumber(cfg.Dodge.cooldown) or 1)
+            local parryUnavailable=not autoParry or (root and not facingForParry(e,root))
+            -- Select the fallback early enough for the native feint/recovery path.
+            -- Keep a currently viable parry as the preferred response.
+            if dodgeReady<=e.impact-dodgeLead+.035 and (parryUnavailable or ready>e.impact-parryLead*.5) then
+                if now>=e.impact-dodgeLead-math.max(.14,frameTime*2)-cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) then return "dodge" end
+            end
+        end
+        -- Only the Auto Fight coordinator opts into this ordinary dodge fallback.
+        -- Never dodge a deathblow, a required-capacity hit, or a no-dodge attack.
+        if sprintState.fightActive and sprintState.fightActive() and sprintState.combatFocus() and autoDodge
+            and not away and not e.need and not e.neriusLunge and not (e.attack and e.attack.noAutoDodge) then
+            local now=os.clock()
+            local dt=e.impact-now
+            local parryLead=leadFor("parry",e.center~=nil)
+            local dodgeLead=leadFor("dodge",e.center~=nil)
+            local native=feintState.defense(now)
+            local parryReady=feintState.readyAt("parry",native)
+            local dodgeReady=feintState.readyAt("dodge",native)
+            if dt<=math.max(parryLead,dodgeLead)+.30 and parryReady>e.impact-parryLead*.5
+                and dodgeReady<=e.impact-dodgeLead+.035 then return "dodge" end
+        end
+        if away then
+            -- Respect the independent Auto Dodge toggle and existing focus policy.
+            if sprintState.combatFocus() and autoDodge then return "dodge" end
+        elseif not autoParry and (nerius or indolent) and not e.need and sprintState.combatFocus() and autoDodge then
+            return "dodge"
+        elseif autoParry and (sprintState.combatFocus() or backgroundParry) then
+            -- Indolent only: if both defenses are enabled, avoid wasting a
+            -- directional parry when facing away. Never substitute for Deathblow.
+            if root and not e.need and sprintState.combatFocus() and autoDodge and e.bossData and e.bossData.id=="TheIndolentTreent" and not facingForParry(e,root) then return "dodge" end
+            return "parry"
+        end
+    elseif e.action=="dodge" and sprintState.combatFocus() and autoDodge then
+        return "dodge"
+    end
+    return nil
+end
+local function queue(e)
+    if sprintState.friendlyNPC(e.handle) then return end
+    if e.need and e.deathblowBoss==nil then
+        e.deathblowBoss=feintState.isBoss(e.handle,e.bossData or e.mobData)
+    end
+    addPreview(e)
+    if not canQueue(e) then return end
+    if #pending>=64 then table.remove(pending,1) end
+    table.insert(pending,e)
+end
+startup.stage="Initializing boss guidance"
+-- Nerius: separate manual hazard guidance. No blind defense or auto-jump for
+-- server mechanics whose collision rules are absent from the client export.
+local neriusGuide={rings={},alertUntil=0,priority=0}
+;(function(g)
+    local card=new("Frame",gui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,86),Size=UDim2.fromOffset(320,66),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Visible=false,ZIndex=60})
+    round(card,12);local rim=stroke(card,COLORS.accentStroke);rim.Thickness=1.5
+    local bar=new("Frame",card,{Position=UDim2.fromOffset(9,11),Size=UDim2.fromOffset(3,44),BackgroundColor3=COLORS.white,BorderSizePixel=0,ZIndex=61});round(bar,2)
+    local kicker=label(card,"NERIUS / DEFENSE",22,5,278,18,10,true,COLORS.dim);kicker.ZIndex=61
+    local title=label(card,"",22,22,285,23,16,true,COLORS.white);title.ZIndex=61
+    local detail=label(card,"",22,44,285,17,11,false,COLORS.text);detail.ZIndex=61
+    title.TextWrapped=false;detail.TextWrapped=false
+    -- Combat events can arrive for encounters elsewhere in the same server.
+    -- BossClient uses the local player's BossFight attribute as the mob ID.
+    -- Only enable this encounter-specific guide for the local participant.
+    local function inEncounter()
+        return player:GetAttribute("BossFight")=="NeriusTheEvilTreant" and getRoot()~=nil
+    end
+    local function reset()
+        table.clear(g.rings);g.vine=nil;g.alertUntil=0;g.priority=0;card.Visible=false
+    end
+    local function isNerius(handle)
+        if not inEncounter() or typeof(handle)~="Instance" or not handle.Parent or handle:GetAttribute("Dead")==true then return false end
+        local _,mob=attackOf(handle,"SwordLunge")
+        return mob~=nil and mob.id=="NeriusTheEvilTreant"
+    end
+    g.isNerius=isNerius
+    function g.alert(text,why,seconds,priority)
+        if not inEncounter() or not (autoParry or autoDodge) then return end
+        local now=os.clock()
+        if now<g.alertUntil and priority<g.priority then return end
+        g.alertUntil=now+seconds;g.priority=priority
+        title.Text=text;detail.Text=why
+        local color=priority>=3 and Color3.fromRGB(255,165,115) or COLORS.white
+        bar.BackgroundColor3=color;rim.Color=color;title.TextColor3=color;card.Visible=true
+    end
+    local hints={
+        SwordLunge={"FACE BOSS / PARRY","Deathblow: 210 Parry target"},
+        SwordSkewer={"DODGE / MOVE AWAY","Unparryable grab - evade before impale"},
+        BlightBrand={"MOVE TO CLEAR GROUND","Purple veins cannot be parried"},
+        SwordTempest={"PARRY THE SEQUENCE","Consecutive strikes; dodge fallback"},
+        HeartbeatPulse={"PARRY EACH PULSE","Three expanding rings; dodge fallback"},
+        TwoHandSlam={"SLAM THEN SHOCKWAVE","Watch the impact and the ring"},
+        SwordWhirl={"WATCH THE WAVES","Reposition around the poison waves"},
+        SwordSpin={"SPIN THEN DETONATION","Move away from the follow-up band"},
+        Ensnare={"DODGE / KEEP MOVING","Vines cannot be parried"},
+        HeartwoodGrowth={"KEEP MOVING","Chasing ground hazard"},
+        RoofClimb={"WATCH THE FLOOR","Avoid roof attacks and landing zone"},
+        VineSpin={"ROTATING VINES","Face freely; prepare repeated parries"},
+        VineWalls={"WATCH THE WALLS","Stay in open space"},
+        LifeforceStalks={"HANDLE THE STALKS","Boss can heal"},
+    }
+    function g.tell(handle,id,windup)
+        if not isNerius(handle) then return end
+        local h=hints[id]
+        if h then g.alert(h[1],h[2],math.clamp(windup+1,1.2,4),2) end
+    end
+    function g.event(kind,...)
+        local handle=...
+        if not isNerius(handle) then return end
+        if kind=="VineSpin" then
+            -- Match the exported FX event: handle, center, initial angle,
+            -- server start, vine parameters, length, rotation direction.
+            local _,center,angle,starts,v,length,direction=...
+            if typeof(center)~="Vector3" or type(angle)~="number" or type(starts)~="number" or type(v)~="table" or not positive(length) then return end
+            if not (positive(v.count) and v.count<=12 and v.count%1==0 and positive(v.grow) and positive(v.spin) and positive(v.retract) and positive(v.start) and positive(v.accel) and positive(v.width) and positive(v.inner) and type(v.bend)=="number") then return end
+            if g.vine and g.vine.handle==handle and g.vine.starts==starts then return end
+            g.vine={handle=handle,center=center,angle=angle,starts=starts,v=v,length=length,dir=direction==-1 and -1 or 1,sent={}}
+            g.alert("ROTATING VINES","Accelerating sequence - keep weapon drawn",2,2)
+        elseif kind=="VineSpinEnd" then
+            if g.vine and g.vine.handle==handle then g.vine=nil end
+        elseif kind=="NeriusRing" then
+            local _,center,starts,speed,reach,band,_,_,style=...
+            if typeof(center)~="Vector3" or not positive(speed) or not positive(reach) or not positive(band) or type(starts)~="number" then return end
+            for _,r in ipairs(g.rings) do
+                if r.handle==handle and math.abs(r.starts-starts)<.015 and (r.center-center).Magnitude<.25 then return end
+            end
+            if #g.rings>=32 then table.remove(g.rings,1) end
+            table.insert(g.rings,{handle=handle,center=center,starts=starts,speed=speed,reach=reach,band=band,pulse=style=="pulse"})
+        elseif kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+            g.alert("WATCH THE GROUND","Moving hazard - use manual movement",2.5,2)
+        elseif kind=="NeriusLifeRing" then
+            g.alert("WATCH THE LIFE RINGS","Follow safe gaps; do not blindly parry",2.5,2)
+        end
+    end
+    -- Use the same angular acceleration and radius-dependent bend as NeriusFXClient.
+    -- This predicts center-line crossings, not authoritative server hitboxes.
+    function g.vineDefense(root,now,away,own)
+        local e=g.vine
+        if not e then return false end
+        local v=e.v
+        local serverNow=workspace:GetServerTimeNow()
+        if not isNerius(e.handle) or serverNow>e.starts+v.grow+v.spin then g.vine=nil;return false end
+        if not autoParry or away or (not sprintState.combatFocus() and not backgroundParry) then return false end
+        local lead=leadFor("parry",true)
+        if smoothedPing and now-lastGoodPing<=3 then lead=math.max(.02,lead-smoothedPing*.5) end
+        local p=root.Position-e.center
+        local vel=root.AssemblyLinearVelocity
+        local spacing=2*math.pi/v.count
+        local function phase(offset)
+            local elapsed=serverNow+offset-e.starts
+            if elapsed<v.grow or elapsed>v.grow+v.spin then return nil end
+            local x,z=p.X+vel.X*offset,p.Z+vel.Z*offset
+            local r=math.sqrt(x*x+z*z)
+            if r<v.inner or r>e.length or math.abs(p.Y+vel.Y*offset)>12 then return nil end
+            local t=elapsed-v.grow
+            local rate=v.start+v.accel*t
+            local angle=e.angle+e.dir*(v.start*t+v.accel*t*t/2-v.bend*rate*math.min(r/e.length,1)^2)
+            return e.dir*(math.atan2(x,z)-angle)/spacing, math.asin(math.min(.85,(v.width*.5)/r))/spacing
+        end
+        local a,edge=phase(0)
+        if not a then return false end
+        local crossing=nil
+        local previous=a
+        local previousEdge=edge
+        for i=1,math.ceil(math.min(lead+(own and own.fn and .17 or .10),.6)/.01) do
+            local offset=i*.01
+            local q,w=phase(offset)
+            if not q then break end
+            -- Unwrap atan2 across its branch cut before testing the next spoke.
+            local delta=q-previous
+            if delta~=delta or math.abs(delta)==math.huge then return false end
+            if delta>v.count/2 then q=q-v.count*math.ceil((delta-v.count/2)/v.count)
+            elseif delta< -v.count/2 then q=q+v.count*math.ceil((-delta-v.count/2)/v.count) end
+            local boundary,oldGap,newGap
+            if q<previous then
+                boundary=math.floor(previous-previousEdge)+w
+                oldGap=previous-(boundary-w+previousEdge);newGap=q-boundary
+            elseif q>previous then
+                boundary=math.ceil(previous+previousEdge)-w
+                oldGap=(boundary+w-previousEdge)-previous;newGap=boundary-q
+            end
+            if oldGap and oldGap>0 and newGap<=0 then
+                local eta=offset-.01+.01*oldGap/math.max(oldGap-newGap,1e-6)
+                local id=math.floor((serverNow+eta-e.starts)*20+.5)
+                crossing={eta=eta,id=id};break
+            end
+            previous=q;previousEdge=w
+        end
+        if not crossing then return false end
+        g.alert("VINES / PARRY",string.format("Next sweep: %.2f s",crossing.eta),.15,3)
+        local native=feintState.defense(now)
+        local ready=feintState.readyAt("parry",native)
+        if now-lastAction<.12 or ready>now+math.max(0,crossing.eta-lead) then return false end
+        if own and own.busy then
+            if own.fn and crossing.eta<=lead+.14 and now-feintState.attempt>.10 then
+                feintState.attempt=now
+                local ok,err=pcall(own.fn)
+                if not ok then message("Auto Feint failed: "..tostring(err)) end
+                return true
+            end
+            return false
+        end
+        if crossing.eta>lead or ready>now then return false end
+        -- Absolute crossing time deduplication tolerates small prediction changes.
+        local elapsed=math.max(0,serverNow+crossing.eta-e.starts-v.grow)
+        local spacingTime=spacing/math.max(v.start+v.accel*elapsed,.01)
+        local dedup=math.clamp(spacingTime*.42,.075,.18)
+        for id,at in pairs(e.sent) do
+            if at<serverNow-1 then e.sent[id]=nil
+            elseif math.abs(serverNow+crossing.eta-at)<dedup then return false end
+        end
+        if tap(parryKey) then
+            e.sent[crossing.id]=serverNow+crossing.eta
+            lastAction=now;lastParry=now
+            message("Parry: VineSpin")
+            return true
+        end
+        return false
+    end
+    connect(player.CharacterAdded,reset)
+    connect(player:GetAttributeChangedSignal("BossFight"),reset)
+    connect(Run.Heartbeat,function()
+        if not inEncounter() or not (autoParry or autoDodge) then reset();return end
+        local root=getRoot();if not root then reset();return end
+        local now=workspace:GetServerTimeNow()
+        local nextAt,nextPulse=nil,false
+        for i=#g.rings,1,-1 do
+            local r=g.rings[i]
+            local radius=(now-r.starts)*r.speed
+            if not r.handle.Parent or r.handle:GetAttribute("Dead")==true or radius>r.reach+r.band then table.remove(g.rings,i)
+            else
+                local delta=root.Position-r.center
+                local horizontal=Vector3.new(delta.X,0,delta.Z)
+                if horizontal.Magnitude<=r.reach+r.band and math.abs(delta.Y)<20 then
+                    local velocity=root.AssemblyLinearVelocity
+                    local radial=horizontal.Magnitude>.1 and velocity:Dot(horizontal.Unit) or 0
+                    local closing=r.speed-radial
+                    if closing>1 then
+                        local eta=(horizontal.Magnitude-radius-r.band/2-1)/closing
+                        local endEta=(horizontal.Magnitude-radius+r.band/2+1)/closing
+                        if eta<=.8 and endEta>=0 then
+                            if not nextAt or eta<nextAt then nextAt=eta;nextPulse=r.pulse end
+                            if r.pulse and eta>=-.035 then
+                                local impact=os.clock()+math.max(0,eta)
+                                if r.entry and not r.entry.attempt and not r.entry.dispatched and not r.entry.responded then
+                                    r.entry.impact=impact
+                                elseif not r.entry then
+                                    local a,mob=attackOf(r.handle,"HeartbeatPulse")
+                                    if a and mob then
+                                        local e={handle=r.handle,attack=a,bossData=mob,bossCircle=true,center=r.center,radius=r.reach,
+                                            action="parry",name="HeartbeatPulse",impact=impact,pulseRing=r,timestamped=true}
+                                        if canQueue(e) then r.entry=e;queue(e) end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if nextAt then
+            if nextPulse then
+                g.alert("PULSE / PARRY",string.format("Ring arrival: %.2f s / dodge fallback",math.max(0,nextAt)),.12,3)
+            else
+                g.alert(nextAt<=.22 and "JUMP NOW" or "SHOCKWAVE APPROACHING",string.format("Ring arrival: %.2f s  /  manual jump",math.max(0,nextAt)),.12,3)
+            end
+        elseif os.clock()>g.alertUntil then card.Visible=false;g.priority=0 end
+    end)
+end)(neriusGuide)
+local function indolentContact(entry,root,t)
+    if t>entry.impact+entry.duration+.035 or t<(entry.nextTry or -math.huge) then return nil end
+    local shape,cf,size=geometry(entry,true)
+    if not shape then return nil end
+    local from=math.max(t,entry.impact)
+    local untilTime=math.min(t+.65,entry.impact+entry.duration)
+    if from>untilTime then return nil end
+    local velocity=Vector3.zero
+    if type(mobState.velocityOf)=="function" then
+        local ok,v=pcall(mobState.velocityOf,entry.handle)
+        if ok and typeof(v)=="Vector3" then velocity=Vector3.new(v.X,0,v.Z) end
+    end
+    if entry.special=="roll" then
+        local pose=flatPose(rawPose(entry.handle))
+        if not pose then return nil end
+        -- Roll dust and footprint extend to the mob's right.
+        velocity=pose.LookVector*entry.attack.roll.speed
+    elseif velocity.Magnitude>entry.attack.whirl.speed*1.5 then
+        velocity=velocity.Unit*entry.attack.whirl.speed
+    end
+    local pv=root.AssemblyLinearVelocity
+    if pv.Magnitude>90 then pv=Vector3.zero end
+    local function hits(when)
+        local travel=math.max(0,when-math.max(t,entry.impact))
+        local pos=root.Position+pv*(when-t)-velocity*travel
+        return inside(shape,cf,size,root,pos)
+    end
+    local steps=math.max(1,math.ceil((untilTime-from)/.025))
+    for i=0,steps do
+        local when=from+(untilTime-from)*i/steps
+        if hits(when) then return when end
+    end
+    return nil
+end
+connect(event.OnClientEvent,function(kind,...)
+    if type(kind)=="string" and kind:sub(1,8)=="Indolent" then
+        local handle,start,arg3,arg4,arg5=...
+        if typeof(handle)~="Instance" then return end
+        local attackId=kind=="IndolentRoll" and "LogRoll" or (kind=="IndolentSnoreIn" or kind=="IndolentSnore") and "Snore" or "Whirl"
+        local a,mob=attackOf(handle,attackId)
+        if not a or not mob or mob.id~="TheIndolentTreent" then return end
+        local model=mobState.resolve(handle)
+        local function same(e,name)
+            return e.name==name and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
+        end
+        local function remove(name)
+            for i=#pending,1,-1 do if same(pending[i],name) then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if same(previews[i],name) then removePreview(i) end end
+        end
+        if kind=="IndolentThrow" then
+            if start==player.Character then message("Indolent Whirl: throw received; check defense timing") end
+            return
+        elseif kind=="IndolentWhirlEnd" or kind=="IndolentBurst" then
+            remove("Whirl")
+            if kind=="IndolentBurst" then
+                local root=getRoot();local pose=rawPose(handle)
+                if root and pose and (root.Position-pose.Position).Magnitude<70 then message("Indolent burst: move clear") end
+            end
+            return
+        elseif kind=="IndolentDeflect" then
+            -- The FX client extends the active whirl after deflections. Only a
+            -- local Hit confirmation resets the local parry cooldown below.
+            for _,list in ipairs({pending,previews}) do
+                for _,e in ipairs(list) do
+                    if same(e,"Whirl") and e.special=="whirl" then e.duration=math.max(e.duration,os.clock()-e.impact+(a.whirl.time or 8)) end
+                end
+            end
+            return
+        end
+        if not (autoParry or autoDodge or showHitboxes) then return end
+        if kind~="IndolentRoll" and kind~="IndolentWhirl" and kind~="IndolentSnoreIn" and kind~="IndolentSnore" then return end
+        if type(start)~="number" or not positive(arg3) then return end
+        local now=os.clock()
+        local at=now+start-workspace:GetServerTimeNow()
+        if kind=="IndolentSnoreIn" then at=at+arg3 end
+        if at>now+10 then return end
+        local mode=attackId=="LogRoll" and "roll" or attackId=="Whirl" and "whirl" or "snore"
+        local duration=mode=="snore" and 0 or math.min(arg3,15)
+        if at+duration<now-.06 then return end
+        -- The explicit blast event supersedes its intake estimate, without
+        -- firing a second dodge when the earlier warning already got a response.
+        for _,old in ipairs(previews) do
+            if same(old,attackId) then
+                if mode=="whirl" and old.special=="whirl" and old.provisional and math.abs(old.impact-at)<1 then
+                    old.impact=at;old.duration=duration;old.timestamped=true;old.provisional=false
+                    return
+                end
+                if mode=="snore" and old.responded and math.abs(old.impact-at)<.35 then return end
+                if old.special==mode and math.abs(old.impact-at)<.025 then return end
+            end
+        end
+        remove(attackId)
+        local key=(model and mobState.handleOf(model)) or mobState.handleOf(handle) or handle
+        lastTell[key]={attack=a,id=attackId,expires=at+duration+2}
+        local e={handle=handle,attack=a,bossData=mob,action=mode=="whirl" and "parry" or "dodge",name=attackId,special=mode,impact=at,duration=duration,charge=mode~="snore",timestamped=true}
+        if mode=="snore" then
+            e.radius=kind=="IndolentSnore" and math.clamp(arg3,1,60) or a.snore.radius
+            e.center=Vector3.zero -- radial parry/lead classification; geometry is dynamic above.
+        else
+            -- Short-horizon contact prediction from replicated pose and velocity.
+            -- The server's exact collision volume isn't included in the export.
+            e.contact=indolentContact
+            e.chargeStarted=true -- no generic charge-origin locking.
+        end
+        queue(e)
+        return
+    elseif kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+        neriusGuide.event(kind,...)
+    elseif kind=="LungeDash" then
+        local handle,from,to,serverStart,duration=...
+        if not neriusGuide.isNerius(handle) or typeof(from)~="Vector3" or typeof(to)~="Vector3" or type(serverStart)~="number" or not positive(duration) then return end
+        local a,mob=attackOf(handle,"SwordLunge")
+        if not a or a.kind~="lunge" or not a.lunge then return end
+        local action,need=classification(a,"deathblow",nil,true)
+        local d=Vector3.new(to.X-from.X,0,to.Z-from.Z)
+        if d.Magnitude<.1 or duration>2 then return end
+        if action~="parry" or weaponAway() then neriusGuide.alert("DEATHBLOW - MANUAL",string.format("Parry %d / %d; check weapon",capacity(),need or 210),1.5,3);return end
+        local start=os.clock()+serverStart-workspace:GetServerTimeNow()
+        if start+duration<os.clock()-.035 or start>os.clock()+5 then return end
+        for _,e in ipairs(pending) do if e.neriusLunge and e.handle==handle and math.abs(e.impact-start)<.05 then return end end
+        queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=true,tell="deathblow",name="SwordLunge",impact=start,duration=duration,charge=true,chargeStarted=true,chargeOrigin=CFrame.lookAt(from,from+d.Unit),bossData=mob,neriusLunge={pose=CFrame.lookAt(from,from+d.Unit),length=d.Magnitude,front=positive(a.lunge.blade) or 0,back=tonumber(a.lunge.back) or 0,width=positive(a.lunge.width) or 10,top=positive(a.lunge.top) or 12}})
+        neriusGuide.alert("FACE BOSS / PARRY","SwordLunge - timing estimated from dash",1.5,2)
+    elseif kind=="ClashStart" then
+        local attacker,target,duration,_,pinned,rings=...
+        if (attacker==player.Character or target==player.Character) and not pinned and type(rings)=="table" and type(rings.arcs)=="table" then
+            local arcs={}
+            local first=attacker==player.Character and (tonumber(rings.from) or 1) or 1
+            local expiry=workspace:GetServerTimeNow()+(tonumber(duration) or 5)+1
+            for i,arc in ipairs(rings.arcs) do
+                if type(arc)=="table" and type(arc[1])=="number" and type(arc[2])=="number" and type(arc[3])=="number" then
+                    arcs[#arcs+1]={pass=arc[1],half=arc[2],width=arc[3]}
+                    expiry=math.max(expiry,arc[1]+arc[2]+.25)
+                end
+            end
+            if #arcs>0 and not (clashSchedule and combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then
+                clashRingState=nil
+                clashSchedule={arcs=arcs,from=first,start=tonumber(rings.start) or workspace:GetServerTimeNow(),untilTime=expiry,marks={},sent={},target=target,attacker=attacker}
+            end
+        end
+        return
+    elseif kind=="ClashMark" then
+        local owner,who,index,success=...
+        local c=clashSchedule
+        if c and (owner==c.target or owner==c.attacker) and who==player.Character and type(index)=="number" then
+            c.marks[index]=success==true
+            if autoClash then print(string.format("[Rin Clash] Server mark %d: %s",index,success==true and "HIT" or "MISS")) end
+        end
+        return
+    elseif kind=="ClashEnd" then
+        local attacker,others=...
+        if attacker==player.Character or (type(others)=="table" and table.find(others,player.Character)) or (clashSchedule and (attacker==clashSchedule.attacker or attacker==clashSchedule.target)) then clashSchedule=nil;clashMouse.release() end
+        return
+    end
+    if not (autoParry or autoDodge or showHitboxes) then return end
+    if kind=="Action" then
+        local model,mode,id,weaponType,timingType=...
+        if typeof(model)~="Instance" or not model:IsA("Model") or model==player.Character then return end
+        local other=Players:GetPlayerFromCharacter(model)
+        local fighter=not other and model:GetAttribute("Fighter")~=nil
+        if other then if not enemyAllowed(other) then return end
+        elseif not fighter then return
+        elseif sprintState.friendlyNPC(model) then clearFor(model);return end
+        local move
+        if mode=="Combo" then
+            local ok,list
+            if fighter and type(timingType)=="string" and type(cfg.comboTimedAs)=="function" then
+                ok,list=pcall(cfg.comboTimedAs,weaponType,timingType)
+            else
+                ok,list=pcall(cfg.comboFor,weaponType,other and other:GetAttribute("WeaponId"),cfg.hasteOf(other),cfg.shieldOf(other))
+            end
+            if ok and list then move=list[id] end
+        elseif mode=="Move" then
+            local ok,list=pcall(cfg.movesFor,weaponType,other and other:GetAttribute("WeaponId"),false,cfg.shieldOf(other));if ok and list then move=list[id] end
+        elseif mode=="Skill" and skillData then move=skillData[id] end
+        if not move or type(move.hits)~="table" or move.leap or move.throw then return end
+        clearFor(model)
+        for _,hit in ipairs(move.hits) do
+            if positive(hit.range) and positive(hit.width) and not hit.bolt and not hit.area and not hit.anyFacing then
+                local action=(move.parryable==false or move.unparryable==true or hit.parryable==false or hit.unparryable==true) and "dodge" or "parry"
+                if move.noAutoParry or hit.noAutoParry then action=nil end
+                queue({handle=model,other=other,attack={kind="melee",range=hit.range,width=hit.width,top=hit.top},action=action,impact=os.clock()+math.max(0,(tonumber(move.windup) or 0)+(tonumber(hit.at) or 0)),name=tostring(id)})
+            end
+        end
+        return
+    elseif kind=="Telegraph" then
+        local handle,windup,tell,hold,id=...
+        if typeof(handle)~="Instance" or type(windup)~="number" then return end
+        if sprintState.friendlyNPC(handle) then clearFor(handle);return end
+        local a,mob=attackOf(handle,id)
+        if mob and mob.id=="NeriusTheEvilTreant" and not neriusGuide.isNerius(handle) then return end
+        neriusGuide.tell(handle,id,windup)
+        local model=mobState.resolve(handle)
+        local isBoss=mob and mob.boss~=nil or handle:GetAttribute("Boss")==true or (model and model:GetAttribute("Boss")==true)
+        local key=mobState.handleOf(handle) or handle
+        if model then key=mobState.handleOf(model) or key end
+        lastTell[key]={attack=a,tell=tell,id=id,expires=os.clock()+math.max(4,windup+(tonumber(hold) or 0)+2)}
+        -- An explicit AoE warning may have arrived before this telegraph.
+        -- Keep matching live area entries and resolve their classification now.
+        local function sameArea(e)
+            return e.center and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) and (e.name==id or (e.name==nil and e.attack==nil)) and e.impact>os.clock()
+        end
+        for _,e in ipairs(previews) do
+            if sameArea(e) then
+                e.attack=a or e.attack;e.tell=tell;e.name=id or e.name
+                e.deathblowBoss=isBoss==true
+                e.action,e.need=classification(e.attack,tell,true,e.deathblowBoss)
+                sprintState.markLob(e)
+                if mob and mob.id=="NeriusTheEvilTreant" then e.bossCircle=true;e.bossData=mob end
+                if not e.responded and canQueue(e) and not table.find(pending,e) then
+                    if #pending>=64 then table.remove(pending,1) end
+                    table.insert(pending,e)
+                end
+            end
+        end
+        if mob and mob.id=="TheIndolentTreent" and a and id=="Whirl" and a.whirl then
+            local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+            local existing=false
+            for _,old in ipairs(previews) do
+                if old.special=="whirl" and old.handle and (old.handle==handle or (model and mobState.resolve(old.handle)==model)) and math.abs(old.impact-at)<1 then existing=true;break end
+            end
+            if not existing then
+                queue({handle=handle,attack=a,bossData=mob,action="parry",name=id,special="whirl",impact=at,duration=math.min(tonumber(a.whirl.time) or 8,15),charge=true,chargeStarted=true,contact=indolentContact,provisional=true})
+            end
+        end
+        if mob and mob.id=="NeriusTheEvilTreant" and a and (id=="SwordSkewer" or id=="SwordTempest") then
+            -- Native telegraph is the anchor; every scheduled strike has its own entry.
+            local start=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+            local previous=lastTell[key]
+            if id=="SwordTempest" and a.tempest then previous.expires=start+12 end
+            for _,e in ipairs(previews) do
+                if e.handle==handle and e.name==id and e.sequenceStart and math.abs(e.sequenceStart-start)<.15 then return end
+            end
+            -- Remove obsolete non-area windups without deleting independent ring warnings.
+            for i=#pending,1,-1 do local e=pending[i];if e.handle==handle and not e.center and not e.ringProjectile then table.remove(pending,i) end end
+            for i=#previews,1,-1 do local e=previews[i];if e.handle==handle and not e.center and not e.ringProjectile then removePreview(i) end end
+            if id=="SwordSkewer" and a.skewer and positive(a.skewer.range) then
+                -- The exported grab radius is known; its exact server direction/volume is not.
+                queue({handle=handle,attack=a,bossData=mob,action="dodge",name=id,impact=start,
+                    radius=a.skewer.range,skewer=true,sequenceStart=start})
+            elseif id=="SwordTempest" and a.tempest then
+                local function strike(offset,radius,radial)
+                    if type(offset)~="number" or offset<0 or offset>15 then return end
+                    local attack=table.clone(a);attack.noAutoParry=false;attack.kind="melee"
+                    local at=start+offset
+                    -- Explicit area warnings override approximate leap/spin entries.
+                    for _,old in ipairs(previews) do
+                        if old.handle==handle and old.center and old.name==id and math.abs(old.impact-at)<.25 then return end
+                    end
+                    queue({handle=handle,attack=attack,bossData=mob,action="parry",name=id,impact=at,
+                        radius=radius,tempestRadial=radial==true,sequenceStart=start,tempestEstimate=true})
+                end
+                local t=a.tempest
+                if t.crash and positive(t.crash.radius) then strike(t.crash.at,t.crash.radius,true) end
+                for _,step in ipairs(t.steps or {}) do
+                    if type(step.at)=="number" then
+                        for _,blow in ipairs(step.blows or {}) do
+                            if type(blow.t)=="number" then
+                                local radius=blow.land and step.leap and positive(step.leap.radius) or (blow.spin and t.spin and positive(t.spin.radius))
+                                strike(step.at+blow.t,radius,radius~=nil)
+                            end
+                        end
+                    end
+                end
+            end
+            return
+        end
+        if not a or (a.kind~="melee" and a.kind~="charge") then
+            -- Drop stale melee windups, while retaining explicit area warnings.
+            local function oldMelee(e) return not e.ringProjectile and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
+            for i=#pending,1,-1 do if oldMelee(pending[i]) then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if oldMelee(previews[i]) then removePreview(i) end end
+            return
+        end
+        if not a.feint then
+            -- Bosses may launch an independent area warning and start another
+            -- strike while it is still filling. Do not delete that live warning.
+            local function oldAttack(e)
+                if e.ringProjectile then return false end
+                if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
+                return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
+            end
+            for i=#pending,1,-1 do if oldAttack(pending[i]) then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if oldAttack(previews[i]) then removePreview(i) end end
+        else
+            if isBoss then
+                local function stale(e) return not e.center and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
+                for i=#pending,1,-1 do if stale(pending[i]) then table.remove(pending,i) end end
+                for i=#previews,1,-1 do if stale(previews[i]) then removePreview(i) end end
+            else clearFor(handle) end
+        end
+        local action,need=classification(a,tell,nil,isBoss==true)
+        if action=="manual" and need and (autoParry or autoDodge) then
+            message(string.format("Purple: %d Parry needed / %d available — manual",need,capacity()))
+        end
+        -- A warning that isn't a supported forward melee volume must not
+        -- cause an input. Wait for an explicit area warning instead.
+        if not a or a.feint or (a.kind~="melee" and a.kind~="charge") or a.anyFacing then return end
+        local charge=a.kind=="charge"
+        local duration=charge and positive(a.duration) or 0
+        if charge and (not duration or not positive(a.speed) or not positive(a.width)) then return end
+        local firstImpact=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+        local count=not charge and math.clamp(math.floor(tonumber(a.hits) or 1),1,20) or 1
+        local interval=positive(a.interval)
+        if not interval then count=1 end
+        for swing=1,count do
+            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
+        end
+    elseif kind=="NPCThrow" then
+        -- Verified native MobClient -> ThrownRing.play payload.
+        local handle,origin,destination,sides,bend,travel=...
+        if typeof(handle)~="Instance" or not handle.Parent or sprintState.friendlyNPC(handle) then return end
+        if typeof(origin)~="Vector3" or typeof(destination)~="Vector3" or type(sides)~="table"
+            or not positive(travel) or travel>5 or type(bend)~="number" or bend~=bend or math.abs(bend)>100 then return end
+        if not sprintState.throwPath or type(sprintState.throwPath.at)~="function" then return end
+        local a,mob=attackOf(handle,#sides>1 and "TwinThrow" or "RingThrow")
+        if not a or not mob or mob.id~="TaurusRinghurler" or a.kind~="throw" then return end
+        if not positive(a.radius) or not positive(a.top) then return end
+        local action,need=classification(a,nil,true)
+        if action~="parry" and action~="dodge" then return end
+        local start=os.clock()
+        for _,side in ipairs(sides) do
+            if type(side)=="number" and side==side and math.abs(side)<=2 then
+                for leg=0,1 do
+                    local duplicate=false
+                    for _,old in ipairs(previews) do
+                        local r=old.ringProjectile
+                        if r and old.handle==handle and r.side==side and r.leg==leg and math.abs(r.start-start)<.04
+                            and (r.origin-origin).Magnitude<.2 and (r.destination-destination).Magnitude<.2 then duplicate=true;break end
+                    end
+                    if not duplicate then
+                        queue({handle=handle,attack=a,mobData=mob,action=action,need=need,name=a.id,
+                            impact=start+leg*travel,duration=travel,charge=true,chargeStarted=true,
+                            ringProjectile={origin=origin,destination=destination,side=side,bend=bend,travel=travel,
+                                start=start,leg=leg,radius=a.radius,top=a.top}})
+                    end
+                end
+            end
+        end
+    elseif kind=="NPCCharge" then
+        local handle,duration=...
+        if typeof(handle)~="Instance" then return end
+        local model=mobState.resolve(handle)
+        -- The defense queue is independent of the bounded visual preview list.
+        -- Both lists share entries, so chargeStarted prevents duplicate updates.
+        local function updateCharge(list)
+            for _,e in ipairs(list) do
+                if e.charge and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) and not e.chargeStarted then
+                    e.chargeStarted=true
+                    e.chargeOrigin=e.chargeOrigin or flatPose(rawPose(e.handle))
+                    e.impact=math.min(e.impact,os.clock())
+                    e.duration=positive(duration) or e.duration
+                end
+            end
+        end
+        updateCharge(pending)
+        updateCharge(previews)
+    elseif kind=="AoE" then
+        local receivedAt=os.clock()
+        local center,radius,duration,_,handle,mode,follow,id,shape=...
+        if typeof(center)~="Vector3" or not positive(radius) or type(duration)~="number" or mode=="linger" then return end
+        if typeof(handle)~="Instance" then return end
+        if sprintState.friendlyNPC(handle) then clearFor(handle);return end
+        local a,mob=attackOf(handle,id)
+        if mob and mob.id=="NeriusTheEvilTreant" and not neriusGuide.isNerius(handle) then return end
+        local model=mobState.resolve(handle)
+        local key=(model and mobState.handleOf(model)) or mobState.handleOf(handle) or handle
+        local recent=lastTell[key]
+        local tell
+        if recent and recent.expires>=os.clock() and (id==nil or recent.id==id) then
+            a=a or recent.attack;tell=recent.tell
+            -- Bind anonymous warnings to the attack that actually classified
+            -- them so the next telegraph cannot change their defense rules.
+            if a and id==nil then id=recent.id end
+        end
+        if a and (a.feint or a.id=="BlightBrand" or a.id=="HeartbeatPulse" or a.id=="SwordLunge" and a.kind=="lunge") then return end
+        if a and a.id=="SwordTempest" then
+            local at=receivedAt+math.max(0,duration)
+            -- An explicitly timed circle takes precedence over a predicted radial strike.
+            for i=#pending,1,-1 do local e=pending[i];if e.handle==handle and e.tempestEstimate and e.tempestRadial and not e.attempt and not e.dispatched and math.abs(e.impact-at)<.3 then table.remove(pending,i) end end
+            for i=#previews,1,-1 do local e=previews[i];if e.handle==handle and e.tempestEstimate and e.tempestRadial and not e.attempt and not e.dispatched and math.abs(e.impact-at)<.3 then removePreview(i) end end
+        end
+        if a and (a.id=="Snore" or a.id=="LogRoll" or a.id=="Whirl") then
+            for _,e in ipairs(previews) do
+                if e.special and e.name==a.id and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) then return end
+            end
+        end
+        local action,need=classification(a,tell,true,feintState.isBoss(handle,mob))
+        -- Normal area attacks use their explicit fill duration, not melee windup.
+        -- Unknown, persistent, and excess-capacity attacks remain manual.
+        local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob}
+        sprintState.markLob(entry)
+        if neriusGuide.isNerius(handle) then
+            entry.bossCircle=true
+            entry.bossData=mob or data.NeriusTheEvilTreant
+        end
+        if entry.bossCircle or (mob and (tonumber(mob.hipHeight) or 0)>=3.5) then
+            if not entry.sphere then
+                -- The game's showArea grounds its rings with a downward raycast.
+                -- One bounded query at receipt, never repeated on Heartbeat.
+                local ok,y=pcall(function()
+                    local params=RaycastParams.new()
+                    params.FilterType=Enum.RaycastFilterType.Exclude
+                    params.RespectCanCollide=true
+                    local exclude={}
+                    if model then table.insert(exclude,model) end
+                    for _,p in ipairs(Players:GetPlayers()) do if p.Character then table.insert(exclude,p.Character) end end
+                    params.FilterDescendantsInstances=exclude
+                    local hit=workspace:Raycast(center+Vector3.new(0,3,0),Vector3.new(0,-60,0),params)
+                    if not hit then hit=workspace:Raycast(center+Vector3.new(0,14,0),Vector3.new(0,-80,0),params) end
+                    return hit and hit.Position.Y or nil
+                end)
+                if ok then entry.groundY=y end
+            end
+            -- Ignore retransmissions of the same warning, but retain distinct hits.
+            for _,old in ipairs(previews) do
+                if (old.bossCircle or old.mobData==mob) and old.handle==handle and old.name==id and old.center and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.045 and math.abs(old.radius-radius)<.1 then return end
+            end
+        end
+        queue(entry)
+    elseif kind=="Feint" or kind=="NPCFeint" or kind=="NPCSkid" or kind=="Cancel" or kind=="Stagger" or kind=="Break" or kind=="Shatter" then
+        local handle,other=...
+        if typeof(handle)=="Instance" then
+            clearFor(handle)
+            local model=mobState.resolve(handle);lastTell[(model and mobState.handleOf(model)) or handle]=nil
+        end
+        if (kind=="Stagger" or kind=="Break" or kind=="Shatter") and typeof(other)=="Instance" then
+            clearFor(other)
+            local model=mobState.resolve(other);lastTell[(model and mobState.handleOf(model)) or other]=nil
+        end
+    elseif kind=="Hit" then
+        local hit=...
+        if type(hit)=="table" and hit.target==player.Character then
+            if typeof(hit.attacker)=="Instance" then
+                local fighting=sprintState.fightActive and sprintState.fightActive()
+                local attacker=mobState.handleOf(hit.attacker) or hit.attacker
+                local best,delta=nil,math.huge
+                for _,e in ipairs(pending) do
+                    if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker then
+                        local deadline=e.impact
+                        if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
+                        if deadline and not e.responded then
+                            local d=math.abs(os.clock()-deadline)
+                            if d<delta and d<.7 then best=e;delta=d end
+                        end
+                    end
+                end
+                if best then
+                    best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
+                    if fighting and best.lobFlight and sprintState.fightDefenseNote then
+                        local root=getRoot()
+                        sprintState.fightDefenseNote(string.format("Lob %s: %s; facing=%s; timing=%+.3fs",tostring(best.name),tostring(hit.result),tostring(root and facingForParry(best,root)),os.clock()-best.impact))
+                    end
+                    local detail=string.format("Impact %s: %s (dispatch=%s, timing=%+.3fs)",tostring(best.name),tostring(hit.result),tostring(best.dispatched or (best.attempt and best.attempt.action) or "none"),os.clock()-best.impact)
+                    if fighting and sprintState.fightDefenseNote then sprintState.fightDefenseNote(detail) else print("[Rin Parry] "..detail) end
+                end
+            end
+            if hit.result=="parried" then
+                message("Parry confirmed")
+                -- Existing game may allow follow-up parries; let its controller enforce cooldown.
+                lastParry=-math.huge
+            elseif hit.result=="dodged" then
+                message(hit.perfect and "Perfect dodge confirmed" or "Dodge confirmed")
+            elseif hit.result=="hit" and typeof(hit.attacker)=="Instance" then
+                local attacker=hit.attacker
+                local model=mobState.resolve(attacker)
+                local key=(model and mobState.handleOf(model)) or mobState.handleOf(attacker) or attacker
+                local recent=lastTell[key]
+                if recent and recent.id and recent.expires>=os.clock() then
+                    message("Hit taken; last tell: "..tostring(recent.id))
+                end
+            end
+        end
+    end
+end)
+connect(Run.Heartbeat,function(dt)
+    local now=os.clock()
+    updatePing(now,dt)
+    local root=getRoot()
+    local function lockCharge(e)
+        if e.lobFlight and not e.lobOrigin and now>=e.launchAt and e.handle and e.handle.Parent then
+            local pose=rawPose(e.handle)
+            if pose then e.lobOrigin=pose.Position end
+        end
+        if e.charge and not e.ringProjectile and not e.special and e.handle and e.handle.Parent and not e.chargeOrigin and now>=e.impact-math.max(0,(smoothedPing or 0)*.5) then
+            e.chargeOrigin=flatPose(rawPose(e.handle))
+        end
+    end
+    for i=#pending,1,-1 do
+        local e=pending[i]
+        if sprintState.friendlyNPC(e.handle) then table.remove(pending,i) else lockCharge(e) end
+    end
+    for i=#previews,1,-1 do
+        local e=previews[i]
+        if sprintState.friendlyNPC(e.handle) or ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or now>e.impact+(e.duration or 0)+.1 or (e.handle and not e.handle.Parent) then removePreview(i)
+        else
+            -- A failed cosmetic update must not interrupt the defensive scheduler.
+            local ok,err=pcall(function() lockCharge(e);renderPreview(e,root) end)
+            if not ok then
+                if not e.previewWarned then
+                    e.previewWarned=true
+                    warn("[Rin Hub] Hitbox preview failed: "..tostring(err))
+                end
+                if e.part then pcall(function() e.part:Destroy() end);e.part=nil end
+            end
+        end
+    end
+    for key,info in pairs(lastTell) do if now>info.expires or not key.Parent then lastTell[key]=nil end end
+    if (not sprintState.combatFocus() and not backgroundParry) or not (autoParry or autoDodge) then return end
+    if not root then table.clear(pending);return end
+    -- Do not send unrelated defense inputs during the clash minigame.
+    if combatHUD and combatHUD.ringOn and combatHUD.ringOn() then return end
+    local chosen,chosenIndex,chosenAt,chosenAction
+    local away=weaponAway()
+    local own=feintState.enabled and not away and feintState.read(now) or nil
+    local fighting=sprintState.fightActive and sprintState.fightActive()
+    local native=feintState.defense(now)
+    if fighting and sprintState.fightFace then sprintState.fightFace(root,now) end
+    if neriusGuide.vineDefense(root,now,away,own) then return end
+    local feintCandidate,feintAt
+    for i=#pending,1,-1 do
+        local e=pending[i]
+        if ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or not canQueue(e) or (e.other and (e.other.Character~=e.handle or not enemyAllowed(e.other))) or (e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true)) or (e.need and not feintState.deathblowEligible(e.need,e.deathblowBoss) and not fighting) or now>e.impact+(e.duration or 0)+((e.attempt or e.dispatched) and .35 or .035) then
+            table.remove(pending,i)
+        else
+            -- A successful input dispatch is not proof the native controller accepted it.
+            if e.attempt and not e.responded and now-e.attempt.at>=.065 then
+                local a=e.attempt
+                local accepted
+                if a.action=="parry" then
+                    if native.parryStarted~=nil and a.started~=nil and native.parrying~=nil then
+                        accepted=native.parryStarted>a.started+.001 and native.parrying==true
+                    end
+                    if native.parryAt~=nil and a.before~=nil then
+                        accepted=accepted==true or native.parryAt>a.before+.001
+                    end
+                    -- A normal held block is not proof that a parry window opened.
+                elseif a.action=="dodge" and native.dodgeStarted~=nil and a.before~=nil then
+                    accepted=native.dodgeStarted>a.before+.001
+                end
+                if accepted==false then
+                    if a.action=="parry" then lastParry=a.old else lastDodge=a.old end
+                    e.attempt=nil
+                    e.retryAfter=now+.025
+                    if fighting and sprintState.fightDefenseRejected then sprintState.fightDefenseRejected(e) end
+                    if fighting and sprintState.fightDefenseNote then sprintState.fightDefenseNote("Native rejected "..a.action.." for "..tostring(e.name)) end
+                    if not fighting then print("[Rin Parry] Controller did not accept "..a.action.." / "..tostring(e.name)) end
+                else
+                    -- Unknown controller layouts are not blindly spammed.
+                    e.dispatched=a.action;e.attempt=nil
+                end
+            end
+            local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
+            if action then
+                local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
+                local lead=leadFor(action,e.center~=nil)
+                if (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
+                    lead=math.max(.015,lead-smoothedPing*.5)
+                end
+                if e.ringProjectile then
+                    -- Flight uses receipt-relative time, so retain RTT compensation.
+                    e.ringContactAt=at
+                elseif e.charge and action=="parry" and not e.neriusLunge and not e.special then
+                    lead=lead+math.min(.035,(tonumber(cfg.Block.parryWindow) or .2)*.175)
+                elseif not e.center and action=="parry" then
+                    -- Small early cushion for melee only; the tested charge lead is unchanged.
+                    lead=lead+math.min(.015,(tonumber(cfg.Block.parryWindow) or .2)*.075)
+                end
+                local cooldown=action=="parry" and cfg.Block.parryCooldown or cfg.Dodge.cooldown
+                local last=action=="parry" and lastParry or lastDodge
+                local inDanger=at and threatened(e,root,action) and (fighting or action~="parry" or facingForParry(e,root))
+                local nearFeint=false
+                if fighting and at and e.handle and not e.center and not e.other then
+                    local pose=rawPose(e.handle)
+                    if pose then local delta=pose.Position-root.Position;nearFeint=math.abs(delta.Y)<7 and Vector3.new(delta.X,0,delta.Z).Magnitude<=9 end
+                end
+                local readyAt=feintState.readyAt(action,native)
+                local canRespond=inDanger and now>=readyAt
+                local nerius=e.bossCircle or e.neriusLunge or (e.bossData and (e.bossData.id=="NeriusTheEvilTreant" or e.bossData.id=="TheIndolentTreent"))
+                if (inDanger or nearFeint) and own and own.fn and own.hit and (fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
+                    local recovery=action=="dodge" and cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) or 0
+                    local extra=math.max(fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
+                    local early=(nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
+                    if (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
+                end
+                if canRespond and now>=at-lead and now<=at+.015 then
+                    if not chosen or at<chosenAt then chosen=e;chosenAt=at;chosenAction=action end
+                end
+            end
+        end
+    end
+    if feintCandidate and now-feintState.attempt>.10 and (not chosenAt or feintAt<=chosenAt) then
+        feintState.attempt=now
+        local ok,err=pcall(own.fn)
+        if not ok then message("Auto Feint failed: "..tostring(err))
+        else message("Feint requested: "..tostring(feintCandidate.name or "attack")) end
+        if fighting and sprintState.fightFeinted then sprintState.fightFeinted(now,own.kind,ok) end
+        -- Re-read the original combat state next heartbeat before defending.
+        return
+    end
+    if not chosen or now-lastAction<(chosen.retryAfter and .065 or (fighting and .075 or .12)) or not threatened(chosen,root,chosenAction) then return end
+    -- Native block can queue during basic/skill recovery. Never block that
+    -- request solely because the high-level feint state reports busy.
+    if own and chosenAction=="dodge" and (own.busy or (own.recovery and now<own.recovery)) then return end
+    -- If weapon state changed, re-evaluate with the proper timing next heartbeat.
+    if effectiveAction(chosen,weaponAway(),root)~=chosenAction then return end
+    if fighting and chosenAction=="parry" and sprintState.fightFaceExact then
+        if not sprintState.fightFaceExact(root,chosen,chosenAt,now) then return end
+    elseif fighting and chosenAction=="dodge" and sprintState.fightReleaseFacing then
+        sprintState.fightReleaseFacing()
+    end
+    if chosenAction=="parry" and not facingForParry(chosen,root) then return end
+    if fighting and sprintState.fightGuarded and sprintState.fightGuarded() then
+        if chosenAction=="parry" and native.block==true then return end
+        if sprintState.fightReleaseGuard then sprintState.fightReleaseGuard();return end
+    end
+    local cooldown=chosenAction=="parry" and cfg.Block.parryCooldown or cfg.Dodge.cooldown
+    local last=chosenAction=="parry" and lastParry or lastDodge
+    if now<feintState.readyAt(chosenAction,native) then return end
+    for i=#pending,1,-1 do if pending[i]==chosen then chosenIndex=i;break end end
+    local key=chosenAction=="parry" and parryKey or dodgeKey
+    if tap(key) then
+        if chosen.ringProjectile then chosen.ringDispatchedAt=chosenAt end
+        if not chosen.special then
+            local before
+            if chosenAction=="parry" then before=native.parryAt else before=native.dodgeStarted end
+            chosen.attempt={at=now,action=chosenAction,before=before,started=native.parryStarted,old=last}
+            if fighting and sprintState.fightDefenseSent then sprintState.fightDefenseSent(now,chosenAt,chosenAction,chosen) end
+            if not fighting then print(string.format("[Rin Parry] %s requested / %s / %.3fs before impact",chosenAction,tostring(chosen.name),chosenAt-now)) end
+        else chosen.responded=true end
+        if chosen.special=="whirl" then
+            chosen.nextTry=now+math.max(.25,tonumber(chosen.attack.whirl.again) or .6)
+        elseif chosenIndex and chosen.special and not fighting then table.remove(pending,chosenIndex) end
+        lastAction=now
+        if chosenAction=="parry" then lastParry=now else lastDodge=now end
+        message((chosenAction=="parry" and "Parry: " or "Dodge: ")..tostring(chosen.name or "attack"))
+    end
+end)
+local lifeEvent=remotes:FindFirstChild("LifeSkillEvent")
+if lifeEvent then
+    connect(lifeEvent.OnClientEvent,function(kind,character,node,beat)
+        if kind=="GatherRefused" then gatherBeat=nil;return end
+        if character~=player.Character then return end
+        if kind=="Beat" and type(beat)=="number" then gatherBeat={node=node,at=beat}
+        elseif kind=="GatherStop" or kind=="Gathered" or kind=="Struck" then gatherBeat=nil end
+    end)
+end
+local combatModule=ps:FindFirstChild("CombatClient")
+combatHUD=combatModule and combatModule:FindFirstChild("CombatHUD")
+if combatHUD then local ok,res=pcall(require,combatHUD);combatHUD=ok and res or nil end
+-- Read the existing HUD ring state when the test host supports read-only
+-- upvalue inspection. Never alter its marks, clocks, or server result.
+local function isClashRing(v)
+    return type(v)=="table" and type(v.arcs)=="table" and type(v.marks)=="table"
+        and type(v.from)=="number" and type(v.start)=="number" and type(v.token)=="number"
+end
+local function findClashRing()
+    if not combatHUD then return nil end
+    for _,fn in ipairs({combatHUD.ringOn,combatHUD.clashPress}) do
+        local values=feintState.upvalues(fn)
+        if type(values)=="table" then
+            for _,v in pairs(values) do if isClashRing(v) then return v end end
+        end
+    end
+end
+local ringAttempts={}
+local ringToken=nil
+local ringStart=nil
+-- Same first-unexpired-arc rule as CombatHUD.clashPress. A mouse-down
+-- is sent once per eligible window; no rapid-fire retries or fake marks.
+local function nextClashPrompt(arcs,first,marks,sent,now,start)
+    if now<start then return nil end
+    for i=math.max(1,first),#arcs do
+        local arc=arcs[i]
+        local closes=arc.pass+arc.half
+        if marks[i]==false then return nil end
+        if now<=closes then
+            if marks[i]~=nil or sent[i] then return nil end
+            local opens=math.max(start,arc.pass-arc.half)
+            if i>first then opens=math.max(opens,arcs[i-1].pass+arcs[i-1].half) end
+            if opens>=closes then return nil end
+            local target=opens+(closes-opens)*.5
+            if now<target or now>=closes-.004 then return nil end
+            return i,target
+        end
+    end
+end
+local function stepClash(now)
+    if clashMouse.held and os.clock()>=clashMouse.releaseAt then clashMouse.release() end
+    if clashSchedule and now>clashSchedule.untilTime then clashSchedule=nil end
+    if not (autoClash and combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then
+        if not (sprintState.fightActive and sprintState.fightActive()) then clashMouse.release() end;clashRingState=nil;ringToken=nil;ringStart=nil;ringAttempts={};return
+    end
+    if not sprintState.combatFocus() or (focus and UIS:GetFocusedTextBox()) then return end
+    local fighting=sprintState.fightActive and sprintState.fightActive()
+    if fighting and not sprintState.nativeAttackReady() then return end
+    if not fighting and not focus then return end
+    if not fighting and not clashMouse.init() then return end
+    clashRingState=clashRingState or findClashRing()
+    local live=clashRingState
+    local state,attempts
+    if live and live.on then
+        if ringToken~=live.token or ringStart~=live.start then
+            ringToken=live.token;ringStart=live.start
+            ringAttempts=clashSchedule and math.abs(clashSchedule.start-live.start)<.1 and clashSchedule.sent or {}
+            print("[Rin Clash] HUD ring active; prompts: "..tostring(#live.arcs))
+            panel.Visible=false
+        end
+        if live.missed then return end
+        state=live;attempts=ringAttempts
+    elseif clashSchedule then
+        state=clashSchedule;attempts=state.sent
+        if ringStart~=state.start then
+            ringStart=state.start;panel.Visible=false
+            print("[Rin Clash] Event ring active; prompts: "..tostring(#state.arcs))
+        end
+    else return end
+    if clashMouse.held then return end
+    local i,target=nextClashPrompt(state.arcs,state.from,state.marks,attempts,now,state.start)
+    if not i then return end
+    attempts[i]={at=now,done=true}
+    clashMouse.sentAt=os.clock()
+    local ok,err
+    if fighting then ok,err=sprintState.attackInput()
+    elseif focus then ok,err=clashMouse.press() end
+    if ok then
+        print(string.format("[Rin Clash] Prompt %d, offset %+.1f ms (%s)",i,(now-target)*1000,fighting and "native callback" or tostring(clashMouse.mode)))
+    else
+        warn("[Rin Clash] Input failed: "..tostring(err))
+    end
+end
+-- Shared attempt records prevent overlapping render/heartbeat clicks.
+connect(Run.RenderStepped,function() stepClash(workspace:GetServerTimeNow()) end)
+local callbackRetry=0
+connect(Run.Heartbeat,function()
+    if unloaded then return end
+    local now=workspace:GetServerTimeNow()
+    if os.clock()>=callbackRetry and ((backgroundParry and not directParryDown) or (autoGather and not directGather)) then callbackRetry=os.clock()+2;discoverCallbacks() end
+    stepClash(now)
+    if gatherBeat then
+        local b=gatherBeat
+        if not (lifeState and lifeState.gathering) or not b.node or not b.node.Parent then gatherBeat=nil
+        elseif now>=b.at then
+            gatherBeat=nil
+            if autoGather and now-b.at<.09 then
+                if directGather then pcall(directGather)
+                elseif focus and sendKey and lifeState.Key then tap(lifeState.Key) end
+            end
+        end
+    end
+end)
+updatePing(os.clock(),0)
+refresh()
+message(sendKey and ("Ready | "..inputMode) or "Keyboard input unavailable in this environment.")
+
+-- Embedded previous background-capable fishing controller.
+local function initializeFishing()
+local function hubIsUnloaded() return unloaded end
+-- Auto Fish | standalone input-driven client script + automatic water aim
+-- Keep the original fishing controller enabled. No controller replacement.
+-- Prefers the existing fishing controller input callbacks when the host exposes them.
+-- Otherwise uses foreground-only mouse input and pauses while unfocused.
+-- Roblox may throttle or suspend rendering when minimized; background progress is not guaranteed.
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local RS = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+local player = Players.LocalPlayer
+local pg = player:WaitForChild("PlayerGui")
+local name = "KittyAutoFishInput"
+if pg:FindFirstChild(name) then warn("[Rin Hub] Unload the standalone fishing script first.");return end
+local gui = Instance.new("ScreenGui")
+gui.Name = name; gui.ResetOnSpawn = false; gui.DisplayOrder = 100
+ gui.Parent = pg
+local function make(class, parent, props)
+    local obj = Instance.new(class)
+    for k,v in pairs(props) do obj[k] = v end
+    obj.Parent = parent
+    return obj
+end
+local frame = panel
+local button = fishBtn
+local status=make("TextLabel",gui,{Visible=false,Text="Initializing..."})
+local enabled, held = false,false
+local unloaded = false
+local connections = {}
+local function connect(signal, callback)
+    if unloaded then return end
+    local connection = signal:Connect(function(...)
+        if not unloaded then callback(...) end
+    end)
+    connections[#connections+1] = connection
+    return connection
+end
+local sendInput, inputName
+local directInput = false
+local windowFocused = true
+local focusEpoch, focusReadyAt = 0, 0
+local pausedForFocus = false
+local phase = "idle"
+local nextAt, phaseAt, lastChange = 0,0,0
+local previousFish, previousBar, fishV, barV = nil,nil,0,0
+local castDuration=0.15+0.75*0.5
+local cfg
+local state
+local aimCamera, previousCameraType, lockedCameraFrame
+local CAST_POWER = 0.50
+local function unlockAim()
+    local cam, oldType = aimCamera, previousCameraType
+    aimCamera, previousCameraType, lockedCameraFrame = nil, nil, nil
+    if cam and cam.Parent and oldType and cam.CameraType == Enum.CameraType.Scriptable then
+        cam.CameraType = oldType
+    end
+end
+local function applyAim()
+    if aimCamera and lockedCameraFrame and workspace.CurrentCamera == aimCamera then
+        aimCamera.CameraType = Enum.CameraType.Scriptable
+        aimCamera.CFrame = lockedCameraFrame
+    end
+end
+local function setPhase(p)
+    phase=p; phaseAt=os.clock()
+    if p=="reel" then previousFish=nil; previousBar=nil; fishV=0; barV=0 end
+end
+local function mouse(value)
+    if value==held then return true end
+    if not sendInput then return false end
+    if not directInput and not windowFocused then
+        held = false
+        return not value
+    end
+    local ok,err=pcall(sendInput,value)
+    if ok then held=value; lastChange=os.clock(); return true end
+    enabled=false; unlockAim(); paintSwitch(button,false)
+    status.Text="Input failed: "..tostring(err)
+    warn("[Auto Fish] "..tostring(err))
+    return false
+end
+local function stop(message)
+    enabled=false
+    local ok=mouse(false)
+    unlockAim()
+    paintSwitch(button,false)
+    if ok then status.Text=message or "Disabled" end
+end
+-- Unload only resources owned by this script. The game's original
+-- fishing controller and its UI remain untouched.
+local function unload(destroying)
+    if unloaded then return end
+    unloaded = true
+    enabled = false
+    for _, connection in ipairs(connections) do
+        connection:Disconnect()
+    end
+    table.clear(connections)
+    if held and sendInput then
+        local ok, err = pcall(sendInput, false)
+        if not ok then warn("[Auto Fish] Could not release mouse: "..tostring(err)) end
+    end
+    held = false
+    local ok, err = pcall(unlockAim)
+    if not ok then warn("[Auto Fish] Could not restore camera: "..tostring(err)) end
+    if not destroying then gui:Destroy() end
+end
+fishCleanup=function() unload(false) end
+connect(gui.Destroying, function() unload(true) end)
+-- Nonstandard input functions are only used when the host provides them.
+-- Normal Roblox LocalScripts do not expose these globals.
+if type(mouse1press)=="function" and type(mouse1release)=="function" then
+    local down,up=mouse1press,mouse1release
+    sendInput=function(value) if value then down() else up() end end
+    inputName="Host mouse input"
+else
+    local ok,virtual=pcall(function() return UIS:CreateVirtualInput() end)
+    if ok and virtual then
+        sendInput=function(value)
+            local camera=workspace.CurrentCamera
+            assert(camera,"No camera")
+            local p=camera.ViewportSize
+            virtual:SendMouseButton(Vector2.new(math.floor(p.X*.55),math.floor(p.Y*.35)),Enum.UserInputType.MouseButton1,value,0)
+        end
+        inputName="Virtual input"
+    end
+end
+local shared=RS:WaitForChild("Shared",10)
+local remotes=RS:WaitForChild("Remotes",10)
+local fishingEvent=remotes and remotes:WaitForChild("LifeSkillEvent",10)
+local data=shared and shared:WaitForChild("LifeSkillData",10)
+if unloaded or hubIsUnloaded() then return end
+if not fishingEvent or not data then status.Text="Fishing modules missing."; return end
+local success,loaded=pcall(require,data)
+if unloaded then return end
+if not success then status.Text="Fishing config failed to load."; return end
+cfg=loaded
+local ps=player:WaitForChild("PlayerScripts")
+local stateModule=ps:WaitForChild("LifeSkillState",10)
+if stateModule then local good, val=pcall(require,stateModule); if good then state=val end end
+if unloaded then return end
+-- The original FishingClient binds its own touch attack handlers at
+-- source lines 1161 (down) and 1168 (up). Select only those callbacks,
+-- never the separate CombatClient attack handlers on the same button.
+-- getconnections is host-specific, not an official Roblox LocalScript API.
+local function findControllerInput()
+    if type(getconnections) ~= "function" then return nil end
+    local hud = pg:FindFirstChild("HUD")
+    local touch = hud and hud:FindFirstChild("TouchButtons")
+    local attack = touch and touch:FindFirstChild("AttackButton")
+    if not attack or not attack:IsA("GuiButton") then return nil end
+    local function candidates(signal)
+        local ok, list = pcall(getconnections, signal)
+        local result = {}
+        if not ok or type(list) ~= "table" then return result end
+        for _, connection in pairs(list) do
+            local good, fn = pcall(function() return connection.Function end)
+            if good and type(fn) == "function" then
+                local source, line
+                if type(debug.info) == "function" then
+                    local infoOK, a, b = pcall(debug.info, fn, "sl")
+                    if infoOK then source, line = a, b end
+                end
+                if (not source or not line or line < 0) and type(debug.getinfo) == "function" then
+                    local infoOK, info = pcall(debug.getinfo, fn)
+                    if infoOK and type(info) == "table" then
+                        source, line = info.source or info.short_src, info.linedefined
+                    end
+                end
+                if type(source) == "string" and type(line) == "number" then
+                    result[#result+1] = {fn=fn, source=source, line=line}
+                end
+            end
+        end
+        return result
+    end
+    local downs, ups = candidates(attack.MouseButton1Down), candidates(attack.MouseButton1Up)
+    local matches = {}
+    for _, d in ipairs(downs) do
+        for _, u in ipairs(ups) do
+            if d.source == u.source and math.abs(d.line-1161)<=1 and math.abs(u.line-1168)<=1 then
+                matches[#matches+1] = {d.fn,u.fn}
+            end
+        end
+    end
+    -- A named fishing source is also acceptable if the line numbers shifted.
+    if #matches == 0 then
+        for _, d in ipairs(downs) do
+            for _, u in ipairs(ups) do
+                if d.source == u.source and string.find(string.lower(d.source), "fish", 1, true)
+                    and u.line-d.line >= 5 and u.line-d.line <= 10 then
+                    matches[#matches+1] = {d.fn,u.fn}
+                end
+            end
+        end
+    end
+    if #matches ~= 1 then return nil end
+    local down, up = matches[1][1], matches[1][2]
+    return function(value)
+        if value then down() else up() end
+    end
+end
+local function tryControllerInput()
+    if directInput or held then return end
+    local ok, backend = pcall(findControllerInput)
+    if ok and backend then
+        sendInput = backend
+        directInput = true
+        inputName = "Controller callbacks"
+    end
+end
+tryControllerInput()
+local function rodReady()
+    local c=player.Character
+    local h=c and c:FindFirstChildOfClass("Humanoid")
+    return h and h.Health>0 and cfg.rod(c:GetAttribute("HeldItem")) and not player:GetAttribute("Riding") and not (state and state.gathering)
+end
+-- Use the same tagged water, cast range, and 1.5-stud sampling as
+-- the original fishing controller. This only chooses a camera direction;
+-- the existing controller still performs and validates every cast.
+local function waterAim()
+    local cam = workspace.CurrentCamera
+    local character = player.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local range = cfg and cfg.CastRange
+    if not (cam and root and range and range.min and range.max) then return nil end
+    local origin = root.Position
+    local height = origin.Y + 2
+    local targetDistance = range.min + (range.max - range.min) * CAST_POWER
+    local waters = {}
+    for _, part in ipairs(CollectionService:GetTagged("Water")) do
+        if part:IsA("BasePart") and part:IsDescendantOf(workspace) then
+            local cf, half = part.CFrame, part.Size / 2
+            local cylinder = part:IsA("Part") and part.Shape == Enum.PartType.Cylinder
+            local axis = cylinder and cf.XVector or cf.YVector
+            local spread = cylinder and half.Y or Vector2.new(half.X, half.Z).Magnitude
+            local upright = math.abs(axis.Y)
+            local tilt = Vector2.new(axis.X, axis.Z).Magnitude
+            local allowance = upright <= .001 and math.huge or tilt * (math.abs(height - cf.Position.Y) + spread * tilt) / upright
+            if Vector2.new(origin.X-cf.Position.X, origin.Z-cf.Position.Z).Magnitude <= range.max + 1 + spread + allowance then
+                waters[#waters+1] = {cf=cf, half=half, cylinder=cylinder}
+            end
+        end
+    end
+    if #waters == 0 then return nil end
+    local function surface(x,z)
+        local highest
+        for _, w in ipairs(waters) do
+            local v = w.cf:PointToObjectSpace(Vector3.new(x,height,z))
+            local h = w.half
+            local point
+            if w.cylinder then
+                if Vector2.new(v.Y,v.Z).Magnitude <= h.Y then
+                    point = w.cf:PointToWorldSpace(Vector3.new(h.X,v.Y,v.Z))
+                end
+            elseif math.abs(v.X) <= h.X and math.abs(v.Z) <= h.Z then
+                point = w.cf:PointToWorldSpace(Vector3.new(v.X,h.Y,v.Z))
+            end
+            if point and point.Y <= height and (not highest or point.Y > highest.Y) then
+                highest = point
+            end
+        end
+        return highest
+    end
+    local look = cam.CFrame.LookVector
+    local forward = Vector3.new(look.X,0,look.Z)
+    if forward.Magnitude < .1 then
+        local r = root.CFrame.LookVector
+        forward = Vector3.new(r.X,0,r.Z)
+    end
+    if forward.Magnitude < .1 then return nil end
+    forward = forward.Unit
+    local bestDir, bestScore
+    local function evaluate(direction)
+        if direction.Magnitude < .1 then return end
+        local dir = direction.Unit
+        local closest
+        for dist = range.min, range.max, 1.5 do
+            local p = origin + dir * dist
+            local hit = surface(p.X,p.Z)
+            if hit and origin.Y-hit.Y < 25 then
+                local errorDistance = math.abs(dist-targetDistance)
+                if not closest or errorDistance < closest then closest = errorDistance end
+            end
+        end
+        if closest then
+            local angle = math.acos(math.clamp(forward:Dot(dir),-1,1))
+            local score = closest + angle * 1.5
+            if not bestScore or score < bestScore then
+                bestDir,bestScore = dir,score
+            end
+        end
+    end
+    evaluate(forward)
+    -- Prefer the player's current direction if it already reaches water.
+    if bestDir then return bestDir end
+    -- Include exact directions to water centers as well as a full sweep.
+    for _, w in ipairs(waters) do
+        local delta = w.cf.Position-origin
+        evaluate(Vector3.new(delta.X,0,delta.Z))
+    end
+    for degrees = 5, 180, 5 do
+        local a = math.rad(degrees)
+        for _, sign in ipairs({-1,1}) do
+            local c,t = math.cos(a), math.sin(a)*sign
+            evaluate(Vector3.new(forward.X*c-forward.Z*t,0,forward.X*t+forward.Z*c))
+        end
+    end
+    return bestDir
+end
+local function lockWaterAim()
+    unlockAim()
+    local dir = waterAim()
+    local cam = workspace.CurrentCamera
+    if not (dir and cam) then return false end
+    local old = cam.CFrame
+    -- Preserve a comfortable vertical angle; the original cast uses
+    -- only the horizontal portion of the camera's LookVector.
+    local y = math.clamp(old.LookVector.Y,-.85,.85)
+    local horizontal = math.sqrt(1-y*y)
+    local look = Vector3.new(dir.X*horizontal,y,dir.Z*horizontal)
+    aimCamera, previousCameraType = cam, cam.CameraType
+    lockedCameraFrame = CFrame.lookAt(old.Position,old.Position+look)
+    applyAim()
+    return true
+end
+local function ui()
+    local fish=pg:FindFirstChild("Fishing")
+    local reel=fish and fish:FindFirstChild("ReelBar")
+    local track=reel and reel:FindFirstChild("Track")
+    local charge=pg:FindFirstChild("FishingCharge")
+    local gauge=charge and charge:FindFirstChild("Gauge")
+    local inner=gauge and gauge:FindFirstChild("Inner")
+    local line=reel and reel:FindFirstChild("Line")
+    return reel,track and track:FindFirstChild("Marker"),track and track:FindFirstChild("Box"),line and line:FindFirstChild("Fill"),charge,inner and inner:FindFirstChild("Fill"),pg:FindFirstChild("FishingBite")
+end
+connect(fishingEvent.OnClientEvent, function(kind,character)
+    if kind=="Refused" then
+        if enabled then mouse(false); unlockAim(); setPhase("idle"); nextAt=os.clock()+2 end
+        return
+    end
+    if character~=player.Character then return end
+    if kind=="Cast" then unlockAim(); setPhase("wait")
+    elseif kind=="Bite" then setPhase("bite")
+    elseif kind=="Hooked" then
+        if enabled then mouse(false) end
+        setPhase("reel")
+    elseif kind=="Caught" or kind=="Stop" then
+        if enabled then mouse(false) end
+        setPhase("idle"); nextAt=os.clock()+1.4
+    end
+end)
+local function toggleFishing()
+    if enabled then stop(); return end
+    tryControllerInput()
+    if not sendInput then warn("[Rin Hub] No mouse input API in this environment.");return end
+    if not rodReady() then warn("[Rin Hub] Equip your fishing rod first.");return end
+    local reel,_,_,_,charge,_,bite=ui()
+    if not reel then status.Text="Waiting for original fishing UI."; return end
+    enabled=true; paintSwitch(button,true)
+    if reel.Visible then setPhase("reel")
+    elseif bite and bite.Enabled then setPhase("bite")
+    elseif charge and charge.Enabled then stop("Release your current cast first."); return
+    elseif state and state.fishing and phase=="idle" then setPhase("wait") end
+    nextAt=os.clock()+.75
+    pausedForFocus=false
+    status.Text=directInput and "Background input ready | F6 to stop" or "Foreground input ready | F6 to stop"
+end
+connect(button.Activated, toggleFishing)
+connect(UIS.InputBegan, function(input,processed)
+    if not processed and not UIS:GetFocusedTextBox() and input.KeyCode==Enum.KeyCode.F6 then toggleFishing() end
+end)
+connect(player.CharacterAdded, function() stop("Respawned. Enable again."); setPhase("idle") end)
+-- The original controller clears held keys and cancels an unfinished
+-- charge on WindowFocusReleased. Resynchronize after that event rather
+-- than assuming our last input is still active.
+local function recoverFocusState()
+    held = false
+    lastChange = 0
+    previousFish, previousBar, fishV, barV = nil,nil,0,0
+    local reel,_,_,_,charge,_,bite = ui()
+    if not enabled then return end
+    if reel and reel.Visible then
+        setPhase("reel")
+    elseif bite and bite.Enabled then
+        setPhase("bite")
+    elseif charge and charge.Enabled then
+        -- The original focus handler normally hides this before recovery.
+        unlockAim()
+        setPhase("idle")
+        nextAt = os.clock()+.4
+    elseif phase == "charging" then
+        unlockAim()
+        setPhase("idle")
+        nextAt = os.clock()+.25
+    elseif phase == "reel" then
+        setPhase("finishing")
+        nextAt = os.clock()+2.5
+    elseif phase == "hook" and state and state.fishing then
+        setPhase("wait")
+    elseif phase == "wait" and state and not state.fishing then
+        setPhase("idle")
+        nextAt = os.clock()+.5
+    end
+end
+connect(UIS.WindowFocusReleased, function()
+    windowFocused = false
+    focusEpoch = focusEpoch + 1
+    local epoch = focusEpoch
+    focusReadyAt = os.clock()+.20
+    if not enabled then return end
+    if not directInput then
+        -- Release an existing press once; never generate new desktop
+        -- clicks while another application is focused.
+        if held and sendInput then pcall(sendInput, false) end
+        held = false
+        pausedForFocus = true
+        status.Text = "Paused: background input unavailable."
+    end
+    task.defer(function()
+        if unloaded or epoch ~= focusEpoch or not enabled then return end
+        recoverFocusState()
+        unlockAim()
+        if directInput then status.Text="Background fishing active" end
+    end)
+end)
+connect(UIS.WindowFocused, function()
+    windowFocused = true
+    focusEpoch = focusEpoch + 1
+    focusReadyAt = os.clock()+.15
+    if not enabled then return end
+    if pausedForFocus then
+        pausedForFocus = false
+        recoverFocusState()
+        if phase == "wait" then phaseAt = os.clock() end
+        status.Text="Resuming fishing..."
+    end
+end)
+local function step(dt)
+    if unloaded or not enabled then return end
+    local now=os.clock()
+    if now<focusReadyAt then return end
+    if not windowFocused and not directInput then
+        status.Text="Paused: background input unavailable."
+        return
+    end
+    if not rodReady() then stop("Rod unequipped or unavailable."); return end
+    if aimCamera and workspace.CurrentCamera ~= aimCamera then stop("Camera changed. Enable again."); return end
+    if windowFocused and UIS:GetFocusedTextBox() then stop("Typing detected. Enable again."); return end
+    local reel,fish,bar,progress,charge,fill,bite=ui()
+    if not reel then stop("Original fishing UI missing."); return end
+    if not directInput and inputName=="Host mouse input" and not held then
+        local m=UIS:GetMouseLocation()
+        local p,z=frame.AbsolutePosition,frame.AbsoluteSize
+        if frame.Visible and m.X>=p.X and m.X<=p.X+z.X and m.Y>=p.Y and m.Y<=p.Y+z.Y+36 then
+            status.Text="Move cursor off the menu (F6 to stop)."; return
+        end
+    end
+    if reel.Visible and phase~="reel" and phase~="finishing" then setPhase("reel") end
+    if phase=="reel" then
+        if not reel.Visible and now-phaseAt<.3 then return end
+        if not reel.Visible then
+            mouse(false); setPhase("finishing"); nextAt=now+2.5; return
+        end
+        if not fish or not bar then stop("Reel marker or box missing."); return end
+        local x,b=fish.Position.X.Scale,bar.Position.X.Scale
+        if previousFish and dt>0 and dt<.15 then
+            local alpha=math.clamp(dt*18,0,1)
+            fishV=fishV+(math.clamp((x-previousFish)/dt,-5,5)-fishV)*alpha
+            barV=barV+(math.clamp((b-previousBar)/dt,-5,5)-barV)*alpha
+        end
+        previousFish=x; previousBar=b
+        local width=bar.Size.X.Scale
+        local target=math.clamp(x+fishV*.10,width/2,1-width/2)
+        local accel=math.max(cfg.Reel.accel,.01)
+        local projected=b+barV*math.abs(barV)/(2*accel)+barV*.035
+        local errorX=target-projected
+        local desired=held
+        if errorX>.008 then desired=true elseif errorX<-.008 then desired=false end
+        if progress then
+            local tint=progress.ImageColor3
+            -- Original color lerps green from 170 to 60 as tension rises.
+            local tension=math.clamp((170-tint.G*255)/110,0,1)
+            if tension>.42 then desired=false end
+            status.Text=string.format("Reeling: %d%% | Tension: %d%%",math.floor(progress.Size.X.Scale*100),math.floor(tension*100))
+        else status.Text="Reeling..." end
+        if now-lastChange>=.035 then mouse(desired) end
+    elseif phase=="bite" then
+        if mouse(true) then setPhase("hook"); status.Text="Hooking fish..." end
+    elseif phase=="hook" then
+        if now-phaseAt>=.10 then mouse(false) end
+        if now-phaseAt>3 then stop("Hook timed out. Enable again.") end
+    elseif phase=="charging" then
+        applyAim()
+        local power=fill and fill.Size.X.Scale or 0
+        status.Text=string.format("Casting: %d%%",math.floor(power*100))
+        if charge and charge.Enabled and power>=.50 then
+            setPhase("cast"); mouse(false); status.Text="Casting into water..."
+        elseif now-phaseAt>=castDuration+.30 then
+            stop("Charge meter did not respond to input."); setPhase("idle")
+        end
+    elseif phase=="cast" then
+        if now-phaseAt>2.5 then stop("Cast not acknowledged. Check input and water.") end
+    elseif phase=="wait" then
+        status.Text="Waiting for a bite..."
+        if bite and bite.Enabled then setPhase("bite") end
+        if now-phaseAt>90 then stop("Bite timed out. Enable again.") end
+    elseif phase=="finishing" then
+        status.Text="Waiting for catch result..."
+        if now>=nextAt then stop("No catch result. Enable again.") end
+    elseif phase=="idle" then
+        if now<nextAt then status.Text="Preparing next cast..."; return end
+        if state and state.fishing then return end
+        if not lockWaterAim() then
+            status.Text="No reachable water. Move closer."
+            nextAt=now+1.5
+            return
+        end
+        if mouse(true) then
+            setPhase("charging")
+        else
+            unlockAim()
+        end
+    end
+end
+-- Keep the casting camera steady even if the mouse moves between frames.
+connect(RunService.RenderStepped, function()
+    if enabled and aimCamera and (windowFocused or directInput) then applyAim() end
+end)
+connect(RunService.Heartbeat, function(dt)
+    local good,err=pcall(step,dt)
+    if not good and not unloaded then stop("Script error. See client console."); warn("[Auto Fish] "..tostring(err)) end
+end)
+status.Text=directInput and "Background input ready | F6 toggle" or (sendInput and "Foreground only | F6 toggle" or "No supported input API.")
+
+end
+startup.stage="Initializing fishing"
+local ok,err=pcall(initializeFishing)
+if not ok then warn("[Rin Hub] Fishing initialization failed: "..tostring(err)) end
+
+
+
+startup.stage="Initializing gathering"
+-- Resource travel and selection. This is independent of manual skill checking.
+;(function()
+    local CollectionService=game:GetService("CollectionService")
+    local PFS=game:GetService("PathfindingService")
+    local resources=loadModule(shared,"LifeSkillData")
+    local inventory=loadModule(ps,"InventoryState")
+    local autoResourceBtn=switch(life,"Auto gather",0,177,480,"Visit selected resource types")
+    local choose=smallButton(life,"Select resources",0,218,480,34,true)
+    local info=label(life,"Select one or more resources.",0,257,480,38,11,false,COLORS.dim)
+    local dropdown=new("ScrollingFrame",life,{Position=UDim2.fromOffset(4,300),Size=UDim2.fromOffset(480,170),CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,BorderSizePixel=0,ScrollBarThickness=3,Visible=false})
+    round(dropdown,10);stroke(dropdown,COLORS.accentStroke)
+    dropdown.ScrollBarImageColor3=COLORS.white
+    local selected,known,rows={},{},{}
+    local node,points,index,path,blocked=nil,nil,1,nil,nil
+    local epoch,busy,nextTry,lastProgress,best,arriveAt,requestedAt=0,false,0,0,math.huge,nil,nil
+    local retry={}
+    local wasGathering=false
+    local movementOwner=nil
+    local sprintOwned,nextSprint=false,0
+    local wallLinks,wallUntil,wallCooldown={},0,0
+    local function restoreWall()
+        for _,link in ipairs(wallLinks) do link:Destroy() end
+        table.clear(wallLinks);wallUntil=0
+    end
+    local function stopGatherSprint()
+        if sprintOwned and travelSprintToggle and player:GetAttribute("Sprinting")==true then pcall(travelSprintToggle) end
+        sprintOwned=false;nextSprint=0
+    end
+    local function gatherSprint(now)
+        if not travelSprintToggle or now<nextSprint or player:GetAttribute("Sprinting")==true then return end
+        nextSprint=now+.8
+        local ok=pcall(travelSprintToggle)
+        if ok and player:GetAttribute("Sprinting")==true then sprintOwned=true end
+    end
+    local manualKeys={[Enum.KeyCode.W]=true,[Enum.KeyCode.A]=true,[Enum.KeyCode.S]=true,[Enum.KeyCode.D]=true,[Enum.KeyCode.Space]=true}
+    local function horizontal(v) return Vector3.new(v.X,0,v.Z) end
+    local function say(t) info.Text=t end
+    local function paintResource()
+        paintSwitch(autoResourceBtn,autoResourceActive)
+        local n=0;for _,v in pairs(selected) do if v then n=n+1 end end
+        choose.Text=n==0 and "Select resources" or (tostring(n).." resource types selected")
+    end
+    local function kindOf(n)
+        if not resources or not n:IsA("Model") then return nil end
+        local id=n:GetAttribute("Node")
+        local k=type(id)=="string" and resources.node(id) or nil
+        if k and (k.skill=="Mining" or k.skill=="Lumbering" or k.skill=="Alchemy") then return id,k end
+    end
+    local function addKnown(n)
+        local id,k=kindOf(n);if id then known[id]=k end
+    end
+    local function rebuild()
+        for _,b in ipairs(rows) do b:Destroy() end;table.clear(rows)
+        local ids={};for id in pairs(known) do ids[#ids+1]=id end
+        table.sort(ids,function(a,b) local x,y=known[a],known[b];if x.skill==y.skill then return x.name<y.name end;return x.skill<y.skill end)
+        for i,id in ipairs(ids) do
+            local k=known[id]
+            local b=smallButton(dropdown,"",6,(i-1)*36+6,462,32)
+            local check=new("Frame",b,{Position=UDim2.fromOffset(10,8),Size=UDim2.fromOffset(16,16),BackgroundColor3=COLORS.soft,BorderSizePixel=0})
+            round(check,4);local edge=stroke(check,COLORS.accentStroke)
+            local tick=new("Frame",check,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
+            local a=new("Frame",tick,{Position=UDim2.fromOffset(3,8),Size=UDim2.fromOffset(5,2),Rotation=45,BackgroundColor3=COLORS.black,BorderSizePixel=0});round(a,1)
+            local c=new("Frame",tick,{Position=UDim2.fromOffset(6,7),Size=UDim2.fromOffset(8,2),Rotation=-45,BackgroundColor3=COLORS.black,BorderSizePixel=0});round(c,1)
+            local title=label(b,k.name,36,0,255,32,12,true);title.TextWrapped=false;title.TextTruncate=Enum.TextTruncate.AtEnd
+            local meta=label(b,k.skill.."  /  "..tostring(k.proficiency),288,0,160,32,10,false,COLORS.dim,Enum.TextXAlignment.Right)
+            meta.TextWrapped=false;meta.TextTruncate=Enum.TextTruncate.AtEnd
+            local function paintRow()
+                local on=selected[id]==true
+                tick.Visible=on;check.BackgroundColor3=on and COLORS.white or COLORS.soft
+                edge.Color=on and COLORS.white or COLORS.stroke
+                b.BackgroundColor3=on and COLORS.active or COLORS.surface
+                title.TextColor3=on and COLORS.white or COLORS.text
+            end
+            paintRow();rows[#rows+1]=b
+            connect(b.Activated,function()
+                selected[id]=not selected[id];paintResource();paintRow()
+            end)
+        end
+        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(170,#ids*36+12))
+        if #ids==0 then say("No resource nodes loaded yet. Move into the floor.") end
+    end
+    local function scan()
+        for _,n in ipairs(CollectionService:GetTagged("GatherNode")) do addKnown(n) end
+    end
+    scan();rebuild()
+    connect(CollectionService:GetInstanceAddedSignal("GatherNode"),function(n)
+        local id=kindOf(n);local fresh=id and not known[id];addKnown(n)
+        if fresh and dropdown.Visible then rebuild() end
+    end)
+    local function openDropdown(open)
+        dropdown.Visible=open;choose.Chevron.Arrow.Rotation=open and 180 or 0;life.CanvasSize=UDim2.fromOffset(0,open and 480 or 304)
+        if open then scan();rebuild();life.CanvasPosition=Vector2.new(0,math.max(0,480-life.AbsoluteWindowSize.Y)) end
+    end
+    connect(choose.Activated,function() openDropdown(not dropdown.Visible) end)
+    local function releaseMovement()
+        restoreWall();stopGatherSprint()
+        if movementOwner and movementOwner.Parent then pcall(function() movementOwner:Move(Vector3.zero,false) end) end
+        movementOwner=nil
+    end
+    local function clearRoute()
+        epoch=epoch+1;busy=false;points=nil;index=1;arriveAt=nil;requestedAt=nil;best=math.huge
+        if blocked then blocked:Disconnect();blocked=nil end
+        if path then path:Destroy();path=nil end
+        releaseMovement()
+    end
+    local function abandon(delay)
+        if node then retry[node]=os.clock()+(delay or 8) end
+        node=nil;clearRoute();nextTry=os.clock()+.25
+    end
+    resourceStop=function(reason)
+        autoResourceActive=false;node=nil;clearRoute();paintResource()
+        say(reason or "Auto gather stopped.")
+    end
+    local function hasTool(k)
+        if not resources.Tools or not resources.Tools[k.skill] then return true end
+        if not inventory or type(resources.bestTool)~="function" then return false end
+        return resources.bestTool(k.skill,function(id)
+            for _,v in pairs(inventory.items or {}) do if v.id==id then return true end end
+            return false
+        end)~=nil
+    end
+    local function eligible(n,k)
+        return n.Parent and n:GetAttribute("Depleted")~=true and type(n:GetAttribute("Reach"))=="number"
+            and (tonumber(player:GetAttribute(k.skill.."Skill")) or 0)>=(k.proficiency or 0) and hasTool(k)
+    end
+    local function parts()
+        local c=player.Character;local h=c and c:FindFirstChildOfClass("Humanoid");local r=c and c:FindFirstChild("HumanoidRootPart")
+        if h and r and h.Health>0 and not h.Sit then return h,r end
+    end
+    -- A conservative, wall-only recovery: never disable character or terrain collision globally.
+    local function recoverWall(h,r,w,now)
+        if now<wallCooldown or h.FloorMaterial==Enum.Material.Air or w.Action==Enum.PathWaypointAction.Jump then return false end
+        local delta=w.Position-r.Position;local flat=horizontal(delta)
+        if flat.Magnitude<.4 or math.abs(delta.Y)>3 then return false end
+        local dir=flat.Unit
+        local params=RaycastParams.new();params.FilterType=Enum.RaycastFilterType.Exclude;params.FilterDescendantsInstances={player.Character};params.RespectCanCollide=true
+        local hit=workspace:Raycast(r.Position,dir*4,params)
+        local wall=hit and hit.Instance
+        -- Ignore Terrain, slopes, meshes/unions that could include a floor, and moving parts.
+        if not wall or not wall:IsA("Part") or wall.Shape~=Enum.PartType.Block or not wall.Anchored or not wall.CanCollide or math.abs(hit.Normal.Y)>.12 then return false end
+        if math.abs(wall.CFrame.UpVector.Y)<.98 then return false end
+        local thickness=math.abs(dir:Dot(wall.CFrame.RightVector))*wall.Size.X+math.abs(dir:Dot(wall.CFrame.LookVector))*wall.Size.Z
+        if thickness>3 or wall.Size.Y<5 then return false end
+        local far=hit.Position+dir*(thickness+1.8)
+        local function ground(pos)
+            return workspace:Raycast(pos+Vector3.new(0,2,0),Vector3.new(0,-9,0),params)
+        end
+        local g1,g2=ground(r.Position),ground(far)
+        if not g1 or not g2 or g1.Instance==wall or g2.Instance==wall or g1.Normal.Y<.85 or g2.Normal.Y<.85 or math.abs(g1.Position.Y-g2.Position.Y)>1.5 then return false end
+        restoreWall();wallCooldown=now+5
+        for _,part in ipairs(player.Character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                local link=Instance.new("NoCollisionConstraint");link.Part0=part;link.Part1=wall;link.Parent=part;wallLinks[#wallLinks+1]=link
+            end
+        end
+        wallUntil=now+.5;return #wallLinks>0
+    end
+    local function inReach(n,r)
+        local p=n:GetPivot().Position
+        return math.abs(p.Y-r.Position.Y)<=14 and horizontal(p-r.Position).Magnitude<=(n:GetAttribute("Reach") or 0)-.05
+    end
+    local function nativeTarget(r)
+        local bestNode,score=nil,0
+        for _,n in ipairs(CollectionService:GetTagged("GatherNode")) do
+            local reach=n:GetAttribute("Reach")
+            if n:IsA("Model") and type(reach)=="number" and n:GetAttribute("Depleted")~=true then
+                local p=n:GetPivot().Position;local v=horizontal(r.Position-p).Magnitude-reach
+                if math.abs(p.Y-r.Position.Y)<=14 and v<=score then bestNode,score=n,v end
+            end
+        end
+        return bestNode
+    end
+    local function plan(r)
+        if busy then return end
+        busy=true;local token=epoch;local origin=r.Position
+        local candidates={}
+        for _,n in ipairs(CollectionService:GetTagged("GatherNode")) do
+            local id,k=kindOf(n)
+            if id and selected[id] and eligible(n,k) and (retry[n] or 0)<=os.clock() then
+                local p=n:GetPivot().Position;candidates[#candidates+1]={node=n,kind=k,d=(p-origin).Magnitude}
+            end
+        end
+        table.sort(candidates,function(a,b) return a.d<b.d end)
+        if #candidates==0 then busy=false;nextTry=os.clock()+1.5;say("Waiting for available selected nodes · check tools and proficiency.");return end
+        say("Finding a walkable resource route…")
+        task.spawn(function()
+            local winner,winnerPath,winnerPoints,winnerDistance
+            for i=1,math.min(3,#candidates) do
+                if not autoResourceActive or epoch~=token then break end
+                local item=candidates[i];local n=item.node
+                if n.Parent then
+                    local pos=n:GetPivot().Position
+                    local reach=n:GetAttribute("Reach") or 2
+                    local vec=horizontal(origin-pos);local toward=vec.Magnitude>.1 and vec.Unit or Vector3.new(1,0,0)
+                    local dest=pos+toward*math.max(.3,reach*.65)
+                    local pp=PFS:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5,Costs={Water=math.huge}})
+                    local ok=pcall(function() pp:ComputeAsync(origin,dest) end)
+                    local wp=ok and pp.Status==Enum.PathStatus.Success and pp:GetWaypoints() or nil
+                    if wp and #wp>0 then
+                        local length=0;local prev=origin
+                        for _,w in ipairs(wp) do length=length+(w.Position-prev).Magnitude;prev=w.Position end
+                        if not winnerDistance or length<winnerDistance then
+                            if winnerPath then winnerPath:Destroy() end
+                            winner,winnerPath,winnerPoints,winnerDistance=item,pp,wp,length
+                        else pp:Destroy() end
+                    else pp:Destroy();retry[n]=os.clock()+8 end
+                end
+            end
+            if not autoResourceActive or epoch~=token then if winnerPath then winnerPath:Destroy() end;return end
+            busy=false
+            if not winner then nextTry=os.clock()+1;say("No clear route yet. Trying again…");return end
+            node,path,points,index=winner.node,winnerPath,winnerPoints,math.min(2,#winnerPoints)
+            lastProgress=os.clock();best=math.huge
+            blocked=path.Blocked:Connect(function(i) if i>=index then abandon(5) end end)
+            say("Traveling to "..winner.kind.name)
+        end)
+    end
+    connect(autoResourceBtn.Activated,function()
+        if autoResourceActive then resourceStop();return end
+        if movementState.active and movementState.stop then movementState.stop("Auto gather selected.") end
+        discoverCallbacks()
+        if not resources or not lifeState or not (directGather or sendKey) then say("Gather controller unavailable.");return end
+        if travelStop then travelStop("Resource travel selected.") end
+        autoResourceActive=true;autoGather=true;refresh();paintResource();nextTry=0
+        openDropdown(true)
+    end)
+    connect(UIS.InputBegan,function(input,processed)
+        if not processed and autoResourceActive and not UIS:GetFocusedTextBox() and manualKeys[input.KeyCode] then resourceStop("Manual movement — auto gather stopped.") end
+    end)
+    connect(player.CharacterAdded,function() if autoResourceActive then resourceStop("Respawned — auto gather stopped.") end end)
+    connect(Run.Heartbeat,function()
+        if not autoResourceActive or unloaded then return end
+        if wallUntil>0 and os.clock()>=wallUntil then restoreWall() end
+        if not autoGather then autoGather=true;refresh() end
+        if not focus or UIS:GetFocusedTextBox() then releaseMovement();return end
+        local h,r=parts()
+        if not r or player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then resourceStop("Character unavailable.");return end
+        if wallUntil>0 and h.FloorMaterial==Enum.Material.Air then restoreWall() end
+        if lifeState.fishing then releaseMovement();say("Waiting for fishing to finish.");return end
+        if lifeState.gathering then
+            releaseMovement();wasGathering=true;say("Gathering · Auto Skill Check active");return
+        elseif wasGathering then
+            wasGathering=false;abandon(4);return
+        end
+        if requestedAt then
+            if os.clock()-requestedAt>2 then abandon(10) end
+            return
+        end
+        if node then
+            local id,k=kindOf(node)
+            if not id or not selected[id] or not eligible(node,k) then abandon(2);return end
+            if inReach(node,r) and nativeTarget(r)==node then
+                releaseMovement();arriveAt=arriveAt or os.clock()
+                -- Let the native nearby-node prompt update before invoking it.
+                if os.clock()-arriveAt>.2 and lifeState.nodeInReach then
+                    local ok=directGather and pcall(directGather) or (lifeState.Key and tap(lifeState.Key))
+                    if ok then requestedAt=os.clock() else abandon(5) end
+                elseif os.clock()-arriveAt>2 then abandon(5) end
+                return
+            end
+            arriveAt=nil
+            if points then
+                local w=points[index]
+                if w then
+                    local d=horizontal(w.Position-r.Position).Magnitude
+                    if d<2.5 and math.abs(w.Position.Y-r.Position.Y)<7 and index<#points then index=index+1;best=math.huge;lastProgress=os.clock();w=points[index];d=horizontal(w.Position-r.Position).Magnitude end
+                    if d<best-.3 then best=d;lastProgress=os.clock() end
+                    if os.clock()-lastProgress>1.2 and wallUntil==0 and recoverWall(h,r,w,os.clock()) then
+                        lastProgress=os.clock();say("Recovering from a wall · collision restores automatically")
+                    elseif os.clock()-lastProgress>4 then abandon(8);return end
+                    if w.Action==Enum.PathWaypointAction.Jump and d<8 and h.FloorMaterial~=Enum.Material.Air then h.Jump=true end
+                    if index==#points and d<1.2 then abandon(6);return end
+                else abandon(6) end
+            end
+        elseif os.clock()>=nextTry then
+            local any=false;for _,v in pairs(selected) do if v then any=true;break end end
+            if any then plan(r) else say("Select resources to begin.") end
+        end
+    end)
+    connect(Run.RenderStepped,function()
+        if not autoResourceActive or unloaded or not focus or UIS:GetFocusedTextBox() or lifeState.gathering or lifeState.fishing or requestedAt then return end
+        local h,r=parts();local w=points and points[index]
+        if not h or not w or not node or arriveAt then return end
+        local dir=horizontal(w.Position-r.Position)
+        if dir.Magnitude>.4 then movementOwner=h;h:Move(dir.Unit,false);gatherSprint(os.clock()) end
+    end)
+end)()
+
+startup.stage="Initializing visuals"
+-- Visual overlays, independent settings and explicit cleanup.
+;(function()
+    local page=pages.Visuals
+    local cs=game:GetService("CollectionService")
+    local resourceData=loadModule(shared,"LifeSkillData")
+    local npcData=loadModule(shared,"NPCData")
+    local fighterData=loadModule(shared,"FighterData")
+    local villagerState=ps:FindFirstChild("VillagerState") and loadModule(ps,"VillagerState")
+    local playerNames=loadModule(shared,"PlayerNames")
+    local settings,rows,entries={},{},{}
+    local tweenService=game:GetService("TweenService")
+    local categories={"Player","NPC","Mob","Ore","Tree","Plant"}
+    local palette={Color3.fromRGB(230,88,88),Color3.fromRGB(236,208,84),Color3.fromRGB(91,209,126),Color3.fromRGB(239,154,76),Color3.fromRGB(179,126,229),Color3.fromRGB(181,134,91),Color3.fromRGB(255,120,190),Color3.fromRGB(235,235,235)}
+    local colorNames={"Red","Yellow","Green","Orange","Purple","Brown","Pink","White"}
+    local allyColor=palette[3]
+    local defaults={1,8,4,2,3,5}
+    label(page,"Visuals",6,4,474,32,19,true)
+    heading(page,"ENTITY OVERLAYS",6,44,474)
+    local open=nil
+    local pop=new("Frame",page,{Position=UDim2.fromOffset(6,8),Size=UDim2.fromOffset(474,160),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Visible=false,ZIndex=30,Active=true})
+    round(pop,12);stroke(pop,COLORS.accentStroke)
+    local popTitle=label(pop,"ESP settings",12,6,410,24,11,true)
+    local close=smallButton(pop,"×",434,6,28,26)
+    local studs=switch(pop,"Show studs",12,38,216)
+    local outline=switch(pop,"Show outline",240,38,222)
+    local swatches={}
+    for i,name in ipairs(colorNames) do
+        local b=smallButton(pop,name,12+((i-1)%4)*114,84+math.floor((i-1)/4)*34,108,28)
+        b.BackgroundColor3=palette[i];b.TextColor3=COLORS.black
+        swatches[i]={button=b,border=b:FindFirstChildOfClass("UIStroke")}
+    end
+    local minus=smallButton(pop,"−",12,158,32,28)
+    local size=label(pop,"Text size: 14",51,158,138,28,12,true)
+    local plus=smallButton(pop,"+",196,158,32,28)
+    local hp=switch(pop,"Show health",240,154,222)
+    local percent=switch(pop,"Show health %",240,196,222)
+    for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
+    local function paint()
+        local st=open and settings[open];if not st then return end
+        popTitle.Text=open:upper().." ESP / SETTINGS";paintSwitch(studs,st.studs);paintSwitch(outline,st.outline)
+        for i,swatch in ipairs(swatches) do
+            local chosen=st.palette==i
+            swatch.button.Visible=true
+            swatch.button.Text=colorNames[i]..(chosen and " ✓" or "")
+            swatch.border.Color=chosen and COLORS.text or COLORS.stroke
+            swatch.border.Thickness=chosen and 2 or 1
+        end
+        local healthOptions=open=="Mob" or open=="Player" or open=="NPC"
+        hp.Visible=healthOptions;paintSwitch(hp,st.hp==true)
+        percent.Visible=healthOptions;paintSwitch(percent,st.percent==true)
+        pop.Size=UDim2.fromOffset(474,healthOptions and 244 or 200)
+        size.Text="Text size: "..st.size
+    end
+    for i,name in ipairs(categories) do
+        local y=76+(i-1)*54
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false};settings[name]=st
+        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
+        local b=switch(page,name.." ESP",6,y,430,sub,46)
+        local dots=smallButton(page,"•••",444,y+6,36,34);rows[name]=b
+        paintSwitch(b,false)
+        connect(b.Activated,function() st.on=not st.on;paintSwitch(b,st.on) end)
+        connect(dots.Activated,function()
+            if open==name then open=nil;pop.Visible=false;return end
+            open=name;paint()
+            local top=page.CanvasPosition.Y+8
+            -- Use logical canvas units when UIScale is below 1.
+            local bottom=page.CanvasPosition.Y+page.AbsoluteWindowSize.Y/math.max(uiScale.Scale,.01)-8
+            local ph=pop.Size.Y.Offset
+            local py=y+50
+            if py+ph>bottom then py=y-ph-6 end
+            py=math.clamp(py,top,math.max(top,bottom-ph))
+            pop.Position=UDim2.fromOffset(6,py);pop.Visible=true
+        end)
+    end
+    connect(close.Activated,function() open=nil;pop.Visible=false end)
+    connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then open=nil;pop.Visible=false end end)
+    connect(studs.Activated,function() if open then settings[open].studs=not settings[open].studs;paint() end end)
+    connect(outline.Activated,function() if open then settings[open].outline=not settings[open].outline;paint() end end)
+    for i,swatch in ipairs(swatches) do
+        connect(swatch.button.Activated,function()
+            if not open then return end
+            local st=settings[open];st.palette=i;st.color=palette[i];paint()
+        end)
+    end
+    connect(hp.Activated,function() if open=="Mob" or open=="Player" then settings[open].hp=not settings[open].hp;paint() end end)
+    connect(percent.Activated,function() if open=="Mob" or open=="Player" then settings[open].percent=not settings[open].percent;paint() end end)
+    connect(minus.Activated,function() if open then settings[open].size=math.max(9,settings[open].size-1);paint() end end)
+    connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
+    -- Use the game's visible leaderboard rows; resolve a fresh identity on every
+    -- click because the leaderboard reuses its rows while scrolling.
+    heading(page,"CAMERA",6,410,474)
+    page.CanvasSize=UDim2.fromOffset(0,532)
+    local spectateBtn=switch(page,"Click to spectate",6,440,474,"Click a leaderboard player again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,492,474,28,11,false,COLORS.dim)
+    local spectateEnabled=false
+    local target=nil
+    local previousSubject,previousType,activeCamera=nil,nil,nil
+    local hooks={}
+    local previousZoom=nil
+    local streaming={busy=false,next=0,last=nil,revision=0}
+    local function requestSpectateArea(p)
+        if unloaded or player:GetAttribute("BossFight")~=nil or not workspace.StreamingEnabled or streaming.busy or streaming.last~=nil or os.clock()<streaming.next then return end
+        local r=p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        if not r then return end
+        local at=r.Position
+        if streaming.last and (streaming.last-at).Magnitude<70 and os.clock()<streaming.next+8 then return end
+        streaming.next=os.clock()+3;streaming.busy=true;streaming.last=at
+        local revision=streaming.revision
+        task.spawn(function()
+            pcall(function() player:RequestStreamAroundAsync(at,3) end)
+            streaming.busy=false
+            if revision~=streaming.revision then streaming.next=0 end
+        end)
+    end
+    local function localHumanoid()
+        return player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+    end
+    local function stopSpectate(reason)
+        if target then
+            local camera=workspace.CurrentCamera
+            if camera then
+                local subject=previousSubject
+                if not subject or not subject.Parent or (subject:IsA("Humanoid") and subject.Health<=0) then subject=localHumanoid() end
+                if subject then camera.CameraSubject=subject end
+                camera.CameraType=previousType or Enum.CameraType.Custom
+            end
+        end
+        if previousZoom then pcall(function() player.CameraMaxZoomDistance=previousZoom end);previousZoom=nil end
+        streaming.revision=streaming.revision+1;streaming.last=nil;streaming.next=0
+        target=nil;previousSubject=nil;previousType=nil;activeCamera=nil
+        spectateStatus.Text=reason or (spectateEnabled and "Click a player in the leaderboard." or "Spectate: off")
+    end
+    local function rowTarget(row)
+        local name=row:FindFirstChild("PlayerName")
+        local copy=row:FindFirstChild("UsernameCopy")
+        local text=name and name.Visible and name.Text or nil
+        local username=copy and copy.Visible and copy.Text or nil
+        local result=nil
+        for _,p in ipairs(Players:GetPlayers()) do
+            if not (playerNames and playerNames.unlisted(p)) then
+                local display=playerNames and playerNames.of(p) or p.DisplayName
+                local permitted=playerNames and playerNames.username(player,p) or nil
+                if not permitted and (not playerNames or (not playerNames.hidden(p) and not playerNames.disguised(p))) then permitted=p.Name end
+                local matches=(username and permitted==username) or (not username and text and (display==text or permitted==text))
+                if matches then
+                    if result then return nil end -- never guess on duplicate display names
+                    result=p
+                end
+            end
+        end
+        return result
+    end
+    local function choose(row)
+        if unloaded or not spectateEnabled or not row.Visible then return end
+        if player:GetAttribute("BossFight")~=nil then spectateStatus.Text="Spectating paused during your boss encounter.";return end
+        local p=rowTarget(row)
+        if not p then spectateStatus.Text="Player could not be identified from this row.";return end
+        if p==player or p==target then stopSpectate();return end
+        local h=p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+        local camera=workspace.CurrentCamera
+        if not h or h.Health<=0 or not camera then spectateStatus.Text="Player is unavailable.";return end
+        if not target then
+            previousSubject=camera.CameraSubject;previousType=camera.CameraType
+            previousZoom=player.CameraMaxZoomDistance
+            pcall(function() player.CameraMaxZoomDistance=math.max(previousZoom,100) end)
+        end
+        streaming.revision=streaming.revision+1;streaming.last=nil;streaming.next=0
+        target=p;activeCamera=camera
+        requestSpectateArea(p)
+        camera.CameraType=Enum.CameraType.Custom;camera.CameraSubject=h
+        spectateStatus.Text="Spectating: "..(playerNames and playerNames.of(p) or p.DisplayName)
+    end
+    local function clearHooks()
+        for row,button in pairs(hooks) do button:Destroy();hooks[row]=nil end
+    end
+    local function updateRows()
+        local board=pg:FindFirstChild("Leaderboard")
+        local holder=board and board:FindFirstChild("Holder")
+        local list=holder and holder:FindFirstChild("List")
+        for row,button in pairs(hooks) do
+            if not list or row.Parent~=list or not button.Parent then button:Destroy();hooks[row]=nil end
+        end
+        if not list then return end
+        for _,row in ipairs(list:GetChildren()) do
+            if row:IsA("Frame") and row.Name=="Row" and not hooks[row] then
+                local button=new("TextButton",row,{Name="RinSpectateClick",Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text="",AutoButtonColor=false,BorderSizePixel=0,ZIndex=20,Selectable=false})
+                hooks[row]=button
+                button.Activated:Connect(function() choose(row) end)
+            end
+        end
+    end
+    local function setSpectate(value)
+        spectateEnabled=value==true;paintSwitch(spectateBtn,spectateEnabled)
+        if spectateEnabled then updateRows();spectateStatus.Text=target and spectateStatus.Text or "Click a player in the leaderboard."
+        else stopSpectate();clearHooks() end
+    end
+    connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
+    function visualProfiles.snapshot()
+        local result={spectate=spectateEnabled,esp={}}
+        for _,name in ipairs(categories) do
+            local st=settings[name]
+            result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent}
+        end
+        return result
+    end
+    function visualProfiles.apply(profile)
+        if type(profile)~="table" then return end -- older profiles keep current visuals
+        if type(profile.esp)=="table" then
+            for _,name in ipairs(categories) do
+                local saved=profile.esp[name];local st=settings[name]
+                if type(saved)=="table" then
+                    for _,key in ipairs({"on","studs","outline","hp","percent"}) do
+                        if type(saved[key])=="boolean" then st[key]=saved[key] end
+                    end
+                    if type(saved.palette)=="number" and palette[saved.palette] then
+                        st.palette=saved.palette;st.color=palette[st.palette]
+                    end
+                    if type(saved.size)=="number" and saved.size==saved.size then st.size=math.clamp(math.floor(saved.size+.5),9,32) end
+                    paintSwitch(rows[name],st.on)
+                end
+            end
+        end
+        if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
+        paint()
+    end
+    connect(player.CharacterAdded,function() stopSpectate() end)
+    connect(Players.PlayerRemoving,function(p) if target==p then stopSpectate("Player left. Camera restored.") end end)
+    local function updateSpectate()
+        if player:GetAttribute("BossFight")~=nil then
+            if target then stopSpectate("Boss encounter: camera restored.") end
+            return
+        end
+        if not spectateEnabled then return end
+        updateRows()
+        if target then
+            local h=target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+            local camera=workspace.CurrentCamera
+            if not h or h.Health<=0 or target.Parent~=Players or (playerNames and playerNames.unlisted(target)) or not camera then stopSpectate("Player unavailable. Camera restored.");return end
+            if activeCamera~=camera then activeCamera=camera;camera.CameraType=Enum.CameraType.Custom end
+            if camera.CameraSubject~=h then camera.CameraSubject=h end
+            requestSpectateArea(target)
+        end
+    end
+    -- Distant labels use existing client position data, never force model streaming.
+    local farEntries={}
+    local nextFarUpdate=0
+    local farRange={Mob=1200,NPC=1600}
+    local farLimit={Mob=48,NPC=32}
+    local function removeFar(key)
+        local e=farEntries[key]
+        if e then e.bill:Destroy();e.anchor:Destroy();farEntries[key]=nil end
+    end
+    local function clearFar()
+        for key in pairs(farEntries) do removeFar(key) end
+        nextFarUpdate=0
+    end
+    local function remove(key)
+        local e=entries[key];if e then if e.hpTween then e.hpTween:Cancel() end;e.bill:Destroy();e.highlight:Destroy();if e.bar then e.bar:Destroy() end;entries[key]=nil end
+    end
+    espCleanup=function()
+        clearFar()
+        for key in pairs(entries) do remove(key) end
+        if unloaded then stopSpectate();clearHooks() end
+    end
+    local function escapeRichText(value)
+        return (tostring(value):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
+    end
+    local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
+        local st=settings[category];if not st.on or not model or not model.Parent then return end
+        local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
+        if not part then return end
+        local distance=(part.Position-origin).Magnitude
+        seen[key]=true
+        local e=entries[key]
+        if e and (e.model~=model or e.category~=category) then remove(key);e=nil end
+        if not e then
+            local bill=new("BillboardGui",gui,{Adornee=part,AlwaysOnTop=true,Size=UDim2.fromOffset(240,65),StudsOffsetWorldSpace=Vector3.new(0,3,0),LightInfluence=0})
+            local txt=new("TextLabel",bill,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextStrokeTransparency=.35,TextWrapped=true})
+            local hi=new("Highlight",gui,{Adornee=model,FillTransparency=1,OutlineTransparency=0,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
+            e={model=model,bill=bill,text=txt,highlight=hi,category=category};entries[key]=e
+            if category=="Player" or category=="Mob" or (category=="NPC" and model:GetAttribute("Fighter")~=nil) then
+                local extents=model:IsA("Model") and model:GetExtentsSize() or part.Size
+                local side=math.clamp(math.max(extents.X,extents.Z)*.5+.45,1.7,12)
+                local height=math.clamp(extents.Y*.8,3,14)
+                local bar=new("BillboardGui",gui,{Adornee=part,AlwaysOnTop=true,Size=UDim2.new(0,11,height,0),StudsOffset=Vector3.new(side,0,0),LightInfluence=0,Enabled=false})
+                local bg=new("Frame",bar,{Position=UDim2.fromOffset(1,1),Size=UDim2.new(1,-2,1,-2),BackgroundColor3=Color3.fromRGB(12,18,16),BorderSizePixel=0,ClipsDescendants=true})
+                round(bg,3);stroke(bg,Color3.fromRGB(82,108,93))
+                local track=new("Frame",bg,{Position=UDim2.fromOffset(2,2),Size=UDim2.new(1,-4,1,-4),BackgroundColor3=Color3.fromRGB(31,45,38),BorderSizePixel=0,ClipsDescendants=true})
+                local fill=new("Frame",track,{AnchorPoint=Vector2.new(0,1),Position=UDim2.fromScale(0,1),Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0})
+                new("UIGradient",fill,{Rotation=90,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(177,255,187)),ColorSequenceKeypoint.new(.22,Color3.fromRGB(84,226,139)),ColorSequenceKeypoint.new(1,Color3.fromRGB(24,132,89))})})
+                for _,fraction in ipairs({.25,.5,.75}) do
+                    new("Frame",track,{Position=UDim2.new(0,0,fraction,0),Size=UDim2.new(1,0,0,1),BackgroundColor3=Color3.fromRGB(12,25,19),BackgroundTransparency=.45,BorderSizePixel=0,ZIndex=3})
+                end
+                e.bar=bar;e.fill=fill
+            end
+        end
+        e.bill.Adornee=part
+        local distanceText=st.studs and ("\n"..math.floor(distance+.5).." studs") or ""
+        local healthText=""
+        local hasHealth=type(health)=="number" and health==health and health>=0 and health<math.huge
+        local hasMax=type(maxHealth)=="number" and maxHealth>0 and maxHealth<math.huge
+        local showHealth=st.hp==true and hasHealth
+        local showPercent=st.percent==true and hasHealth and hasMax
+        if showHealth then
+            if hasMax then healthText=string.format("\nHP: %d / %d",math.ceil(health),math.floor(maxHealth))
+            else healthText=string.format("\nHP: %d",math.ceil(health)) end
+        end
+        if showPercent then
+            healthText=healthText..string.format("\n%d%% health",math.floor(math.clamp(health/maxHealth,0,1)*100+.5))
+        end
+        if e.bar then
+            e.bar.Adornee=part;e.bar.Enabled=showPercent
+            if e.bar.Enabled then
+                local ratio=math.clamp(health/maxHealth,0,1)
+                if e.hpRatio==nil then e.fill.Size=UDim2.fromScale(1,ratio)
+                elseif ratio~=e.hpRatio then
+                    if e.hpTween then e.hpTween:Cancel() end
+                    e.hpTween=tweenService:Create(e.fill,TweenInfo.new(.14,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Size=UDim2.fromScale(1,ratio)})
+                    e.hpTween:Play()
+                end
+                e.hpRatio=ratio
+            else
+                if e.hpTween then e.hpTween:Cancel();e.hpTween=nil end
+                e.hpRatio=nil
+            end
+        end
+        e.text.RichText=category=="Player"
+        if category=="Player" then
+            local small=math.max(7,math.floor(st.size*.72))
+            local secondary=username and ('\n<font size="'..small..'">'..escapeRichText("@"..username)..'</font>') or ""
+            e.text.Text=escapeRichText(title)..secondary..healthText..distanceText
+        else
+            e.text.Text=title..healthText..distanceText
+        end
+        local color=overrideColor or st.color
+        local _,lineBreaks=e.text.Text:gsub("\n","")
+        e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,(lineBreaks+1)*(st.size+5)))
+        e.text.TextColor3=color;e.text.TextSize=st.size;e.highlight.OutlineColor=color;e.highlight.Enabled=st.outline
+    end
+    local function updateFar(origin,nearNPCs,now)
+        -- Remove duplicate or disabled markers immediately, even between distant refreshes.
+        for key,e in pairs(farEntries) do
+            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) then
+                removeFar(key)
+            end
+        end
+        if now<nextFarUpdate then return end
+        nextFarUpdate=now+.45
+        local candidates={Mob={},NPC={}}
+        local function add(key,category,id,position,title)
+            if typeof(position)~="Vector3" then return end
+            local distance=(position-origin).Magnitude
+            if distance>farRange[category] or distance~=distance then return end
+            table.insert(candidates[category],{key=key,id=id,position=position,title=title,distance=distance})
+        end
+        if settings.Mob.on then
+            for _,handle in ipairs(mobState.handles()) do
+                if handle.Parent and handle:IsA("CFrameValue") and handle:GetAttribute("Dead")~=true and not entries[handle] then
+                    local id=handle:GetAttribute("MobId");local d=data[id]
+                    if type(id)=="string" then add(handle,"Mob",id,handle.Value.Position,(d and d.name) or id) end
+                end
+            end
+        end
+        if settings.NPC.on and villagerState and type(villagerState.positions)=="table" and npcData then
+            for id,pos in pairs(villagerState.positions) do
+                local d=npcData[id]
+                if not nearNPCs[id] and type(d)=="table" and d.id==id and type(d.name)=="string" then
+                    add("farNPC:"..id,"NPC",id,pos,d.name)
+                end
+            end
+        end
+        local kept={}
+        for category,list in pairs(candidates) do
+            table.sort(list,function(a,b) return a.distance<b.distance end)
+            local st=settings[category]
+            for i=1,math.min(#list,farLimit[category]) do
+                local v=list[i];local key=v.key;kept[key]=true
+                local e=farEntries[key]
+                if not e then
+                    -- Attachments are just positional markers, not physics parts or NPC models.
+                    local anchor=new("Attachment",workspace.Terrain,{Name="RinDistantESP",Position=v.position+Vector3.new(0,3,0)})
+                    local bill=new("BillboardGui",gui,{Adornee=anchor,AlwaysOnTop=true,Size=UDim2.fromOffset(240,50),LightInfluence=0,MaxDistance=farRange[category]+100})
+                    local txt=new("TextLabel",bill,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextStrokeTransparency=.35,TextWrapped=true})
+                    e={anchor=anchor,bill=bill,text=txt,category=category,id=v.id};farEntries[key]=e
+                end
+                local pos=v.position+Vector3.new(0,3,0)
+                if e.anchor.Position~=pos then e.anchor.Position=pos end
+                local text=v.title..(st.studs and ("\n"..math.floor(v.distance+.5).." studs") or "")
+                if e.text.Text~=text then e.text.Text=text end
+                if e.text.TextColor3~=st.color then e.text.TextColor3=st.color end
+                if e.text.TextSize~=st.size then e.text.TextSize=st.size;e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(50,2*(st.size+5))) end
+            end
+        end
+        for key in pairs(farEntries) do if not kept[key] then removeFar(key) end end
+    end
+    local nextUpdate=0
+    local bossVisualsPaused=false
+    local function pauseBossVisuals()
+        if player:GetAttribute("BossFight")~=nil then
+            if not bossVisualsPaused then
+                bossVisualsPaused=true
+                if target then stopSpectate("Boss encounter: camera restored.") end
+                espCleanup()
+                warn("[Rin Hub] Boss encounter: optional ESP, preview graphics and spectate streaming paused.")
+            end
+            return true
+        end
+        bossVisualsPaused=false
+        return false
+    end
+    -- Keep the pause check in the existing throttled visual loop only.
+    connect(Run.Heartbeat,function()
+        local now=os.clock();if now<nextUpdate then return end;nextUpdate=now+.15
+        if pauseBossVisuals() then return end
+        updateSpectate()
+        local c=player.Character;local root=c and c:FindFirstChild("HumanoidRootPart");if not root then espCleanup();return end
+        local origin=root.Position;local seen={};local nearNPCs={}
+        if settings.Player.on then
+            for _,p in ipairs(Players:GetPlayers()) do if p~=player and p.Character then
+                local h=p.Character:FindFirstChildOfClass("Humanoid")
+                if (not h or h.Health>0) and not (playerNames and playerNames.unlisted(p)) then
+                    local level=p:GetAttribute("Level") or p.Character:GetAttribute("Level")
+                    local display=p.DisplayName
+                    local username=nil
+                    if playerNames then
+                        display=playerNames.of(p)
+                        username=playerNames.username(player,p)
+                        if not username and not playerNames.hidden(p) and not playerNames.disguised(p) then
+                            username=p.Name
+                        end
+                    end
+                    draw(p,p.Character,"Player",display.."  [Lv. "..tostring(level or "?").."]",origin,seen,isAlly(p) and allyColor or nil,username,h and h.Health,h and h.MaxHealth)
+                end
+            end end
+        end
+        if settings.Mob.on then
+            for _,handle in ipairs(mobState.handles()) do if handle.Parent and handle:GetAttribute("Dead")~=true then
+                local m=mobState.resolve(handle);local id=handle:GetAttribute("MobId");local d=data[id]
+                local title=(d and d.name) or tostring(id or (m and m.Name) or "Mob")
+                local health=handle:GetAttribute("Health")
+                local maxHealth=handle:GetAttribute("MaxHealth")
+                local h=m and m:FindFirstChildOfClass("Humanoid")
+                if type(health)~="number" and h then health=h.Health end
+                if type(maxHealth)~="number" and h then maxHealth=h.MaxHealth end
+                draw(handle,m,"Mob",title,origin,seen,nil,nil,health,maxHealth)
+            end end
+        end
+        if settings.NPC.on or settings.Mob.on then
+            local function addNPC(n)
+                if not n:IsA("Model") or not n:IsDescendantOf(workspace) or seen[n] then return end
+                if Players:GetPlayerFromCharacter(n) then return end
+                local handle=mobState.handleOf(n)
+                if handle and seen[handle] then return end
+                local id=n:GetAttribute("NPCId")
+                local kind=n:GetAttribute("Fighter")
+                local d=npcData and type(id)=="string" and npcData[id]
+                local isFighter=kind~=nil
+                local category=isFighter and settings.Mob.on and "Mob" or "NPC"
+                if not settings[category].on then return end
+                if not isFighter and (type(id)~="string" or id=="") then return end
+                local fd=isFighter and fighterData and fighterData.Kinds and fighterData.Kinds[kind]
+                local title=n:GetAttribute("DisplayName")
+                if type(title)~="string" or title=="" then title=(type(d)=="table" and d.name) or (fd and fd.name) or n.Name end
+                local health,maxHealth
+                if isFighter then
+                    local h=n:FindFirstChildOfClass("Humanoid")
+                    health=h and h.Health or n:GetAttribute("Health")
+                    maxHealth=h and h.MaxHealth or n:GetAttribute("MaxHealth")
+                    if n:GetAttribute("Dead")==true or (type(health)=="number" and health<=0) then return end
+                end
+                draw(n,n,category,title,origin,seen,nil,nil,health,maxHealth)
+                if seen[n] and type(id)=="string" then nearNPCs[id]=true end
+            end
+            for _,n in ipairs(cs:GetTagged("NPC")) do addNPC(n) end
+            local fighters=workspace:FindFirstChild("Fighters")
+            if fighters then for _,n in ipairs(fighters:GetChildren()) do if n:GetAttribute("Fighter")~=nil then addNPC(n) end end end
+            if settings.NPC.on then
+                local villagers=workspace:FindFirstChild("ClientVillagers")
+                if villagers then for _,n in ipairs(villagers:GetChildren()) do addNPC(n) end end
+            end
+        end
+        if resourceData and (settings.Ore.on or settings.Tree.on or settings.Plant.on) then
+            for _,n in ipairs(cs:GetTagged("GatherNode")) do if n.Parent and n:GetAttribute("Depleted")~=true then
+                local id=n:GetAttribute("Node");local d=type(id)=="string" and resourceData.node(id)
+                local cat=d and ({Mining="Ore",Lumbering="Tree",Alchemy="Plant"})[d.skill]
+                if cat then draw(n,n,cat,d.name,origin,seen) end
+            end end
+        end
+        for key in pairs(entries) do if not seen[key] then remove(key) end end
+        updateFar(origin,nearNPCs,now)
+    end)
+end)()
+
+startup.stage="Initializing auto fight"
+;(function()
+    -- NPC-only combat coordinator. Uses normal movement, input and the existing defense/clash controllers.
+    local fight={enabled=false,selected={},target=nil,near={},retry={},nextScan=0,nextAttack=0,nextMove=0,phase="Idle",generation=0}
+    local pathService=game:GetService("PathfindingService")
+    local inventory=loadModule(ps,"InventoryState")
+    local hotbar=loadModule(ps,"HotbarState")
+    local items=loadModule(shared,"ItemData")
+    local stats=loadModule(shared,"StatSkills")
+    local hotbarDef=loadModule(shared,"Hotbar")
+    local inventoryRequest=remotes:FindFirstChild("InventoryRequest")
+    local lockOn=loadModule(ps:FindFirstChild("CombatClient"),"LockOn")
+    local shiftLock=nil
+    -- In some places ShiftLock lives directly in PlayerScripts, rather than CombatClient.
+    if not shiftLock then local m=ps:FindFirstChild("ShiftLock",true);if m and m:IsA("ModuleScript") then local ok,v=pcall(require,m);if ok then shiftLock=v end end end
+    local button=switch(combat,"Auto Fight",4,646,480,"Continuous NPC combat · automatic weapon equip",56)
+    heading(combat,"AUTO FIGHT / EXPERIMENTAL",4,610,480)
+    local critBtn=switch(combat,"Auto Crit",4,714,480,"Native charged heavy · safe openings only",56)
+    local skillBtn=switch(combat,"Auto Skill",4,782,480,"Use equipped hotbar skills · cooldown aware",56)
+    local picker=smallButton(combat,"Choose mobs",4,850,480,40,true)
+    local status=label(combat,"Choose mobs, then toggle Auto Fight. Weapon equips automatically.",4,900,480,55,12,false,COLORS.dim)
+    local note=label(combat,"Potion ≤50% · crystal <30% · retreat if healing unavailable. F7 stops.",4,963,480,36,11,false,COLORS.dim)
+    local anchor=smallButton(combat,"Set retreat point here (optional)",4,1011,480,40)
+    local drop=new("Frame",combat,{Position=UDim2.fromOffset(4,900),Size=UDim2.fromOffset(480,292),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Visible=false,ZIndex=30})
+    round(drop,10);stroke(drop,COLORS.accentStroke)
+    local search=new("TextBox",drop,{Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(460,32),BackgroundColor3=COLORS.row,BorderSizePixel=0,Text="",PlaceholderText="Search mob names...",TextColor3=COLORS.text,PlaceholderColor3=COLORS.dim,Font=Enum.Font.Gotham,TextSize=13,ClearTextOnFocus=false,ZIndex=31})
+    round(search,6)
+    local list=new("ScrollingFrame",drop,{Position=UDim2.fromOffset(8,48),Size=UDim2.fromOffset(460,234),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,CanvasSize=UDim2.fromOffset(0,0),ZIndex=31})
+    combat.CanvasSize=UDim2.fromOffset(0,1070)
+    local names={}
+    for id,d in pairs(data) do
+        if type(id)=="string" and type(d)=="table" and type(d.name)=="string" and type(d.attacks)=="table" then table.insert(names,{id=id,name=d.name,boss=d.boss~=nil}) end
+    end
+    table.sort(names,function(a,b) return a.name:lower()<b.name:lower() end)
+    local hudStatus=new("TextLabel",gui,{Name="AutoFightStatus",Position=UDim2.fromScale(.5,.09),AnchorPoint=Vector2.new(.5,0),Size=UDim2.fromOffset(420,42),BackgroundColor3=COLORS.panel,BackgroundTransparency=.2,TextColor3=COLORS.text,TextSize=13,Font=Enum.Font.GothamMedium,TextWrapped=true,Visible=false})
+    round(hudStatus,8);stroke(hudStatus,COLORS.accentStroke)
+    local function say(s)
+        fight.phase=s
+        if status.Text~=s then status.Text=s end
+        hudStatus.Text="AUTO FIGHT"..(not focus and " [BG]" or "").." | "..s.."  [F7: Stop]"
+        hudStatus.Visible=fight.enabled
+    end
+    local function paint()
+        paintSwitch(button,fight.enabled);paintSwitch(critBtn,fight.autoCrit==true);paintSwitch(skillBtn,fight.autoSkill==true)
+        local picked={}
+        for _,m in ipairs(names) do if fight.selected[m.id] then table.insert(picked,m.name) end end
+        picker.Text=#picked==0 and "Choose mobs" or (#picked==1 and picked[1] or tostring(#picked).." mobs selected")
+    end
+    local function rebuild()
+        for _,c in ipairs(list:GetChildren()) do c:Destroy() end
+        local y=0;local q=search.Text:lower()
+        for _,m in ipairs(names) do if q=="" or m.name:lower():find(q,1,true) or m.id:lower():find(q,1,true) then
+            local b=smallButton(list,(fight.selected[m.id] and "[x] " or "[ ] ")..m.name..(m.boss and " (Boss)" or ""),4,y,446,30)
+            b.ZIndex=32;y=y+34
+            b.Activated:Connect(function() fight.selected[m.id]=not fight.selected[m.id] or nil;fight.target=nil;paint();rebuild() end)
+        end end
+        list.CanvasSize=UDim2.fromOffset(0,y)
+    end
+    connect(search:GetPropertyChangedSignal("Text"),rebuild)
+    connect(picker.Activated,function() drop.Visible=not drop.Visible;if drop.Visible then rebuild() end;combat.CanvasSize=UDim2.fromOffset(0,drop.Visible and 1210 or 1070) end)
+    local function horizontal(v) return Vector3.new(v.X,0,v.Z) end
+    local function debugFight(text)
+        print("[Rin Fight V6.76] "..text)
+    end
+    local function rayParams()
+        local rp=RaycastParams.new();rp.FilterType=Enum.RaycastFilterType.Exclude;rp.RespectCanCollide=true
+        local exclude={player.Character}
+        -- Path checks are against solid scenery, not moving NPC bodies.
+        for _,m in ipairs(fight.near) do local model=mobState.resolve(m.handle);if model and model:IsA("Model") then table.insert(exclude,model) end end
+        rp.FilterDescendantsInstances=exclude;return rp
+    end
+    local function combatReach()
+        local typ,id=player:GetAttribute("WeaponType"),player:GetAttribute("WeaponId")
+        if fight.reachId==id and fight.reachType==typ and fight.reach then return fight.reach end
+        local combo=cfg.Combos and cfg.Combos[typ]
+        if cfg.comboFor then local ok,v=pcall(function() return cfg.comboFor(typ,id,cfg.hasteOf(player),cfg.shieldOf(player)) end);if ok and type(v)=="table" then combo=v end end
+        local shortest=math.huge
+        for _,move in ipairs(combo or {}) do for _,hit in ipairs(move.hits or {}) do if type(hit.range)=="number" then shortest=math.min(shortest,hit.range) end end end
+        -- Do not add target model size to the native weapon's reach. Leave
+        -- a buffer for moving targets and the attack windup.
+        fight.reach=shortest<math.huge and math.clamp(shortest,3,14) or 6
+        local longest=.5
+        for _,move in ipairs(combo or {}) do
+            local first=move.hits and move.hits[1]
+            longest=math.max(longest,(tonumber(move.windup) or .35)+(first and tonumber(first.at) or 0))
+        end
+        fight.windup=math.clamp(longest,.20,1.3)
+        fight.reachId=id;fight.reachType=typ;return fight.reach
+    end
+    local function humanoid() local c=player.Character;return c and c:FindFirstChildOfClass("Humanoid") end
+    local function living(handle)
+        if not handle or not handle.Parent or handle:GetAttribute("Dead")==true then return false end
+        local hp=handle:GetAttribute("Health")
+        return type(hp)~="number" or hp>0
+    end
+    local function mobHP(handle)
+        if not handle then return nil end
+        local hp=handle:GetAttribute("Health")
+        if type(hp)=="number" then return hp end
+        local model=mobState.resolve(handle)
+        local hum=model and model:FindFirstChildOfClass("Humanoid")
+        return hum and hum.Health or nil
+    end
+    local function scan(root)
+        local all={}
+        for _,h in ipairs(mobState.handles()) do if living(h) and not sprintState.friendlyNPC(h) then
+            local cf=rawPose(h);local id=h:GetAttribute("MobId")
+            if cf and type(id)=="string" then
+                local delta=cf.Position-root.Position;local distance=horizontal(delta).Magnitude
+                if math.abs(delta.Y)<18 and distance<260 then table.insert(all,{handle=h,id=id,pos=cf.Position,dist=distance}) end
+            end
+        end end
+        table.sort(all,function(a,b) return a.dist<b.dist end);fight.near=all
+    end
+    local moveBinding="RinHubAutoFightMove"
+    function fight.stopSprint()
+        if fight.sprintOwned and travelSprintToggle and player:GetAttribute("Sprinting")==true then pcall(travelSprintToggle) end
+        fight.sprintOwned=false;fight.sprintWanted=false;fight.nextSprint=0
+    end
+    function fight.sprint(wanted,now)
+        fight.sprintWanted=wanted==true
+        if not wanted then if fight.sprintOwned then fight.stopSprint() end;return end
+        if player:GetAttribute("Sprinting")==true or now<(fight.nextSprint or 0) then return end
+        fight.nextSprint=now+.65
+        if not travelSprintToggle then discoverCallbacks() end
+        if travelSprintToggle then
+            local ok=pcall(travelSprintToggle)
+            if ok and player:GetAttribute("Sprinting")==true then fight.sprintOwned=true end
+        end
+    end
+    local function clearPath()
+        fight.stopSprint()
+        fight.generation=fight.generation+1;fight.pathBusy=false;fight.waypoints=nil;fight.pathGoal=nil;fight.pathIndex=1;fight.pathExpiry=0
+        fight.movePoint=nil;fight.moveJump=false
+    end
+    local function halt(h,root)
+        fight.stopSprint()
+        fight.movePoint=nil;fight.moveJump=false
+        if h and fight.moving then h:Move(Vector3.zero,false) end
+        fight.moving=false;fight.progressAt=nil;fight.progressPos=nil
+    end
+    -- Apply world-relative movement AFTER default Roblox PlayerModule input.
+    -- Do not modify WalkSpeed, collision, or bypass native movement restrictions.
+    local function drive(point,jump)
+        fight.movePoint=point;fight.moveJump=jump==true;fight.moving=true
+    end
+    local function moveFight()
+        if unloaded or not fight.enabled or (not focus and not sprintState.fightBackground()) then return end
+        local h,root=humanoid(),getRoot()
+        if not h or not root or h.Health<=0 or (focus and UIS:GetFocusedTextBox()) then return end
+        if not fight.movePoint then h:Move(Vector3.zero,false)
+        else
+            local delta=horizontal(fight.movePoint-root.Position)
+            if fight.moveJump and delta.Magnitude<9 and h.FloorMaterial~=Enum.Material.Air then h.Jump=true end
+            h:Move(delta.Magnitude>.5 and delta.Unit or Vector3.zero,false)
+        end
+        -- Apply the selected defensive heading AFTER native movement updates.
+        if sprintState.fightFaceRender then sprintState.fightFaceRender(root,h,os.clock()) end
+    end
+    local function unguard()
+        if fight.guard then
+            fight.guard=false
+            if fight.guardNative then if directParryUp then pcall(directParryUp) end
+            elseif sendKey then pcall(sendKey,parryKey,false) end
+            fight.guardNative=nil
+        end
+    end
+    local function guard()
+        if fight.guard or activeKeys[parryKey] or (focus and UIS:IsKeyDown(parryKey)) then return end
+        local ok=false
+        if directParryDown and directParryUp then fight.guardNative=true;ok=pcall(directParryDown) end
+        fight.guard=ok;fight.guardRequested=os.clock();fight.guardUntil=fight.guardRequested+.35
+    end
+    local function releaseCrit(cancel)
+        if not fight.critHeld then return end
+        if cancel then
+            local own=feintState.read(os.clock())
+            if own and own.kind=="charge" and own.fn then pcall(own.fn)
+            end -- Never inject a mouse click to cancel a charge.
+        end
+        fight.critHeld=false
+        if fight.critNative then if sprintState.heavyUp then pcall(sprintState.heavyUp) end
+        elseif sendKey then pcall(sendKey,cfg.Keys.Heavy,false) end
+        fight.critNative=nil
+    end
+    local function stop(reason)
+        if not fight.enabled then return end
+        releaseCrit(true)
+        fight.enabled=false;Run:UnbindFromRenderStep(moveBinding);clearPath();unguard();halt(humanoid(),getRoot());clashMouse.release()
+        if sprintState.fightReleaseFacing then sprintState.fightReleaseFacing() end
+        fight.retreatReason=nil;fight.pauseAfterRecovery=nil;fight.facePoint=nil
+        if fight.savedShift and shiftLock and shiftLock.set then pcall(shiftLock.set,true) end
+        fight.savedShift=nil;fight.hitAt=nil;fight.attackAttempt=nil;fight.guardUntil=nil
+        if fight.heal and hotbar and fight.heal.slot then
+            local c=player.Character
+            if c and c:GetAttribute("HeldUid")==fight.heal.uid then pcall(hotbar.press,fight.heal.slot) end
+        end
+        fight.heal=nil;fight.target=nil;fight.retreat=false;fight.near={}
+        if fight.saved then
+            autoParry=fight.saved.parry;autoDodge=fight.saved.dodge;autoClash=fight.saved.clash
+            feintState.enabled=fight.saved.feint;ignorePlayers=fight.saved.ignore
+            fight.saved=nil
+            if not autoParry and not autoDodge then table.clear(pending);releaseKeys() end
+            refresh()
+        end
+        say(reason or "Stopped.");paint()
+    end
+    sprintState.fightStop=stop
+    sprintState.fightActive=function() return fight.enabled end
+    local function route(h,root,goal,now)
+        if now<fight.nextMove then return fight.movePoint~=nil end
+        fight.nextMove=now+.12
+        if fight.moving then
+            if not fight.progressAt then fight.progressPos=root.Position;fight.progressAt=now
+            elseif now-fight.progressAt>=1.8 then
+                if fight.progressPos and (root.Position-fight.progressPos).Magnitude<.8 and horizontal(goal-root.Position).Magnitude>3 then
+                    clearPath();fight.pathFailed=(fight.pathFailed or 0)+1;fight.forcePathUntil=now+5
+                    warn(string.format("[Rin Fight] No movement: WalkSpeed %.1f, state %s, anchored %s",h.WalkSpeed,h:GetState().Name,tostring(root.Anchored)))
+                else fight.pathFailed=0 end
+                fight.progressPos=root.Position;fight.progressAt=now
+            end
+        end
+        local rp=rayParams()
+        local delta=goal-root.Position
+        local flat=horizontal(delta)
+        local support=workspace:Raycast(goal+Vector3.new(0,8,0),Vector3.new(0,-26,0),rp)
+        local direct=flat.Magnitude<1 or not workspace:Raycast(root.Position,flat,rp)
+        if direct and support and math.abs(support.Position.Y-root.Position.Y)<8 and now>=(fight.forcePathUntil or 0) then
+            if fight.waypoints or fight.pathBusy then clearPath() end
+            drive(goal,false);return true
+        end
+        -- Ground the destination so sloped ground does not produce a floating goal.
+        local destination=support and (support.Position+Vector3.new(0,.1,0)) or goal
+        if fight.pathGoal and (fight.pathGoal-destination).Magnitude>8 then clearPath() end
+        if fight.waypoints and now>fight.pathExpiry then clearPath() end
+        if not fight.waypoints and not fight.pathBusy and now>=(fight.nextPath or 0) then
+            fight.nextPath=now+.65;fight.pathBusy=true;fight.pathGoal=destination
+            local gen=fight.generation;local from=root.Position
+            task.spawn(function()
+                local path=pathService:CreatePath({AgentRadius=2,AgentHeight=5,AgentCanJump=true,WaypointSpacing=5})
+                local ok=pcall(function() path:ComputeAsync(from,destination) end)
+                local points=ok and path.Status==Enum.PathStatus.Success and path:GetWaypoints() or nil
+                path:Destroy()
+                if not fight.enabled or gen~=fight.generation then return end
+                fight.pathBusy=false
+                if points and #points>0 then fight.waypoints=points;fight.pathIndex=math.min(2,#points);fight.pathExpiry=os.clock()+8
+                else fight.pathFailed=(fight.pathFailed or 0)+1 end
+            end)
+        end
+        if fight.waypoints then
+            local p=fight.waypoints[fight.pathIndex]
+            while p and horizontal(root.Position-p.Position).Magnitude<2.5 and math.abs(root.Position.Y-p.Position.Y)<7 do
+                fight.pathIndex=fight.pathIndex+1;p=fight.waypoints[fight.pathIndex]
+            end
+            if p then drive(p.Position,p.Action==Enum.PathWaypointAction.Jump);return true end
+            clearPath();fight.nextPath=0
+        end
+        halt(h,root);return false
+    end
+    function fight.rotateRaw(root,pos,precision)
+        if not pos then return false end
+        local delta=horizontal(pos-root.Position)
+        if delta.Magnitude<=.15 then return false end
+        local forward=horizontal(root.CFrame.LookVector)
+        if forward.Magnitude<.001 or forward.Unit:Dot(delta.Unit)<(precision or .94) then
+            root.CFrame=CFrame.lookAt(root.Position,root.Position+delta.Unit)
+        end
+        return true
+    end
+    function sprintState.fightReleaseFacing()
+        local h=fight.faceHumanoid
+        if h and h.Parent and fight.faceAutoRotate~=nil then h.AutoRotate=fight.faceAutoRotate end
+        fight.faceHumanoid=nil;fight.faceAutoRotate=nil;fight.faceLock=nil
+    end
+    function fight.applyFacing(root,h,now)
+        local lock=fight.faceLock
+        if not lock or now>lock.untilTime or not h or not h.Parent or sprintState.friendlyNPC(lock.entry.handle)
+            or (combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then
+            if lock then sprintState.fightReleaseFacing() end
+            return false
+        end
+        local point=sprintState.parrySource(lock.entry) or lock.point
+        if not point then sprintState.fightReleaseFacing();return false end
+        lock.point=point
+        if horizontal(point-root.Position).Magnitude<=.15 then
+            local pose=lock.entry.handle and lock.entry.handle.Parent and rawPose(lock.entry.handle)
+            if pose then
+                local direction=horizontal(-pose.LookVector)
+                if direction.Magnitude>.001 then point=root.Position+direction.Unit end
+            end
+        end
+        if fight.faceHumanoid~=h then
+            local previous=fight.faceHumanoid
+            if previous and previous.Parent and fight.faceAutoRotate~=nil then previous.AutoRotate=fight.faceAutoRotate end
+            fight.faceHumanoid=h;fight.faceAutoRotate=h.AutoRotate
+        end
+        h.AutoRotate=false
+        return fight.rotateRaw(root,point,.999)
+    end
+    function fight.lockFacing(root,e,at,now)
+        if not e or not e.handle then return false end
+        local lock=fight.faceLock
+        if lock and lock.committed and lock.entry~=e and now<lock.impact+.045 then
+            fight.applyFacing(root,humanoid(),now);return false
+        end
+        if not lock or lock.entry~=e then
+            lock={entry=e,impact=at,untilTime=at+.13,point=sprintState.parrySource(e)}
+            fight.faceLock=lock
+        else
+            lock.impact=at;lock.untilTime=math.max(lock.untilTime,at+.13)
+        end
+        return fight.applyFacing(root,humanoid(),now)
+    end
+    sprintState.fightFaceRender=function(root,h,now)
+        if fight.enabled and fight.faceLock then fight.applyFacing(root,h,now) end
+    end
+    local function rotate(root,pos)
+        -- Offensive tracking, retreat and charge cannot overwrite a reserved parry heading.
+        if fight.faceLock and fight.applyFacing(root,humanoid(),os.clock()) then return end
+        fight.rotateRaw(root,pos)
+    end
+    local function closestDanger(root,now)
+        local imminent,at,count,unblockable=nil,math.huge,0,false
+        for _,e in ipairs(pending) do
+            if not e.other and not sprintState.friendlyNPC(e.handle) and not e.responded and e.impact and now<=e.impact+(e.duration or 0)+.04 then
+                local t=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
+                local pose=e.handle and rawPose(e.handle)
+                local near=pose and not e.center and not e.charge and math.abs(pose.Position.Y-root.Position.Y)<7
+                    and horizontal(pose.Position-root.Position).Magnitude<=math.clamp((e.attack and tonumber(e.attack.range) or 6)+3,9,20)
+                if t and t-now>=-.035 and t-now<1.8 and (threatened(e,root,e.action) or near) then
+                    count=count+1
+                    if t<at then imminent=e;at=t end
+                    if e.action=="dodge" or e.need or e.tell=="unblockable" or e.action=="manual" or not e.action then unblockable=true end
+                end
+            end
+        end
+        return imminent,at,count,unblockable
+    end
+    sprintState.fightFaceExact=function(root,e,at,now)
+        if not fight.enabled then return false end
+        return fight.lockFacing(root,e,at,now)
+    end
+    sprintState.fightDefenseRejected=function(e)
+        if fight.faceLock and fight.faceLock.entry==e then fight.faceLock.committed=false end
+    end
+    sprintState.fightGuarded=function() return fight.enabled and fight.guard==true end
+    sprintState.fightReleaseGuard=unguard
+    sprintState.fightDefenseNote=debugFight
+    sprintState.fightDefenseSent=function(now,at,action,e)
+        fight.defenseUntil=math.max(fight.defenseUntil or 0,at+.13,now+.12)
+        fight.nextAttack=math.max(fight.nextAttack or 0,fight.defenseUntil)
+        if action=="parry" and fight.faceLock and fight.faceLock.entry==e then
+            fight.faceLock.committed=true
+        end
+        debugFight(string.format("Defense requested: %s / %s; impact in %.3fs; heading=%s",action,tostring(e and e.name),at-now,fight.faceLock and "reserved" or "free"))
+    end
+    sprintState.fightFace=function(root,now)
+        if not fight.enabled then return end
+        local lock=fight.faceLock
+        if lock and lock.committed and now<=lock.untilTime then
+            fight.applyFacing(root,humanoid(),now);return
+        end
+        local e,at=closestDanger(root,now)
+        if e and at-now<=(e.lobFlight and .80 or .65) and e.handle
+            and effectiveAction(e,weaponAway(),root)=="parry" then
+            fight.lockFacing(root,e,at,now)
+        elseif lock then sprintState.fightReleaseFacing() end
+    end
+    sprintState.fightFeinted=function(now,kind,ok)
+        if not fight.enabled then return end
+        fight.nextAttack=math.max(fight.nextAttack,now+.40)
+        if kind=="charge" and ok then releaseCrit(false) end
+        debugFight("Feint "..kind.." requested: "..tostring(ok))
+    end
+    local function choose(root,now)
+        local candidate,current
+        for _,m in ipairs(fight.near) do if fight.selected[m.id] and living(m.handle) and (fight.retry[m.handle] or 0)<=now then
+            if m.handle==fight.target and m.dist<180 then current=m end
+            if not candidate then candidate=m end
+        end end
+        -- Prefer a selected enemy already in striking distance over a distant locked target.
+        if current and (not candidate or current.dist<=combatReach()+2 or candidate.dist+5>=current.dist) then return current end
+        return candidate
+    end
+    local function escape(root,target)
+        local away=Vector3.zero
+        for _,m in ipairs(fight.near) do if m.dist<45 then
+            local d=horizontal(root.Position-m.pos)
+            if d.Magnitude>.1 then away=away+d.Unit*math.max(.15,(45-m.dist)/45) end
+        end end
+        if away.Magnitude<.15 then away=target and horizontal(root.Position-target.pos) or -horizontal(root.CFrame.LookVector) end
+        if away.Magnitude<.15 then away=Vector3.new(1,0,0) end
+        local dir=away.Unit
+        local rp=rayParams()
+        local best,bestScore=nil,-math.huge
+        for _,a in ipairs({0,35,-35,70,-70,110,-110,180}) do
+            local r=math.rad(a);local v=Vector3.new(dir.X*math.cos(r)-dir.Z*math.sin(r),0,dir.X*math.sin(r)+dir.Z*math.cos(r))
+            for _,distance in ipairs({36,22,12}) do
+                local p=root.Position+v*distance
+                local hit=workspace:Raycast(p+Vector3.new(0,5,0),Vector3.new(0,-16,0),rp)
+                if hit and math.abs(hit.Position.Y-root.Position.Y)<8 and not workspace:Raycast(root.Position,v*distance,rp) then
+                    p=Vector3.new(p.X,hit.Position.Y+3,p.Z)
+                    local min=100
+                    for _,m in ipairs(fight.near) do min=math.min(min,horizontal(m.pos-p).Magnitude) end
+                    if min>bestScore then best=p;bestScore=min end
+                end
+            end
+        end
+        return best or fight.anchor
+    end
+    function fight.evadeGround(root,h,now)
+        if now<(fight.evadeRefresh or 0) and fight.evadePoint and horizontal(fight.evadePoint-root.Position).Magnitude>1 then return fight.evadePoint end
+        fight.evadeRefresh=now+.20;fight.evadePoint=nil
+        local hazards={}
+        for _,e in ipairs(pending) do
+            if not e.other and not sprintState.friendlyNPC(e.handle) and not e.responded and e.impact and e.impact-now<1.5 and now<=e.impact+(e.duration or 0)+.035 then
+                local shape,cf,size=geometry(e,true)
+                if shape then hazards[#hazards+1]={shape=shape,cf=cf,size=size} end
+            end
+        end
+        if #hazards==0 then return nil end
+        local rp=rayParams();local speed=math.max(5,math.min(24,h.WalkSpeed));local best,bestScore=nil,-math.huge
+        local base=root.Position
+        for i=0,11 do
+            local angle=i*math.pi/6;local dir=Vector3.new(math.cos(angle),0,math.sin(angle))
+            for _,distance in ipairs({5,9,15}) do
+                local point=base+dir*distance
+                if not workspace:Raycast(base,dir*distance,rp) and not workspace:Raycast(base+Vector3.new(0,1.5,0),dir*distance,rp) then
+                    local mid=base+dir*distance*.5
+                    local floor=workspace:Raycast(point+Vector3.new(0,3,0),Vector3.new(0,-10,0),rp)
+                    local middle=workspace:Raycast(mid+Vector3.new(0,3,0),Vector3.new(0,-10,0),rp)
+                    if floor and middle and math.abs(floor.Position.Y-middle.Position.Y)<3 and math.abs(floor.Position.Y-base.Y)<6 then
+                        local danger=0;local clearance=100
+                        for _,v in ipairs(hazards) do
+                            local q=v.cf:PointToObjectSpace(point);local half=v.size*.5
+                            local edge
+                            if v.shape=="box" then edge=math.max(math.abs(q.X)-half.X,math.abs(q.Z)-half.Z)
+                            else edge=Vector3.new(q.X,0,q.Z).Magnitude-half.X end
+                            clearance=math.min(clearance,edge)
+                            if inside(v.shape,v.cf,v.size,root,point) or edge<1.75 then danger=danger+1 end
+                        end
+                        local nearest=45
+                        for _,m in ipairs(fight.near) do if m.dist<32 then nearest=math.min(nearest,horizontal(m.pos-point).Magnitude) end end
+                        local score=-danger*100+math.clamp(clearance,-12,8)*4+math.min(nearest,15)*.7-distance/speed*10
+                        if score>bestScore then bestScore=score;best=point end
+                    end
+                end
+            end
+        end
+        fight.evadePoint=best;return best
+    end
+    local function tox(c)
+        local max=items and items.MaxToxicity or 100
+        if stats and stats.maxToxicity then local ok,v=pcall(stats.maxToxicity,player,max);if ok and type(v)=="number" and v>0 then max=v end end
+        return tonumber(c:GetAttribute("Toxicity")) or 0,max
+    end
+    local function itemSlot(crystal,c)
+        if not (inventory and hotbar and items and hotbarDef) then return nil end
+        local best;local t,max=tox(c)
+        for i=1,hotbarDef.Size do
+            local s=hotbar.at(i);local inv=s and s.kind=="item" and inventory.find(s.uid)
+            local d=inv and items.Items[inv.id]
+            local heal
+            if d and d.kind=="Consumable" then
+                if crystal then heal=d.crystalHeal
+                elseif d.icon=="potion" and not d.food then heal=(tonumber(d.regen) or 0)+(tonumber(d.heal) or 0) end
+            end
+            if type(heal)=="number" and heal>0 and t+(tonumber(d.toxicity) or 0)<max and (not best or heal>best.power) then
+                best={slot=i,uid=s.uid,id=inv.id,power=heal,crystal=crystal,regenTime=d.regenTime or 8}
+            end
+        end
+        return best
+    end
+    local function healAllowed(crystal,health,maxHealth)
+        local ratio=health/math.max(1,maxHealth)
+        if crystal then return ratio<.30 end
+        return ratio<=.50
+    end
+    local function startHeal(v,c,h,now)
+        if not healAllowed(v.crystal,h.Health,h.MaxHealth) then return end
+        releaseCrit(true);unguard();v.phase="equip";v.started=now;v.hp=h.Health;v.tox=tox(c);fight.heal=v
+        if c:GetAttribute("HeldUid")~=v.uid then pcall(hotbar.press,v.slot) end
+        panel.Visible=false
+    end
+    local function healing(c,h,now)
+        local v=fight.heal;if not v then return false end
+        if v.phase=="equip" then
+            local t,max=tox(c)
+            local d=items.Items[v.id]
+            if not healAllowed(v.crystal,h.Health,h.MaxHealth) or not d or t+(tonumber(d.toxicity) or 0)>=max or (v.crystal and player:GetAttribute("AntiCrystalSince")~=nil) then
+                if c:GetAttribute("HeldUid")==v.uid then pcall(hotbar.press,v.slot) end
+                fight.heal=nil;fight.nextAttack=now+.4;return true
+            end
+            if c:GetAttribute("HeldUid")==v.uid then
+                if clashMouse.held then return true end
+                local ok=false
+                if sprintState.useHeld then ok=pcall(sprintState.useHeld) end
+                if ok then v.phase="verify";v.clicked=now else v.phase="failed" end
+            elseif now-v.started>3 then v.phase="failed" end
+        elseif v.phase=="verify" then
+            local hp=h.Health;local t=tox(c)
+            if hp>v.hp+.5 or (not v.crystal and t>v.tox+1) or not inventory.find(v.uid) then
+                if v.crystal then fight.crystalAt=now+4 else fight.potionAt=now+v.regenTime end
+                v.phase="finish"
+            elseif now-v.clicked>2.5 then v.phase="failed" end
+        end
+        if v.phase=="failed" or v.phase=="finish" then
+            if v.phase=="failed" then
+                if v.crystal then fight.crystalAt=now+10 else fight.potionAt=now+8 end
+                say("Heal not confirmed; retreating instead of retrying blindly.");fight.retreat=true;fight.retreatReason="Unconfirmed healing"
+            end
+            if c:GetAttribute("HeldUid")==v.uid then pcall(hotbar.press,v.slot) end
+            fight.heal=nil;fight.nextAttack=now+.65
+        end
+        return true
+    end
+    -- Keep the player's selected melee weapon whenever possible. Otherwise
+    -- choose an owned, level-eligible melee item using normal inventory data.
+    local function meleeEntry(entry)
+        local d=entry and items.Items[entry.id]
+        if not d or d.kind~="Weapon" or d.slot~="Weapon" or not items.WeaponTypes[d.weaponType] then return nil end
+        if (tonumber(d.level) or 0)>(tonumber(player:GetAttribute("Level")) or 0) then return nil end
+        if type(entry.durability)=="number" and entry.durability<=0 then return nil end
+        return d
+    end
+    local function chooseWeapon()
+        local equipped=inventory.find(inventory.equipment.Weapon)
+        if meleeEntry(equipped) then return equipped end
+        local preferred=fight.preferredWeapon and inventory.find(fight.preferredWeapon)
+        if meleeEntry(preferred) then return preferred end
+        local best,bestScore
+        for _,entry in pairs(inventory.items) do
+            local d=meleeEntry(entry)
+            if d then
+                local ok,power=pcall(inventory.attack,d,entry)
+                local score=ok and type(power)=="number" and power or (tonumber(d.power) or 1)
+                if not best or score>bestScore or (score==bestScore and tostring(entry.uid)<tostring(best.uid)) then best,bestScore=entry,score end
+            end
+        end
+        return best
+    end
+    local function ensureWeapon(c,now)
+        local held=c:GetAttribute("HeldUid")
+        if held~=nil then
+            if fight.equipPhase~="stow" then fight.equipPhase="stow";fight.equipAttempts=0;fight.equipNext=0 end
+            local slot=hotbar.slotOfItem(held)
+            if now>=(fight.equipNext or 0) then
+                fight.equipNext=now+1
+                fight.equipAttempts=(fight.equipAttempts or 0)+1
+                if fight.equipAttempts>3 or not slot then stop("Cannot put away held item; clear your hands and toggle again.");return false end
+                pcall(hotbar.press,slot)
+            end
+            say("Putting away held item.");return false
+        end
+        local entry=chooseWeapon()
+        if not entry then stop("No usable melee weapon in inventory.");return false end
+        local d=meleeEntry(entry)
+        fight.preferredWeapon=entry.uid
+        local ready=inventory.equipment.Weapon==entry.uid and player:GetAttribute("WeaponId")==entry.id
+        if not ready then
+            if fight.equipPhase~="equip" then fight.equipPhase="equip";fight.equipAttempts=0;fight.equipNext=0 end
+            if now>=(fight.equipNext or 0) then
+                fight.equipNext=now+1.2
+                fight.equipAttempts=(fight.equipAttempts or 0)+1
+                if fight.equipAttempts>3 or not inventoryRequest then stop("Melee equip not acknowledged; check inventory.");return false end
+                if inventory.equipment.Weapon~=entry.uid then
+                    pcall(function() inventoryRequest:FireServer("Equip",entry.uid) end)
+                end
+            end
+            say("Equipping "..(d.name or entry.id).."...");return false
+        end
+        if fight.equipPhase~="draw" then fight.equipAttempts=0;fight.equipNext=0;fight.equipPhase="draw" end
+        if weaponAway() or hotbar.weaponAway() then
+            if now>=(fight.equipNext or 0) then
+                fight.equipNext=now+1.2;fight.equipAttempts=fight.equipAttempts+1
+                if fight.equipAttempts>3 then stop("Weapon draw not acknowledged.");return false end
+                pcall(hotbar.draw)
+            end
+            say("Drawing "..(d.name or entry.id).."...");return false
+        end
+        if hotbar.drawnAt and now<hotbar.drawnAt then say("Waiting for weapon draw.");return false end
+        fight.equipAttempts=0;fight.equipNext=0;fight.equipPhase=nil
+        return true
+    end
+    local skillFits=loadModule(shared,"SkillFits")
+    -- Native advanced attacks are not contingent on private feint-state discovery.
+    -- The native controller remains responsible for accepting/rejecting inputs.
+    local function advancedNote(which,reason,now)
+        fight.advancedNotes=fight.advancedNotes or {}
+        local previous=fight.advancedNotes[which]
+        if not previous or (now-previous.at>=3 and previous.reason~=reason) or now-previous.at>=12 then
+            fight.advancedNotes[which]={reason=reason,at=now}
+            debugFight(which..": "..reason)
+        end
+        return false
+    end
+    local function safeSkill(now,dist,window,nearCount)
+        if not fight.autoSkill then return false end
+        if not skillFits or not hotbar.skillView or not hotbar.skillAt or not hotbar.release then return advancedNote("Auto Skill","Required native module unavailable",now) end
+        if now<(fight.nextSkill or 0) then return false end
+        local sp=tonumber(player:GetAttribute("SP"))
+        if sp and cfg.skillCost and not (cfg.berserkFree and cfg.berserkFree(player)) and sp+.5<cfg.skillCost(false) then return advancedNote("Auto Skill","Not enough SP",now) end
+        local ok,typ=pcall(skillFits.ofPlayer,player);if not ok then return advancedNote("Auto Skill","Weapon type unavailable",now) end
+        local best,bestScore=nil,-math.huge
+        local reason="No compatible skills equipped in hotbar"
+        for slot=1,hotbarDef.Size do
+            local d=hotbar.skillAt(slot)
+            if d and skillFits.fits(d,typ) and type(d.hits)=="table" and #d.hits>0 then
+                local unlocked=true
+                if hotbar.skillOpen then local valid,value=pcall(hotbar.skillOpen,d);unlocked=valid and value==true end
+                local ready,remaining=pcall(hotbar.skillView,d,now)
+                local reach=math.huge;local duration=tonumber(d.windup) or .4;local score=0
+                for _,hit in ipairs(d.hits) do
+                    if type(hit.range)=="number" then reach=math.min(reach,hit.range) end
+                    duration=math.max(duration,(tonumber(d.windup) or .4)+(tonumber(hit.at) or 0));score=score+(tonumber(hit.damage) or 1)
+                end
+                if reach==math.huge then reach=combatReach() end
+                duration=duration+(tonumber(d.endlag) or .35)+.18
+                local needed=math.min(duration, (tonumber(d.windup) or .4)+.22)+(nearCount>1 and .20 or .10)
+                if not unlocked then reason="Skill not unlocked/slotted: "..tostring(d.id)
+                elseif not ready or type(remaining)~="number" then reason="Native cooldown unavailable"
+                elseif remaining>.01 then reason="Skill cooldown: "..tostring(d.id)
+                elseif dist>reach*.92 then reason="Skill out of range: "..tostring(d.id)
+                elseif window<needed then reason="Incoming attack leaves insufficient skill opening"
+                elseif score>bestScore then best,bestScore={slot=slot,data=d,duration=duration},score end
+            end
+        end
+        if not best then return advancedNote("Auto Skill",reason,now) end
+        local sent,err=pcall(hotbar.press,best.slot)
+        if not sent then fight.nextSkill=now+.8;return advancedNote("Auto Skill","Native press failed: "..tostring(err),now) end
+        local slot=best.slot
+        task.delay(.08,function() pcall(hotbar.release,slot) end)
+        fight.nextSkill=now+.9;fight.nextAttack=now+math.max(.55,best.duration)
+        fight.attackCount=fight.attackCount+1;fight.attackAttempt=now;fight.lastAdvanced="skill"
+        debugFight("Native skill requested: "..tostring(best.data.id).." (slot "..slot..")")
+        say("Skill · "..tostring(best.data.name or best.data.id));return true
+    end
+    local function safeCrit(now,dist,window,nearCount,own)
+        if not fight.autoCrit then return false end
+        if not (sprintState.heavyDown and sprintState.heavyUp) then return advancedNote("Auto Crit","Native heavy input unavailable",now) end
+        if (own and own.busy) or now<(fight.nextCrit or 0) then return false end
+        local key=cfg.Keys.Heavy
+        if not key or (focus and UIS:IsKeyDown(key)) or activeKeys[key] then return advancedNote("Auto Crit","Heavy key already held or unavailable",now) end
+        local typ,id=player:GetAttribute("WeaponType"),player:GetAttribute("WeaponId")
+        local ok,min=pcall(cfg.chargeMinFor,typ,id,cfg.shieldOf(player))
+        if not ok or type(min)~="number" or min<=0 then return advancedNote("Auto Crit","No native charged attack for equipped weapon",now) end
+        local duration=min+(tonumber(cfg.Charge.full) or .8)+.05
+        if dist>combatReach()*.86 then return advancedNote("Auto Crit","Target outside heavy attack range",now) end
+        if window<duration+(nearCount>1 and .25 or .15) then return advancedNote("Auto Crit","Incoming attack leaves insufficient charge opening",now) end
+        local sent,err
+        fight.critNative=true
+        sent,err=pcall(sprintState.heavyDown)
+        if not sent then fight.critNative=nil;return advancedNote("Auto Crit","Native key press failed: "..tostring(err),now) end
+        fight.critHeld=true;fight.critRelease=now+duration;fight.critStarted=now;fight.critSeen=false
+        fight.nextCrit=now+duration+(tonumber(cfg.Charge.cooldown) or 2.8)+.2
+        fight.nextAttack=now+duration+.55;fight.attackCount=fight.attackCount+1;fight.lastAdvanced="crit"
+        say("Charging critical attack");debugFight("Native heavy key requested: "..key.Name);return true
+    end
+    local function start()
+        if fight.enabled then stop();return end
+        if lifeState and (lifeState.gathering or lifeState.fishing) then say("Stop gathering/fishing before Auto Fight.");return end
+        if not next(fight.selected) then say("Select a mob first.");return end
+        local root=getRoot();discoverCallbacks()
+        if not root or not focus then say("Character unavailable.");return end
+        if not sprintState.nativeAttackReady() then say("Native combat input unavailable — no mouse clicks will be sent.");return end
+        if not sprintState.useHeld then say("Native healing input unavailable — Auto Fight cannot safely start.");return end
+        if not (directParryDown and directParryUp and directDodge) then say("Native defense input unavailable.");return end
+        if not (inventory and hotbar and items and hotbarDef) then say("Inventory/hotbar modules unavailable.");return end
+        if not chooseWeapon() then say("No usable melee weapon in inventory.");return end
+        if travelStop then travelStop("Auto Fight selected.") end
+        if resourceStop then resourceStop("Auto Fight selected.") end
+        if movementState.stop then movementState.stop("Auto Fight selected.") end
+        fight.saved={parry=autoParry,dodge=autoDodge,clash=autoClash,feint=feintState.enabled,ignore=ignorePlayers}
+        autoParry=true;autoDodge=true;autoClash=true;feintState.enabled=true;ignorePlayers=true;refresh()
+        discoverCallbacks();fight.enabled=true;fight.nextCrit=0;fight.nextSkill=0;fight.critHeld=false;fight.lastAdvanced=nil;fight.advancedNotes={};fight.target=nil;fight.retreat=false;fight.heal=nil;fight.nextScan=0;fight.retry={};fight.potionAt=0;fight.crystalAt=0;fight.nextAttack=0;fight.pathFailed=0
+        sprintState.fightReleaseFacing()
+        fight.reach=nil;fight.attackAttempt=nil;fight.hitAt=nil;fight.lastLog=0;fight.lastProcessed=nil;fight.guardUntil=0;fight.defenseUntil=0;fight.evadeThreat=nil;fight.evadePoint=nil;fight.evadeRefresh=0
+        fight.damageSamples={};fight.lastHP=nil;fight.lastIncoming=nil;fight.retreatReason=nil;fight.pauseAfterRecovery=false
+        fight.progressHP=nil;fight.progressTime=nil;fight.attackCount=0;fight.approach=true;fight.engageSince=nil
+        fight.escapeGoal=nil;fight.retreatAt=nil;fight.safeSince=nil;fight.missedSince=nil
+        if shiftLock and shiftLock.isOn and shiftLock.set then
+            local ok,v=pcall(shiftLock.isOn);fight.savedShift=ok and v==true
+            if fight.savedShift then pcall(shiftLock.set,false) end
+        end
+        if lockOn and lockOn.clear then pcall(lockOn.clear) end
+        debugFight("Enabled; native combat callbacks only for attacks and healing.")
+        if not feintState.read(os.clock()) then debugFight("Native feint state unavailable; advanced attacks use ordinary controller input and may not be cancellable.") end
+        fight.equipAttempts=0;fight.equipNext=0;fight.equipPhase=nil
+        fight.anchor=fight.manualAnchor or root.Position;fight.nextMove=0;fight.nextPath=0;fight.forcePathUntil=0;fight.progressAt=nil;fight.progressPos=nil;fight.spaceGoal=nil;fight.escapeGoal=nil;fight.nextEscape=0;clearPath()
+        Run:BindToRenderStep(moveBinding,Enum.RenderPriority.Last.Value-1,moveFight)
+        drop.Visible=false;combat.CanvasSize=UDim2.fromOffset(0,1070);panel.Visible=false;paint();say("Preparing melee weapon...")
+    end
+    connect(button.Activated,start)
+    connect(critBtn.Activated,function() fight.autoCrit=not fight.autoCrit;if not fight.autoCrit then releaseCrit(true) end;paint() end)
+    connect(skillBtn.Activated,function() fight.autoSkill=not fight.autoSkill;paint() end)
+    connect(anchor.Activated,function() local r=getRoot();if r then fight.manualAnchor=r.Position;fight.anchor=r.Position;say("Retreat point saved for this session.") end end)
+    connect(UIS.InputBegan,function(input,processed)
+        if input.KeyCode==Enum.KeyCode.F7 then stop("Stopped with F7.");return end
+        if fight.enabled and focus and not processed and (input.KeyCode==Enum.KeyCode.W or input.KeyCode==Enum.KeyCode.A or input.KeyCode==Enum.KeyCode.S or input.KeyCode==Enum.KeyCode.D) then stop("Manual movement — farming stopped.") end
+    end)
+    connect(UIS.WindowFocusReleased,function()
+        if not fight.enabled then return end
+        releaseCrit(true);unguard();clashMouse.release();discoverCallbacks()
+        fight.nextAttack=math.max(fight.nextAttack,os.clock()+.20)
+        say("Background mode — native inputs")
+    end)
+    connect(UIS.WindowFocused,function()
+        if not fight.enabled then return end
+        releaseCrit(true);unguard();fight.nextAttack=math.max(fight.nextAttack,os.clock()+.15)
+        fight.nextScan=0;fight.nextMove=0;fight.progressAt=nil
+        say("Foreground mode — resuming")
+    end)
+    connect(Run.PreSimulation,function() if not focus then moveFight() end end)
+    connect(player.CharacterAdded,function() stop("Respawned — farming stopped.");fight.manualAnchor=nil end)
+    local function step()
+        if not fight.enabled then return end
+        local c=player.Character;local h=humanoid();local root=getRoot();local now=os.clock()
+        if not autoParry or not autoDodge or not autoClash or not ignorePlayers then stop("Defense settings changed — farming stopped.");return end
+        if not c or not h or not root or player:GetAttribute("InWorld")~=true or h.Health<=0 then stop("Character unavailable.");return end
+        if focus and UIS:GetFocusedTextBox() then halt(h,root);releaseCrit(true);unguard();say("Paused while typing.");return end
+        if not sprintState.nativeAttackReady() or not sprintState.useHeld or not (directParryDown and directParryUp and directDodge) then
+            halt(h,root);releaseCrit(true);unguard();say("Paused — native combat callbacks unavailable (no mouse injection).");return
+        end
+        if movementState.active or autoResourceActive or sprintState.travelActive() or (lifeState and (lifeState.gathering or lifeState.fishing)) then stop("Other movement/gathering active.");return end
+        if combatHUD and combatHUD.ringOn and combatHUD.ringOn() then sprintState.fightReleaseFacing();releaseCrit(false);unguard();halt(h,root);say("Clash — native controller.");return end
+        if now>=fight.nextScan then scan(root);fight.nextScan=now+.10 end
+        local target=choose(root,now)
+        if (target and target.handle or nil)~=fight.target then
+            fight.target=target and target.handle or nil;clearPath();fight.pathFailed=0
+            fight.progressHP=target and mobHP(target.handle) or nil;fight.progressTime=now
+            fight.attackCount=0;fight.approach=true;fight.missedSince=nil;fight.engageSince=nil
+        end
+        local hp=h.Health/math.max(1,h.MaxHealth)
+        -- Rolling damage, not net HP change; potion ticks must not hide a burst.
+        if fight.lastHP and hp<fight.lastHP then table.insert(fight.damageSamples,{at=now,loss=fight.lastHP-hp}) end
+        fight.lastHP=hp
+        local burst=0
+        for i=#fight.damageSamples,1,-1 do local sample=fight.damageSamples[i]
+            if now-sample.at>3 then table.remove(fight.damageSamples,i) else burst=burst+sample.loss end
+        end
+        local function retreat(reason,pause)
+            if not fight.retreat then
+                fight.retreatAt=now;fight.escapeGoal=nil;fight.nextEscape=0;fight.safeSince=nil;clearPath()
+                debugFight("Retreat: "..reason)
+            end
+            fight.retreat=true;if not fight.pauseAfterRecovery or pause then fight.retreatReason=reason end
+            if pause then fight.pauseAfterRecovery=true end
+        end
+        if target then
+            local current=mobHP(target.handle)
+            if current and (not fight.progressHP or current<fight.progressHP-.1) then
+                fight.progressTime=now;fight.attackCount=0;fight.missedSince=nil;fight.engageSince=now
+            end
+            fight.progressHP=current or fight.progressHP
+            if target.dist<15 then fight.engageSince=fight.engageSince or now else fight.engageSince=nil end
+            if fight.attackCount>=8 and now-(fight.progressTime or now)>10 then
+                -- Reacquire rather than entering an HP recovery loop at high health.
+                fight.retry[target.handle]=now+5;fight.target=nil;fight.attackCount=0;clearPath();halt(h,root);say("Reacquiring target — no confirmed damage.");return
+            end
+        end
+        local threat,at,count,unblockable=closestDanger(root,now)
+        local nearCount,nearest=0,math.huge
+        for _,m in ipairs(fight.near) do if m.dist<20 then nearCount=nearCount+1 end;nearest=math.min(nearest,m.dist) end
+        local t,max=tox(c);local crystal=itemSlot(true,c);local potion=itemSlot(false,c)
+        if hp<.30 then retreat("Critical HP",false)
+        elseif hp<=.50 and not potion and now>=fight.potionAt then retreat("No usable healing potion",false) end
+        if fight.critHeld then
+            local own=feintState.read(now)
+            if fight.retreat or (hp<=.50 and potion and now>=fight.potionAt) or (threat and at-now<.75) then releaseCrit(true);fight.nextAttack=math.max(fight.nextAttack,now+.4)
+            elseif now>=fight.critRelease then releaseCrit(false)
+            elseif own and own.kind=="charge" then fight.critSeen=true;halt(h,root);if target then rotate(root,target.pos) end;say("Charging critical attack");return
+            elseif fight.critSeen and own and own.kind~="charge" then releaseCrit(false)
+            else halt(h,root);if target then rotate(root,target.pos) end;say("Charging critical attack");return end
+        end
+        local native=feintState.defense(now)
+        if fight.guard and native.block==false and now>=(fight.guardRequested or 0)+.12 then unguard() end
+        if fight.guard and (unblockable or (now>=fight.guardUntil and (not threat or at-now>.45))) then unguard() end
+        if fight.heal then
+            if (threat and at-now<.22 or (hp<.30 and not fight.heal.crystal)) and fight.heal.phase=="equip" then
+                local v=fight.heal
+                if c:GetAttribute("HeldUid")==v.uid then pcall(hotbar.press,v.slot) end
+                fight.heal=nil;fight.nextAttack=now+.25;if hp<.30 then retreat("Critical HP",false) end
+            else halt(h,root);healing(c,h,now);return end
+        end
+        if fight.retreat then
+            local st=workspace:GetServerTimeNow()
+            local clear=nearest>=28 and not threat
+            if clear then unguard() end
+            if clear then fight.safeSince=fight.safeSince or now else fight.safeSince=nil end
+            local stable=clear and now-(fight.safeSince or now)>=1.25
+            local anti=player:GetAttribute("AntiCrystalSince")~=nil
+            local paralysed=(tonumber(c:GetAttribute("ParalysedUntil")) or 0)>st
+            if stable and not paralysed and crystal and not anti and healAllowed(true,h.Health,h.MaxHealth) and now>=fight.crystalAt then
+                halt(h,root);say("Emergency healing crystal.");startHeal(crystal,c,h,now);return
+            end
+            if stable and potion and not paralysed and healAllowed(false,h.Health,h.MaxHealth) and hp>=.30 and now>=fight.potionAt then halt(h,root);say("Recovering with potion.");startHeal(potion,c,h,now);return end
+            if stable and hp>.50 then
+                if fight.pauseAfterRecovery then stop("Safety pause after "..(fight.retreatReason or "emergency")..". Review F9 and restart manually.");return end
+                fight.retreat=false;fight.retreatAt=nil;fight.safeSince=nil;fight.retreatReason=nil;fight.damageSamples={};fight.attackCount=0;fight.progressTime=now;fight.engageSince=nil;clearPath();say("Recovered — returning to fight.");return
+            end
+            if clear then
+                halt(h,root);say(string.format("Safe recovery: HP %.0f%% / toxicity %.0f%%. %s",hp*100,t/max*100,hp<.30 and "Waiting for usable crystal." or (hp>.50 and "No potion above threshold." or "Waiting.")));return
+            end
+            fight.retreatAt=fight.retreatAt or now
+            -- Keep a retreat destination long enough to make progress. Prefer the
+            -- saved safe point if local escape routing repeatedly fails.
+            if now>=(fight.nextEscape or 0) or not fight.escapeGoal then
+                if (fight.pathFailed or 0)>=2 or now-fight.retreatAt>10 then
+                    fight.escapeGoal=fight.anchor or escape(root,target)
+                else fight.escapeGoal=escape(root,target) end
+                fight.nextEscape=now+2.5
+            end
+            if fight.escapeGoal then local moving=route(h,root,fight.escapeGoal,now);fight.sprint(moving and not (threat and at-now<.45),now) else halt(h,root) end
+            if threat and at-now<.45 and (not weaponAway()) and threat.handle then
+                local point=sprintState.parrySource(threat);if point then rotate(root,point) end
+                local own=feintState.read(now)
+                if own and own.fn and now-feintState.attempt>.10 then
+                    feintState.attempt=now;local ok=pcall(own.fn);sprintState.fightFeinted(now,own.kind,ok)
+                elseif not unblockable and not (own and own.busy) and effectiveAction(threat,false,root)=="parry" and feintState.readyAt("parry",native)>at-.03 then
+                    guard();if fight.guard then fight.guardUntil=math.max(fight.guardUntil,at+.15) end
+                end
+            end
+            say("Retreating · "..(fight.retreatReason or "recovering").." · HP "..math.floor(hp*100).."%");return
+        end
+        -- At half HP, drink during an opening; do not require a full retreat.
+        local potionDue=hp<=.50 and hp>=.30 and potion and now>=fight.potionAt
+        if potionDue then
+            local own=feintState.read(now)
+            if not (own and (own.busy or (own.recovery and own.recovery>now))) and not (threat and at-now<.45) then
+                halt(h,root);say("Drinking "..(items.Items[potion.id].name or potion.id));startHeal(potion,c,h,now);return
+            end
+        end
+        if not ensureWeapon(c,now) then halt(h,root);unguard();return end
+        if not target then halt(h,root);unguard();say("Waiting for selected mobs in streaming range.");return end
+        if (fight.pathFailed or 0)>=3 then fight.retry[target.handle]=now+12;fight.target=nil;clearPath();fight.pathFailed=0;say("Unreachable target — selecting another.");return end
+        if lockOn and lockOn.getTarget and lockOn.clear then local locked=lockOn.getTarget();if locked and locked~=mobState.resolve(target.handle) then pcall(lockOn.clear) end end
+        local cf=rawPose(target.handle);if not cf then return end
+        local d=horizontal(cf.Position-root.Position);local dist=d.Magnitude
+        local reach=combatReach()
+        -- Two thresholds prevent oscillation when a moving mob crosses the
+        -- attack boundary. Start closer, tolerate modest drift after engaging.
+        local enterRange=math.max(2.5,reach*.76)
+        local strikeRange=math.max(enterRange,reach*.92)
+        if dist>strikeRange then fight.approach=true elseif dist<=enterRange then fight.approach=false end
+        local own=feintState.read(now)
+        local response=threat and effectiveAction(threat,weaponAway(),root)
+        local parryReady=feintState.readyAt("parry",native)
+        local dodgeReady=feintState.readyAt("dodge",native)
+        local dangerSoon=threat and at-now<=1.05
+        local circleParry=threat and threat.center and response=="parry" and parryReady<=math.max(now,at-leadFor("parry",true)*.5)
+        local evade=dangerSoon and not circleParry and (unblockable or count>=2 or not response
+            or (parryReady>at-.03 and dodgeReady>at-.03))
+        if evade then
+            if fight.guard then unguard() end
+            if own and own.fn and now-feintState.attempt>.12 then
+                feintState.attempt=now;local ok=pcall(own.fn);sprintState.fightFeinted(now,own.kind,ok)
+            end
+            local point=fight.evadeGround(root,h,now)
+            if point and horizontal(point-root.Position).Magnitude>1 then
+                drive(point,false);fight.nextAttack=math.max(fight.nextAttack,at+.12)
+                say("Ground evasion · "..(unblockable and "danger zone" or "overlapping attacks"));return
+            end
+        end
+        local defendLead=response and math.clamp(leadFor(response,threat.center~=nil)+.28,.36,.90) or .50
+        if threat and at-now<=defendLead then
+            halt(h,root)
+            local point=sprintState.parrySource(threat);if point then rotate(root,point) end
+            if own and own.busy and own.fn and now-feintState.attempt>.12 then
+                feintState.attempt=now
+                local ok,err=pcall(own.fn)
+                sprintState.fightFeinted(now,own.kind,ok)
+                if not ok then debugFight("Feint failed: "..tostring(err)) end
+                say("Feinting to defend");return
+            end
+            local parryAt=feintState.readyAt("parry",native)
+            local dodgeAt=feintState.readyAt("dodge",native)
+            if not unblockable and not (own and own.busy) and response=="parry" and parryAt>at-.03 and now-lastAction>.14 then
+                guard();if fight.guard then fight.guardUntil=math.max(fight.guardUntil,at+.15) end
+            elseif (response=="dodge" and dodgeAt>at-.03) or (count>1 and parryAt>at-.03 and dodgeAt>at-.03 and not fight.guard) then
+                if not (own and own.busy) and at-now>.10 then
+                    if fight.evadeThreat~=threat or now>=(fight.evadeRefresh or 0) then
+                        fight.evadeThreat=threat;fight.evadeRefresh=now+.20;fight.evadePoint=escape(root,target)
+                    end
+                    local p=fight.evadePoint
+                    if p and horizontal(p-root.Position).Magnitude>2 then fight.sprint(false,now);drive(p,false);say("Evading overlapping attacks");return end
+                end
+            end
+            -- Reserve the actual imminent response window, not every long windup.
+            fight.nextAttack=math.max(fight.nextAttack,at+.07);say("Defending · "..string.format("%.2fs",math.max(0,at-now)));return
+        end
+        if now<(fight.defenseUntil or 0) or (fight.faceLock and fight.faceLock.committed and now<=fight.faceLock.untilTime) then halt(h,root);say("Finishing defensive response");return end
+        unguard()
+        if potionDue then halt(h,root);say("Waiting for potion opening.");return end
+        -- Avoid standing between two nearby mobs: find a side position with enemies clustered in front.
+        if nearCount>=2 and dist>strikeRange and now>=(fight.nextSpace or 0) then
+            local bad=false;for _,m in ipairs(fight.near) do if m.handle~=target.handle and m.dist<9 then local md=horizontal(m.pos-root.Position);if md.Magnitude>.1 and d.Magnitude>.1 and md.Unit:Dot(d.Unit)<.15 then bad=true end end end
+            if bad then fight.nextSpace=now+.9;local p=escape(root,target);if p and horizontal(p-root.Position).Magnitude>.5 then fight.spaceGoal=root.Position+horizontal(p-root.Position).Unit*8;fight.spaceUntil=now+.6 end end
+        end
+        if fight.spaceGoal and now<(fight.spaceUntil or 0) then fight.sprint(false,now);route(h,root,fight.spaceGoal,now);say("Spacing multiple mobs.");return end
+        fight.spaceGoal=nil
+        local los=dist<.1 or not workspace:Raycast(root.Position,d,rayParams())
+        if fight.approach or not los then
+            local goal=dist>.1 and (cf.Position-d.Unit*math.max(1.5,enterRange-1.2)) or cf.Position
+            local moving=route(h,root,goal,now)
+            fight.sprint(moving and dist>math.max(12,strikeRange+5),now)
+            say((moving and (player:GetAttribute("Sprinting")==true and "Running to " or "Approaching ") or "Finding route to ")..((data[target.id] and data[target.id].name) or target.id).." · "..math.floor(dist+.5).." studs");return
+        end
+        halt(h,root);rotate(root,cf.Position)
+        if own and (own.busy or (own.recovery and own.recovery>now)) then say("Attack recovery · "..math.floor(dist+.5).." studs");return end
+        if now-fight.lastLog>2 then
+            fight.lastLog=now
+            debugFight(string.format("Engaged %s: %.1f studs / %.1f range; HP %.0f%%",target.id,dist,strikeRange,hp*100))
+        end
+        -- Don't start a windup when a known hit will land before it completes.
+        if threat and at-now<math.max(.45,math.min(1.05,(fight.windup or .5)+.25)) then
+            local point=sprintState.parrySource(threat);if point then rotate(root,point) end
+            say("Waiting for safe attack opening.");return
+        end
+        if now>=fight.nextAttack and now-lastAction>.12 and not clashMouse.held and living(target.handle) and (not hotbar.drawnAt or now>=hotbar.drawnAt) then
+            panel.Visible=false;fight.attackAttempt=now;fight.lastProcessed=nil
+            -- No known imminent attack is an opening, not an automatic veto
+            -- merely because multiple mobs are within the scan radius.
+            local opening=threat and math.max(0,at-now) or math.huge
+            if fight.lastAdvanced=="skill" then
+                if safeCrit(now,dist,opening,nearCount,own) then return end
+                if safeSkill(now,dist,opening,nearCount) then return end
+            else
+                if safeSkill(now,dist,opening,nearCount) then return end
+                if safeCrit(now,dist,opening,nearCount,own) then return end
+            end
+            local ok,err=sprintState.attackInput();fight.nextAttack=now+(ok and (own and .38 or math.max(.65,(fight.windup or .5)+.2)) or .7)
+            if ok then
+                fight.attackCount=fight.attackCount+1
+                say("Fighting "..((data[target.id] and data[target.id].name) or target.id).." · "..math.floor(dist+.5).." studs")
+            else debugFight("Native attack input failed: "..tostring(err)) end
+        end
+    end
+    connect(event.OnClientEvent,function(kind,hit)
+        if fight.enabled and kind=="Hit" and type(hit)=="table" and hit.target==player.Character and hit.result=="hit" then
+            local now=os.clock();local own=feintState.read(now)
+            debugFight(string.format("Incoming hit: controller=%s; last parry %.3fs; last dodge %.3fs; phase=%s",own and (own.kind or (own.busy and "busy" or "idle")) or "unavailable",now-lastParry,now-lastDodge,fight.phase or "?"))
+            fight.lastIncoming=now
+            fight.nextAttack=math.max(fight.nextAttack,now+.32)
+            local native=feintState.defense(now)
+            if native.block==false and fight.guard then unguard() end
+            debugFight(string.format("Defense state: block=%s; parry ready=%s; dodge ready=%s; queued=%d",tostring(native.block),native.parryAt and string.format("%.3fs",native.parryAt-now) or "unknown",native.dodgeAt and string.format("%.3fs",native.dodgeAt-now) or "unknown",#pending))
+        end
+        if fight.enabled and kind=="Hit" and type(hit)=="table" and hit.attacker==player.Character then
+            fight.hitAt=os.clock()
+            if fight.hitAt-(fight.lastHitLog or 0)>1 then fight.lastHitLog=fight.hitAt;debugFight("Native hit event: "..tostring(hit.result)) end
+        end
+    end)
+    connect(Run.Heartbeat,function()
+        if not fight.enabled then return end
+        local ok,err=pcall(function() step();if not focus then moveFight() end end)
+        if not ok then warn("[Rin Fight] "..tostring(err));stop("Auto Fight stopped on error. Check F9.") end
+    end)
+    function sprintState.fightSnapshot()
+        local out={};for id in pairs(fight.selected) do table.insert(out,id) end;table.sort(out);return out
+    end
+    function sprintState.fightOptions() return {crit=fight.autoCrit==true,skill=fight.autoSkill==true} end
+    function sprintState.fightApply(v,options)
+        fight.autoCrit=type(options)=="table" and options.crit==true;fight.autoSkill=type(options)=="table" and options.skill==true
+        stop("Profile loaded — Auto Fight remains off.");table.clear(fight.selected)
+        if type(v)=="table" then for _,id in ipairs(v) do if type(id)=="string" and type(data[id])=="table" then fight.selected[id]=true end end end
+        paint();if drop.Visible then rebuild() end
+    end
+    paint()
+end)()
+
+startup.stage="Loading profiles"
+-- Named profiles; never autostart movement or fishing. Only local preferences.
+;(function()
+    local http=game:GetService("HttpService")
+    local file="RinHub_Profiles.json"
+    local persistent=type(readfile)=="function" and type(writefile)=="function"
+    local store={profiles={},autoload=""}
+    if persistent then
+        local ok,raw=pcall(readfile,file)
+        if ok and type(raw)=="string" then
+            local parsed,data=pcall(function() return http:JSONDecode(raw) end)
+            if parsed and type(data)=="table" and type(data.profiles)=="table" then
+                store.profiles=data.profiles
+                store.autoload=type(data.autoload)=="string" and data.autoload or ""
+            end
+        end
+    end
+    config.CanvasSize=UDim2.fromOffset(0,366)
+    -- Put profiles first; keep existing menu-key controls below.
+    for _,child in ipairs(config:GetChildren()) do
+        if child:IsA("GuiObject") and child.Position.Y.Offset>=40 then
+            local pos=child.Position;child.Position=UDim2.new(pos.X.Scale,pos.X.Offset,pos.Y.Scale,pos.Y.Offset+178)
+        end
+    end
+    config.CanvasSize=UDim2.fromOffset(0,380)
+    heading(config,"PROFILES",0,40,480)
+    local name=new("TextBox",config,{Position=UDim2.fromOffset(4,72),Size=UDim2.fromOffset(328,32),Text="",PlaceholderText="Config name",ClearTextOnFocus=false,TextColor3=COLORS.text,PlaceholderColor3=COLORS.dim,BackgroundColor3=COLORS.surface,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
+    round(name,9);stroke(name,COLORS.accentStroke);new("UIPadding",name,{PaddingLeft=UDim.new(0,10)})
+    local browse=smallButton(config,"Saved configs",342,72,138,32,true)
+    browse:FindFirstChildOfClass("TextLabel").TextSize=11
+    local save=smallButton(config,"Save",0,115,110,30)
+    save.BackgroundColor3=COLORS.white;save.TextColor3=COLORS.black
+    local load=smallButton(config,"Load",120,115,110,30)
+    local auto=smallButton(config,"Set autoload",240,115,240,30)
+    local note=label(config,"",0,151,480,41,11,false,COLORS.dim)
+    local function status(t) note.Text=t end
+    -- Expand in the page rather than covering Save/Load or the keybind controls.
+    local shifted={}
+    for _,child in ipairs(config:GetChildren()) do
+        if child:IsA("GuiObject") and child.Position.Y.Offset>=115 then
+            shifted[child]=child.Position
+        end
+    end
+    local dropdown=new("ScrollingFrame",config,{
+        Position=UDim2.fromOffset(4,110),Size=UDim2.fromOffset(480,148),
+        CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,
+        BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=COLORS.dim,
+        ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false,Active=true})
+    round(dropdown,10);stroke(dropdown,COLORS.accentStroke)
+    local open=false
+    local function setOpen(value)
+        open=value;dropdown.Visible=value
+        browse.Chevron.Arrow.Rotation=value and 180 or 0
+        for child,pos in pairs(shifted) do
+            child.Position=UDim2.new(pos.X.Scale,pos.X.Offset,pos.Y.Scale,pos.Y.Offset+(value and 156 or 0))
+        end
+        config.CanvasSize=UDim2.fromOffset(0,380+(value and 156 or 0))
+    end
+    local function refreshProfiles()
+        for _,child in ipairs(dropdown:GetChildren()) do
+            if child:IsA("GuiObject") then child:Destroy() end
+        end
+        local keys={}
+        for k,v in pairs(store.profiles) do
+            if type(k)=="string" and type(v)=="table" then keys[#keys+1]=k end
+        end
+        table.sort(keys,function(a,b)
+            local al,bl=a:lower(),b:lower()
+            if al==bl then return a<b end
+            return al<bl
+        end)
+        dropdown.CanvasPosition=Vector2.new(0,0)
+        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(148,#keys*30+10))
+        if #keys==0 then
+            label(dropdown,"No saved configs. Enter a name and click Save.",10,6,450,32,11,false,COLORS.dim)
+            return
+        end
+        for i,k in ipairs(keys) do
+            local suffix=(k==store.autoload and "  [Autoload]" or "")
+            local row=smallButton(dropdown,k..suffix,6,5+(i-1)*30,462,26)
+            row.TextXAlignment=Enum.TextXAlignment.Left
+            new("UIPadding",row,{PaddingLeft=UDim.new(0,20),PaddingRight=UDim.new(0,6)})
+            row.BackgroundColor3=k==name.Text and COLORS.active or COLORS.surface
+            row.TextColor3=k==name.Text and COLORS.white or COLORS.text
+            local selectedMark=new("Frame",row,{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(3,16),BackgroundColor3=COLORS.white,BorderSizePixel=0,Visible=k==name.Text})
+            round(selectedMark,2)
+            -- The row's connection is disposed when the row is destroyed.
+            row.Activated:Connect(function()
+                if unloaded then return end
+                name.Text=k;setOpen(false);status("Selected "..k.." · click Load")
+            end)
+        end
+    end
+    connect(config:GetPropertyChangedSignal("Visible"),function()
+        if not config.Visible and open then setOpen(false) end
+    end)
+    local function updateAuto()
+        auto.Text=store.autoload~="" and ("Clear autoload: "..store.autoload) or "Set autoload"
+    end
+    local function validName()
+        local n=name.Text:match("^%s*(.-)%s*$") or ""
+        if #n==0 or #n>40 or not n:match("^[%w _%-]+$") then status("Use 1–40 letters, numbers, spaces, underscores or dashes.");return nil end
+        name.Text=n;return n
+    end
+    local function persist()
+        if not persistent then return true,"session only" end
+        local ok,err=pcall(function() writefile(file,http:JSONEncode(store)) end)
+        if not ok then return false,tostring(err) end
+        return true,"saved to disk"
+    end
+    local function snapshot()
+        local kb={}
+        for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
+        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,gather=autoGather,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
+    end
+    local function apply(profile)
+        if type(profile)~="table" then return false end
+        sprintState.fightApply(profile.fightMobs,profile.fightOptions)
+        releaseKeys();table.clear(pending);capture=nil
+        local seen={}
+        for _,which in ipairs({"parry","dodge"}) do
+            releaseHold(which)
+            local v=type(profile.binds)=="table" and profile.binds[which] or nil
+            local b=binds[which];b.key=nil;b.mode="Toggle";b.held=false
+            if type(v)=="table" then
+                b.mode=v.mode=="Hold" and "Hold" or "Toggle"
+                local ok,key=pcall(function() return Enum.KeyCode[v.key or ""] end)
+                if ok and key and key~=Enum.KeyCode.Unknown and key~=Enum.KeyCode.RightShift and key~=Enum.KeyCode.F6 and key~=parryKey and key~=dodgeKey and not seen[key] then b.key=key;seen[key]=true end
+            end
+        end
+        movementState.apply(profile.movement)
+        discoverCallbacks()
+        setDefense("parry",profile.parry==true and not (binds.parry.key and binds.parry.mode=="Hold"))
+        setDefense("dodge",profile.dodge==true and not (binds.dodge.key and binds.dodge.mode=="Hold"))
+        showHitboxes=profile.hitboxes==true;if not showHitboxes then clearVisuals() end
+        backgroundParry=profile.background==true and directParryDown~=nil and directParryUp~=nil
+        feintState.teamDeathblows=profile.teamDeathblows==true
+        ignorePlayers=profile.ignorePlayers~=false;ignoreAllies=profile.ignoreAllies~=false
+        autoClash=profile.clash==true and clashMouse.init()
+        if not autoClash then clashMouse.release() end
+        feintState.enabled=profile.feint==true
+        sprintState.enabled=profile.sprint==true
+        if not sprintState.enabled then sprintState.stop() end
+        if agilityState.set then
+            local a=type(profile.agility)=="table" and profile.agility or {}
+            agilityState.set(a.value or agilityState.value,a.enabled==true)
+        end
+        autoGather=autoResourceActive or (profile.gather==true and (directGather~=nil or sendKey~=nil))
+        visualProfiles.apply(profile.visuals)
+        refresh();return true
+    end
+    connect(save.Activated,function()
+        local n=validName();if not n then return end
+        store.profiles[n]=snapshot();local ok,why=persist();status(ok and ("Saved "..n.." · "..why) or ("Save failed: "..why))
+        if open then refreshProfiles() end
+    end)
+    connect(load.Activated,function()
+        local n=validName();if not n then return end
+        if apply(store.profiles[n]) then status("Loaded "..n) else status("No saved profile named "..n) end
+    end)
+    connect(browse.Activated,function()
+        if open then setOpen(false) else refreshProfiles();setOpen(true) end
+    end)
+    connect(auto.Activated,function()
+        local old=store.autoload
+        if old~="" then store.autoload="" else
+            local n=validName();if not n then return end
+            if type(store.profiles[n])~="table" then status("Save this profile before setting autoload.");return end
+            store.autoload=n
+        end
+        local ok,why=persist()
+        if not ok then store.autoload=old;status("Autoload save failed: "..why)
+        else status(store.autoload=="" and "Autoload cleared." or ("Autoload: "..store.autoload..(persistent and "" or " · session only"))) end
+        updateAuto()
+        if open then refreshProfiles() end
+    end)
+    updateAuto()
+    if persistent and store.autoload~="" and apply(store.profiles[store.autoload]) then
+        name.Text=store.autoload;status("Autoloaded "..store.autoload)
+    else status(persistent and "Save a named profile or select one from Saved configs." or "File storage unavailable · profiles last this session only.") end
+end)()
+
+startup.ready=true
+startup.stage="Ready"
+panel.Visible=true
+print("[Rin Hub V6.76] Startup complete. Right Shift toggles menu.")
+end
+local function reportStartupFailure(reason)
+    local message="Rin Hub V6.76 startup failed during "..startup.stage..": "..tostring(reason)
+    warn("[Rin Hub] "..message)
+    -- Preserve a visible diagnostic instead of silently removing the only UI.
+    local ok,reportError=pcall(function()
+        local player=game:GetService("Players").LocalPlayer
+        local pg=player and player:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local partial=pg:FindFirstChild("RinHubV54")
+        if partial then partial:Destroy() end
+        local previous=pg:FindFirstChild("RinHubStartupDiagnostic")
+        if previous then previous:Destroy() end
+        local screen=Instance.new("ScreenGui")
+        screen.Name="RinHubStartupDiagnostic";screen.ResetOnSpawn=false;screen.DisplayOrder=100;screen.Parent=pg
+        local text=Instance.new("TextLabel")
+        text.Size=UDim2.new(.84,0,0,118);text.Position=UDim2.new(.08,0,0,80)
+        text.BackgroundColor3=Color3.fromRGB(25,23,26);text.TextColor3=Color3.fromRGB(255,209,174)
+        text.TextWrapped=true;text.TextSize=15;text.Font=Enum.Font.GothamMedium
+        text.Text=message:sub(1,350).."\nOpen F9 for details. Re-run after reporting the error.";text.Parent=screen
+    end)
+    if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
+end
+print("[Rin Hub V6.76] Starting...")
+local success, startupError = xpcall(startRinHub, function(err)
+    if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
+    return tostring(err)
+end)
+if not success then reportStartupFailure(startupError)
+elseif not startup.ready then reportStartupFailure("Initialization ended before the menu was ready.") end
