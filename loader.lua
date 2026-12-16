@@ -1,5 +1,5 @@
 -- Kitty Hub X universal edition loader | startup diagnostics
--- Violence District (Orona) = script.lua; Mafia = mafia.lua.
+-- Violence District (Orona) = script.lua; Mafia = mafia.lua; Link Start = linkstart.lua.
 -- Never default to an unrelated edition.
 local BASE = "https://raw.githubusercontent.com/catgirlsXhub/kitty-vision/main/"
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,9 +8,9 @@ local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 
 -- Populate with verified IDs from your own experiences.
-local universes = {}
+local universes = {[10773025436] = "linkstart"} -- Link Start, including its floor places
 local places = {}
-local files = {mafia = "mafia.lua", orona = "script.lua"}
+local files = {mafia = "mafia.lua", orona = "script.lua", linkstart = "linkstart.lua"}
 
 local function normalize(value)
     if type(value) ~= "string" then return "" end
@@ -44,8 +44,10 @@ end
 local placeTitle = nil
 local titleLookupDone = false
 local function detect()
+    -- Link Start uses strict universe routing; never match a name or marker elsewhere.
+    if universes[game.GameId] == "linkstart" then return "linkstart", "registered universe ID" end
     local exact = places[game.PlaceId] or universes[game.GameId]
-    if files[exact] then return exact, "registered ID" end
+    if exact ~= "linkstart" and files[exact] then return exact, "registered ID" end
 
     -- Optional developer-owned marker, available even in an empty lobby.
     local explicit = configuredEdition(ReplicatedStorage:GetAttribute("KittyHubEdition"))
@@ -123,7 +125,8 @@ if not edition then
     return
 end
 
-local label = edition == "orona" and "Violence District" or "Mafia"
+local labels = {orona = "Violence District", mafia = "Mafia", linkstart = "Link Start"}
+local label = labels[edition]
 print(("[Kitty Hub X] Detected %s edition (%s)."):format(label, reason))
 
 local source, lastError
