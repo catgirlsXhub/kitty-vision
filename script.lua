@@ -1,4 +1,4 @@
--- ORONA V95.8: remove temporary injury sound and custom emotes.
+-- ORONA V95.9: replace legacy dagger automation with native owned-game swing/lunge assist.
 -- ORONA V95.5: temporary local injury/downed cat meow with opt-out.
 -- ORONA V95.4: close-range ordinary parry only, expanded killer recognition, Dark Severance start cue where explicitly identified.
 -- ORONA V95.3: remove emote clones and use non-replicated joint poses; movement takes priority.
@@ -3855,29 +3855,14 @@ function H.nearestGunTorso(cam)
     return closest
 end
 
--- ===== V74: AUTO PARRY (NEED DAGGER) =====
--- A local, evidence-based detector; the killer's raw mouse input is not replicated.
--- Uses replicated attack animations, their hit/release markers, and/or explicit
--- attack-state attributes. Only acts with a Parry Dagger actually equipped.
--- Your own game can provide AttackActive / IsCharging / IsLunging attributes
--- or name/tag its attack animations to improve timing and coverage.
-H.parry = {
-    attackers={}, attacks={}, activeStates={}, seenTracks=setmetatable({},{__mode='k'}),
-    trackWatches=setmetatable({},{__mode='k'}), active=false, clock=0,
-    watchClock=0, lastParry=0, warnedInput=false, nextSequence=0,
-    debug=true,
-    -- Verified in the supplied Slasher Visuals configuration: swing animation.
-    animationIds={['113691709436161']=true},
-    range=7.0, lungeRange=10.5, cooldown=0.80, approachLead=0.10,
-    -- Conservative observation freshness limits, NOT measured game parry windows.
-    normalFreshness=0.30, lungeFreshness=0.45,
-    -- Native dagger integration supports both Studio and the published owned place.
-    nativeLungeFreshness=1.15,
-    autoPing=true, pingMs=nil, pingSampleAt=-100, pingValidAt=-100,
-    serverCooldownUntil=0, pendingUntil=0, serverLocked=false, chainReady=false,
-    diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'}
+-- ===== V95.9: NATIVE DAGGER ASSIST =====
+-- Requires the owned game's NativeCombatAssist and StudioParryBridge.
+-- Both normal swings and lunges use the same targeted pre-impact cue.
+-- No synthetic input, guessed attack windows, or changes to native cooldowns.
+H.parry={
+    active=false, seen={}, diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'},
+    pingSampleAt=-math.huge
 }
-
 function H.parry.status(message)
     H.parry.diagnostics.status=message
 end
@@ -3887,714 +3872,94 @@ function H.parry.samplePing()
     if now-q.pingSampleAt>=.5 then
         q.pingSampleAt=now
         local ok,seconds=pcall(Me.GetNetworkPing,Me)
-        if ok and type(seconds)=='number' and seconds==seconds and seconds>=0 and seconds<10 then
-            local ms=seconds*1000
-            q.pingMs=q.pingMs and q.pingMs*.65+ms*.35 or ms
-            q.pingValidAt=now
-        elseif now-q.pingValidAt>3 then q.pingMs=nil end
+        q.pingMs=ok and type(seconds)=='number' and seconds>=0 and seconds<10 and seconds*1000 or nil
     end
     return q.pingMs
 end
-function H.parry.pingLead()
-    return math.clamp((H.parry.samplePing() or 0)/1000,0,.25)
-end
--- Use the same normal eligibility conditions as the dagger controller.
-function H.parry.rechargeNow(epoch)
-    -- Match ItemRechargeClock.now for the local player without requiring a yielding module.
-    if type(epoch)~='number' then return os.clock() end
-    local now=workspace:GetServerTimeNow()
-    local clock=Me:GetAttribute('ItemRechargeClock')
-    if typeof(clock)=='Vector2' then
-        now-=clock.X+(clock.Y>0 and math.max(now-epoch-clock.Y,0) or 0)
-    end
-    return now
-end
-function H.parry.resetLife(char)
-    local q=H.parry
-    if q.cooldownCharacter==char then return end
-    q.cooldownCharacter=char;q.cooldownWeapon=nil
-    q.serverCooldownUntil=0;q.rechargeEpoch=nil;q.pendingUntil=0
-    q.serverLocked=false;q.chainReady=false;q.lastParry=-math.huge
-    q.nativeRequest=nil
-end
-function H.parry.canAttempt()
-    local q=H.parry
-    local char=Me.Character
-    H.parry.resetLife(char)
-    local dagger=H.parry.dagger()
-    if not char or not dagger then return false,'waiting for automatically equipped dagger' end
-    q.cooldownWeapon=dagger
-    if q.serverLocked then return false,'server locked' end
-    if H.parry.rechargeNow(q.rechargeEpoch)<q.serverCooldownUntil then return false,'server cooldown' end
-    if q.nativeRequest then return false,'native request in progress' end
-    if os.clock()<q.pendingUntil then return false,'awaiting result' end
-    local hum=char:FindFirstChildOfClass('Humanoid')
-    local root=char:FindFirstChild('HumanoidRootPart')
-    if not hum or hum.Health<=0 or hum.Health<hum.MaxHealth*.5 or not root then return false,'health / character eligibility' end
-    if CollectionService:HasTag(char,'Silenced') or CollectionService:HasTag(root,'doing action') then return false,'silenced / busy' end
-    if char:GetAttribute('Trapped') or Me:GetAttribute('IsDead') or char:GetAttribute('IsCarried')
-        or char:GetAttribute('IsHooked') or char:GetAttribute('Parry')==true then return false,'disabled character state' end
-    local inter=char:FindFirstChild('CheckInterractable')
-    if inter then
-        for _,key in ipairs({'isVaulting','isSliding','isDroppingPallet','isRepairing',
-            'isHealing','isUnhooking','isExiting'}) do
-            if inter:GetAttribute(key) then return false,key end
-        end
-    end
-    return true
-end
-
-function H.parry.weaponName(obj)
-    if not obj then return false end
-    if obj:GetAttribute('IsParryDagger')==true
-        or obj:GetAttribute('CanParry')==true
-        or obj:GetAttribute('ParryEnabled')==true then return true end
-    local n=obj.Name:lower():gsub('[%s_%-%(%)]','')
-    return n=='parrydagger' or n=='daggerparry' or n=='dagger'
-        or n=='parryingdagger'
-        or ((n=='weapons' or n=='weapon') and obj:GetAttribute('useanim')~=nil)
-end
-function H.parry.dagger()
-    local char=Me.Character
-    if not char then return nil end
-    -- Must actually be equipped or mounted in Character, not Backpack.
-    for _,obj in ipairs(char:GetChildren()) do
-        if (obj:IsA('Tool') or obj:IsA('Model')) and
-            H.parry.weaponName(obj) then return obj end
-        if (obj:IsA('Folder') or obj:IsA('Model')) and
-            obj.Name:lower():find('weapon',1,true) then
-            for _,item in ipairs(obj:GetChildren()) do
-                if (item:IsA('Tool') or item:IsA('Model'))
-                    and H.parry.weaponName(item) then return item end
-            end
-        end
-    end
-    return nil
-end
-
-function H.parry.nativeBridge()
-    local dagger=H.parry.dagger()
-    local bridge=dagger and dagger:FindFirstChild('OronaAutoParryRequest',true)
-    if bridge and bridge:IsA('BindableFunction') then return bridge end
-    return nil
-end
-
-function H.parry.nativeTiming()
-    -- Observation timing does not depend on how the normal item action is
-    -- dispatched. The optional native bridge is checked separately.
-    return true
-end
-
+-- Shared role helper retained for the independent crouch controller.
 function H.parry.killerCharacter(char)
     if not char then return false end
-    -- Verified in the exported KillerVisualsLoader: named killer attributes
-    -- are present on the character, independently of the generic Role flag.
     for _,name in ipairs({'Abysswalker','Slasher','Butcher','Veil','Cure','Stalker','Killer','Hidden','Masked'}) do
         if char:GetAttribute(name) then return true end
     end
     return false
 end
-function H.parry.killer(p)
-    if p==Me or not p.Character then return false end
-    if H.isKiller(p) or H.parry.killerCharacter(p.Character) then return true end
-    if p.Team and p.Team.Name=='Survivors' then return false end
-    local char=p.Character
-    local role=char:GetAttribute('Role')
-    if char:GetAttribute('IsKiller')==true or
-        (type(role)=='string' and role:lower()=='killer') then return true end
-    if Me.Team and p.Team and p.Team==Me.Team then return false end
-    -- Do not interpret unrelated opposing-team animations as killer attacks.
-    return false
+function H.parry.nativeBridge()
+    local char=Me.Character
+    local bridge=char and char:FindFirstChild('OronaAutoParryRequest',true)
+    return bridge and bridge:IsA('BindableFunction') and bridge or nil
 end
-
-function H.parry.attribute(obj,name)
-    if not obj then return nil end
-    local val=obj:GetAttribute(name)
-    if val~=nil then return val end
-    local child=obj:FindFirstChild(name)
-    if child and child:IsA('ValueBase') then return child.Value end
-    return nil
-end
-
-function H.parry.readAttackState(p)
-    local char=p.Character
-    local active,charging,lunge=false,false,false
-    local sources={p,char}
-    if char then
-        for _,child in ipairs(char:GetChildren()) do
-            if child:IsA('Tool') or (child:IsA('Model')
-                and (child.Name:lower():find('weapon',1,true)
-                    or child.Name:lower():find('knife',1,true))) then
-                sources[#sources+1]=child
-            end
-        end
-    end
-    for _,node in ipairs(sources) do
-        if node then
-            for _,key in ipairs({'Swinging','IsSwinging','AttackActive',
-                'IsAttacking','Attacking','HitActive','IsHitting','AttackReleased'}) do
-                if H.parry.attribute(node,key)==true then active=true end
-            end
-            for _,key in ipairs({'Charging','IsCharging','ChargeHeld',
-                'HoldingAttack','WindingUp','IsWindingUp'}) do
-                if H.parry.attribute(node,key)==true then charging=true end
-            end
-            for _,key in ipairs({'IsLunging','Lunging','LungeActive'}) do
-                if H.parry.attribute(node,key)==true then lunge=true;active=true end
-            end
-            local state=H.parry.attribute(node,'AttackState')
-                or H.parry.attribute(node,'CombatState')
-            if type(state)=='string' then
-                state=state:lower()
-                if state:find('charge',1,true) or state:find('windup',1,true)
-                    or state:find('hold',1,true) then charging=true end
-                if state:find('swing',1,true) or state:find('strike',1,true)
-                    or state:find('release',1,true) or state:find('lunge',1,true)
-                    or state:find('hit',1,true) then active=true end
-                if state:find('lunge',1,true) then lunge=true end
-            end
-        end
-    end
-    return active,charging,lunge
-end
-
-function H.parry.attackName(track)
-    local label=track.Name or ''
-    local anim=track.Animation
-    if anim then label=label..' '..anim.Name end
-    label=label:lower():gsub('[%s_%-%(%)]','')
-    local id=anim and tostring(anim.AnimationId):match('%d+')
-    -- The owned game's animation assets may carry explicit attack metadata.
-    -- Do not guess unnamed tracks or treat all action-priority tracks as hits.
-    if anim then
-        local kind=anim:GetAttribute('KittyParryAttack')
-        if kind=='Swing' then return true,false end
-        if kind=='Lunge' then return true,true end
-    end
-    if id and H.parry.animationIds[id] then return true, label:find('lunge',1,true)~=nil end
-    if label:find('parry',1,true) or label:find('parried',1,true)
-        or label:find('block',1,true) or label:find('idle',1,true)
-        or label:find('walk',1,true) or label:find('recovery',1,true)
-        or label:find('afterattack',1,true) or label:find('endlag',1,true)
-        or label:find('wipe',1,true) or label:find('stun',1,true)
-        or label:find('windup',1,true) or label:find('hold',1,true)
-        or label:find('charge',1,true) or label:find('cancel',1,true)
-        or label:find('trap',1,true) or label:find('vault',1,true) then
-        return false,false
-    end
-    local attackWords={'attack','swing','slash','stab','strike','lunge',
-        'lightm1','heavym1','melee','basicm1','primaryattack','m1attack', 'basicattack','knife','weaponhit','hit1','heavyattack'}
-    for _,word in ipairs(attackWords) do
-        if label:find(word,1,true) then
-            return true,label:find('lunge',1,true)~=nil
-                or label:find('heavy',1,true)~=nil
-        end
-    end
-    -- Some projects label their attack track simply M1 / M1_1.
-    local trackName=(track.Name or ''):lower():gsub('[%s_%-%(%)]','')
-    local animName=(anim and anim.Name or ''):lower():gsub('[%s_%-%(%)]','')
-    if trackName:match('^m1%d*$') or animName:match('^m1%d*$') then
-        return true,false
-    end
-    -- Generic action-priority animations are not evidence of a melee swing.
-    return false,false
-end
-
-function H.parry.newAttack(p,lunging,source)
-    H.parry.nextSequence+=1
+function H.parry.onCue(killer,id,kind)
+    local q=H.parry
+    if unloaded or not q.active or not S.AutoParry then return end
+    if kind~='Swing' and kind~='Lunge' then return end
+    if typeof(killer)~='Instance' or not killer:IsA('Player') or killer==Me or id==nil then return end
+    if not Me.Character or H.isKiller(Me) or H.parry.killerCharacter(Me.Character) then return end
+    if q.folder~=Me.Character:FindFirstChild('KittyNativeCombatAssist') then return end
     local now=os.clock()
-    local item={sequence=H.parry.nextSequence,started=now,
-        expires=now+(H.parry.nativeTiming() and H.parry.nativeLungeFreshness
-            or (lunging and H.parry.lungeFreshness or H.parry.normalFreshness)),
-        lunging=lunging==true,source=source,parried=false}
-    H.parry.attacks[p]=item
-    return item
-end
-
-function H.parry.confirmMarker(p,lunge,observedAttack,marker)
-    if not H.parry.active or not H.parry.killer(p) then return end
-    local prior=H.parry.attacks[p]
-    if not prior or prior~=observedAttack or prior.parried
-        or (prior.track and not prior.track.IsPlaying) then return end
-    local now=os.clock()
-    -- A confirmed release from the current held attack is a new timing phase.
-    -- Never renew an expired attack from damage, hit, or recovery markers.
-    local nativeRelease=false
-    if H.parry.nativeTiming() and marker=='Swing' then
-        local _,charging=H.parry.readAttackState(p)
-        nativeRelease=not charging
-    end
-    if (marker=='Release' or nativeRelease) and prior.awaitingRelease and not prior.released then
-        prior.started=now
-        prior.expires=now+(H.parry.nativeTiming() and H.parry.nativeLungeFreshness
-            or ((prior.lunging or lunge) and H.parry.lungeFreshness or H.parry.normalFreshness))
-    elseif now>=prior.expires then
-        return
-    end
-    prior.confirmed=true
-    prior.released=true
-    prior.lunging=prior.lunging or lunge
-    H.parry.evaluate(p)
-end
-
-function H.parry.onTrack(p,track)
-    if not H.parry.active or not track or H.parry.seenTracks[track] or not H.parry.killer(p)
-        or not H.vaultRoundActive() then return end
-    local isAttack,lunging=H.parry.attackName(track)
-    local anim=track.Animation
-    local id=anim and tostring(anim.AnimationId):match('%d+') or '?'
-    local label=tostring(track.Name)..' / '..(anim and anim.Name or '?')
-    if isAttack then
-        H.parry.diagnostics.lastTrack=label..' ['..id..']'
-    elseif track.Priority.Value>=Enum.AnimationPriority.Action.Value then
-        local key=tostring(p.UserId)..':'..id..':'..label
-        local now=os.clock()
-        if H.parry.lastUnknownTrack~=key or now-(H.parry.lastUnknownAt or 0)>1 then
-            H.parry.lastUnknownTrack=key;H.parry.lastUnknownAt=now
-            H.parry.diagnostics.lastUnknown=label..' ['..id..']'
-            if H.parry.debug then
-                print('[Kitty Parry] Unclassified action animation:',p.Name,label,id)
-            end
-        end
-    end
-    if not isAttack or lunging then return end
-    H.parry.seenTracks[track]=true
-    -- State and animation can arrive in either order; retain one attempt per swing.
-    local now=os.clock()
-    local previous=H.parry.attacks[p]
-    local attack
-    if previous and previous.source=='state' and not previous.track
-        and now<previous.expires and now-previous.started<=.12 then
-        attack=previous
-        attack.source='animation'
-        attack.lunging=attack.lunging or lunging
+    for key,t in pairs(q.seen) do if now-t>20 then q.seen[key]=nil end end
+    local key=tostring(killer.UserId)..':'..tostring(id)
+    if q.seen[key] then return end
+    q.seen[key]=now
+    q.diagnostics.swings+=1
+    q.diagnostics.lastTrack=kind..' / '..killer.Name
+    local bridge=H.parry.nativeBridge()
+    if not bridge then H.parry.status('Equip dagger with native controller bridge');return end
+    q.diagnostics.attempts+=1
+    local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
+    if not q.active then return end
+    if ok and accepted==true then
+        H.parry.status('Native '..kind..' parry requested')
     else
-        attack=H.parry.newAttack(p,lunging,'animation')
+        H.parry.status('Native parry unavailable: '..tostring(ok and reason or accepted))
     end
-    attack.track=track
-    attack.confirmed=true
-    H.parry.diagnostics.swings+=1
-    H.parry.status('Swing observed: '..p.Name)
-    -- On a held/charged attack, wait for its release/strike state or marker.
-    local active,charging,stateLunge=H.parry.readAttackState(p)
-    if stateLunge and not attack.lunging then
-        attack.lunging=true
-        attack.expires=math.max(attack.expires,attack.started+H.parry.lungeFreshness)
-    end
-    local name=(track.Name..' '..(track.Animation and track.Animation.Name or '')):lower()
-    local heldTrack=name:find('charge',1,true)~=nil
-        or name:find('windup',1,true)~=nil or name:find('hold',1,true)~=nil
-    -- The exported KillerActionController stops the hold animation and plays
-    -- the actual swing on commit. A stale charging attribute must not block
-    -- an independently recognized ordinary attack playback.
-    attack.chargeStarted=heldTrack or ((lunging or stateLunge) and charging)
-    attack.awaitingRelease=attack.chargeStarted
-    if not attack.awaitingRelease then attack.released=true end
-    local markerCons={}
-    local trackWatch={connections=markerCons,player=p,character=p.Character}
-    H.parry.trackWatches[track]=trackWatch
-    -- Attach the stop observer before dispatch in case a native fallback yields.
-    local stopped=track.Stopped:Connect(function()
-        if H.parry.attacks[p]==attack and not attack.parried then
-            attack.expires=os.clock()
-        end
-        for _,con in ipairs(trackWatch.connections) do con:Disconnect() end
-        H.parry.trackWatches[track]=nil
-        H.parry.seenTracks[track]=nil
-    end)
-    markerCons[#markerCons+1]=stopped
-    -- Fast ordinary swings must not wait for marker wiring, another Heartbeat,
-    -- or optional native cue integration. Use the normal input path immediately.
-    if not attack.lunging and not stateLunge and not attack.awaitingRelease then
-        H.parry.evaluate(p,true,false,false)
-    end
-    -- No late hit/damage/release-marker dispatch for fast close swings.
-    if H.parry.debug then print('[Orona Parry] Close swing observed:',p.Name,track.Name) end
 end
-
-function H.parry.watch(p)
-    if not H.parry.killer(p) then return end
-    local char=p.Character
-    local hum=char:FindFirstChildOfClass('Humanoid')
-    local animator=(hum and hum:FindFirstChildOfClass('Animator'))
-        or char:FindFirstChild('Animator',true)
-    local previous=H.parry.attackers[p]
-    if previous and previous.character==char and previous.animator==animator then return end
-    if previous and previous.connection then previous.connection:Disconnect() end
-    if previous then
-        for _,con in ipairs(previous.edgeConnections or {}) do con:Disconnect() end
-    end
-    -- Do not retain an attack or a state edge from a different character/animator.
-    H.parry.attacks[p]=nil
-    H.parry.activeStates[p]=nil
-    if previous then
-        for track,watch in pairs(H.parry.trackWatches) do
-            if watch.player==p then
-                for _,con in ipairs(watch.connections) do con:Disconnect() end
-                H.parry.trackWatches[track]=nil;H.parry.seenTracks[track]=nil
-            end
-        end
-    end
-    local info={character=char,animator=animator,edgeConnections={}}
-    H.parry.attackers[p]=info
-    if animator and animator:IsA('Animator') then
-        info.connection=animator.AnimationPlayed:Connect(function(track)
-            if H.parry.attackers[p]~=info or p.Character~=char then return end
-            H.parry.onTrack(p,track)
-        end)
-        -- Only future playback edges count; an already playing track may be recovery.
-        local active,charging=H.parry.readAttackState(p)
-        H.parry.activeStates[p]=active and not charging
-    end
-    -- React to an explicit normal attack-state edge without waiting for Heartbeat.
-    -- Charge/lunge state remains handled by the existing Heartbeat path.
-    local function normalEdge()
-        if H.parry.attackers[p]~=info or p.Character~=char
-            or not H.parry.active or not H.vaultRoundActive() then return end
-        local active,charging,lunging=H.parry.readAttackState(p)
-        if charging or lunging then return end
-        if not active then
-            local old=H.parry.attacks[p]
-            if old and old.source=='state' then old.expires=os.clock() end
-            H.parry.activeStates[p]=false
-            return
-        end
-        if H.parry.activeStates[p] then return end
-        H.parry.activeStates[p]=true
-        local atk=H.parry.attacks[p]
-        if not atk or os.clock()>=atk.expires then
-            atk=H.parry.newAttack(p,false,'state')
-            atk.confirmed=true
-            H.parry.diagnostics.swings+=1
-        end
-        H.parry.evaluate(p,active,false,false)
-    end
-    local function connectSource(node)
-        for _,key in ipairs({'Swinging','IsSwinging','AttackActive','IsAttacking',
-            'Attacking','HitActive','IsHitting','AttackReleased','AttackState','CombatState'}) do
-            info.edgeConnections[#info.edgeConnections+1]=node:GetAttributeChangedSignal(key):Connect(normalEdge)
-            local value=node:FindFirstChild(key)
-            if value and value:IsA('ValueBase') then
-                info.edgeConnections[#info.edgeConnections+1]=value.Changed:Connect(normalEdge)
-            end
-        end
-    end
-    connectSource(p);connectSource(char)
-end
-
-function H.parry.rightClick()
-    -- Explicit RMB input for the local playtest. Do not send mouse input
-    -- outside the focused Roblox window or while typing.
-    if not robloxHasFocus or UIS:GetFocusedTextBox() then
-        H.parry.status('Input blocked: window focus or text entry')
-        return false
-    end
-    local binding=Me:GetAttribute('kb_item')
-    if typeof(binding)=='EnumItem' then binding=binding.Name end
-    if type(binding)=='string' and binding~='' then
-        local key=binding:lower():gsub('[^%w]','')
-        if key~='mousebutton2' and key~='enumuserinputtypemousebutton2'
-            and key~='userinputtypemousebutton2' and key~='mouse2' and key~='rmb' then
-            H.parry.status('Input blocked: item keybind is '..binding)
-            if not H.parry.warnedBinding then
-                H.parry.warnedBinding=true
-                warn('[Orona Parry] Set the in-game item keybind to right mouse button.')
-            end
-            return false
-        end
-    end
-    H.parry.warnedBinding=false
+function H.parry.step()
     local q=H.parry
-    if q.rmbHeld then return false end
-    local press=type(mouse2press)=='function' and mouse2press
-        or (type(env.mouse2press)=='function' and env.mouse2press)
-    local release=type(mouse2release)=='function' and mouse2release
-        or (type(env.mouse2release)=='function' and env.mouse2release)
-    local click=type(mouse2click)=='function' and mouse2click
-        or (type(env.mouse2click)=='function' and env.mouse2click)
-    local function hold(down,up,method)
-        local ok,result=pcall(down)
-        if not ok or result==false then return false end
-        q.rmbHeld=true
-        q.lastInputMethod=method
-        task.delay(.055,function()
-            local released,answer=pcall(up)
-            q.rmbHeld=false
-            if not released or answer==false then
-                warn('[Orona Parry] RMB release failed:',method)
-            end
-        end)
-        return true
-    end
-    -- Prefer an explicit press/release rather than a same-frame click.
-    if press and release and hold(press,release,'RMB press/release') then return true end
-    if click then
-        local ok,result=pcall(click)
-        if ok and result~=false then
-            q.lastInputMethod='RMB click'
-            return true
-        end
-    end
-    local ok,vim=pcall(function()
-        return game:GetService('VirtualInputManager')
-    end)
-    if ok and vim then
-        local pos=UIS:GetMouseLocation()
-        if hold(function() return vim:SendMouseButtonEvent(pos.X,pos.Y,1,true,game,0) end,
-            function() return vim:SendMouseButtonEvent(pos.X,pos.Y,1,false,game,0) end,
-            'Virtual RMB press/release') then return true end
-    end
-    H.parry.status('No supported RMB input dispatched')
-    return false
-end
-
-function H.parry.evaluate(p,observedActive,observedCharging,observedLunging)
-    if not H.parry.active or unloaded or menuOpen or not S.AutoParry
-        or not H.vaultRoundActive() then return end
-    if Me.Character==nil or H.isKiller(Me) or H.parry.killerCharacter(Me.Character) then return end
-    local now=os.clock()
-    local attack=H.parry.attacks[p]
-    if not attack or attack.parried then return end
-    if attack.track and not attack.track.IsPlaying and now-attack.started>.035 then return end
-    -- Ordinary close-range attacks only. Do not track charged lunges,
-    -- wait for later markers, or use long-distance velocity prediction.
-    local native=H.parry.nativeTiming()
-    if attack.lunging or observedLunging or attack.awaitingRelease
-        or now>=attack.expires or now-attack.started>=H.parry.normalFreshness then return end
-    local active,charging,lunging=observedActive,observedCharging,observedLunging
-    if active==nil then active,charging,lunging=H.parry.readAttackState(p) end
-    if lunging or (charging and not attack.released) then return end
-    local own=Me.Character
-    local target=p.Character
-    if not target then return end
-    local ourHum=own:FindFirstChildOfClass('Humanoid')
-    local theirHum=target:FindFirstChildOfClass('Humanoid')
-    local ourRoot=own:FindFirstChild('HumanoidRootPart')
-    local theirRoot=target:FindFirstChild('HumanoidRootPart')
-    if not ourHum or ourHum.Health<=0 or not theirHum or theirHum.Health<=0
-        or not ourRoot or not theirRoot then return end
-    local delta=ourRoot.Position-theirRoot.Position
-    local dist=Vector3.new(delta.X,0,delta.Z).Magnitude
-    if math.abs(delta.Y)>7.5 then return end
-    -- A native targeted pre-impact cue is authoritative. Ordinary observed
-    -- swings use a short radius, not a lunge predictor.
-    if not attack.nativeImpact and dist>H.parry.range then return end
-    local allowed,reason=H.parry.canAttempt()
-    if not allowed then
-        H.parry.status('Blocked: '..reason)
-        return
-    end
-    if not H.parry.chainReady and now-H.parry.lastParry<H.parry.cooldown then return end
-    if attack.dispatching then return end
-    attack.dispatching=true
-    local q=H.parry
-    local token={character=own,results=q.diagnostics.results}
-    q.nativeRequest=token
-    -- The native controller's CanUse/Parry path is identical to manual input.
-    -- A synthetic RMB may be consumed by UI, despite successful dispatch.
-    -- If the owned game's native bridge is installed, use it once; otherwise RMB.
-    local fired=false
-    local bridge=native and H.parry.nativeBridge()
-    if bridge and robloxHasFocus and not UIS:GetFocusedTextBox() then
-        local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
-        fired=ok and accepted==true
-        H.parry.lastInputMethod='Native dagger action'
-        if not fired and q.diagnostics.results==token.results then
-            H.parry.status('Native action rejected: '..tostring(ok and reason or accepted))
-        end
-    elseif not bridge then
-        fired=H.parry.rightClick()
-    end
-    if q.nativeRequest==token then q.nativeRequest=nil end
-    attack.dispatching=false
-    if Me.Character~=own then return end
-    local nativeResultArrived=q.diagnostics.results~=token.results
-    if H.parry.debug then
-        print('[Orona Parry] Attempted right-click:',p.Name,
-            'distance:',math.floor(dist*10)/10,'dispatched:',fired)
-    end
-    if fired then
-        H.parry.diagnostics.attempts+=1
-        attack.parried=true -- input was dispatched, not proof of successful parry
-        -- Never overwrite a result received while the native invocation yielded.
-        if not nativeResultArrived then
-            H.parry.status((H.parry.lastInputMethod or 'RMB')..' dispatched; waiting for game result')
-            H.parry.lastParry=now
-            H.parry.chainReady=false
-            H.parry.pendingUntil=os.clock()+1.2
-        end
-    elseif not H.parry.warnedInput then
-        H.parry.warnedInput=true
-        warn('Orona Auto Parry: right-click was not dispatched. See Dagger diagnostics for the current input status.')
-    end
-end
-
-function H.parry.clearObservations()
-    local q=H.parry
-    for _,entry in pairs(q.attackers) do
-        if entry.connection then entry.connection:Disconnect() end
-        for _,con in ipairs(entry.edgeConnections or {}) do con:Disconnect() end
-    end
-    for _,entry in pairs(q.trackWatches) do
-        for _,con in ipairs(entry.connections) do con:Disconnect() end
-    end
-    table.clear(q.attackers);table.clear(q.attacks);table.clear(q.activeStates)
-    q.trackWatches=setmetatable({},{__mode='k'})
-    q.seenTracks=setmetatable({},{__mode='k'})
-    q.watchClock=.5
-end
-function H.parry.step(dt)
-    if not H.parry.active or unloaded or not S.AutoParry then return end
-    H.parry.samplePing()
-    H.parry.resetLife(Me.Character)
-    if not H.vaultRoundActive() then
-        H.parry.status('Waiting for active round')
-        if H.parry.inRound then H.parry.clearObservations() end
-        H.parry.inRound=false
-        return
-    end
-    if not H.parry.inRound then H.parry.status('Round active; waiting for swing') end
-    H.parry.inRound=true
-    H.parry.clock+=math.min(dt,.1)
-    H.parry.watchClock+=math.min(dt,.1)
-    if H.parry.watchClock>=.20 then
-        H.parry.watchClock=0
-        if not H.parry.resultConnection then H.parry.bindResult() end
-        for _,p in ipairs(Players:GetPlayers()) do H.parry.watch(p) end
-        for p,info in pairs(H.parry.attackers) do
-            if not p.Parent or p.Character~=info.character or not H.parry.killer(p) then
-                if info.connection then info.connection:Disconnect() end
-                for _,con in ipairs(info.edgeConnections or {}) do con:Disconnect() end
-                H.parry.attackers[p]=nil
-                H.parry.attacks[p]=nil
-                H.parry.activeStates[p]=nil
-                for track,watch in pairs(H.parry.trackWatches) do
-                    if watch.player==p and (not p.Parent or watch.character~=p.Character or not H.parry.killer(p)) then
-                        for _,con in ipairs(watch.connections) do con:Disconnect() end
-                        H.parry.trackWatches[track]=nil;H.parry.seenTracks[track]=nil
-                    end
-                end
-            end
-        end
-    end
-    -- Evaluate on every Heartbeat, including high-refresh clients.
-    H.parry.clock=0
-    -- Track state edges even if the dagger is temporarily unavailable.
-    for _,p in ipairs(Players:GetPlayers()) do
-        if H.parry.killer(p) then
-            local active,charging,lunging=H.parry.readAttackState(p)
-            if active and not charging then
-                if not H.parry.activeStates[p] then
-                    local atk=H.parry.attacks[p]
-                    if not atk or os.clock()>=atk.expires then
-                        H.parry.newAttack(p,lunging,'state')
-                        H.parry.diagnostics.swings+=1
-                        H.parry.status('Attack state observed: '..p.Name)
-                    else
-                        atk.confirmed=true
-                        atk.lunging=atk.lunging or lunging
-                        if atk.chargeStarted and not charging then
-                            if H.parry.nativeTiming() and not atk.released then
-                                atk.started=os.clock()
-                                atk.expires=atk.started+H.parry.nativeLungeFreshness
-                            end
-                            atk.released=true
-                        end
-                    end
-                end
-            end
-            if not active or charging then
-                local atk=H.parry.attacks[p]
-                if atk and atk.source=='state' then atk.expires=os.clock() end
-            end
-            H.parry.activeStates[p]=active and not charging
-            H.parry.evaluate(p,active,charging,lunging)
-        end
-    end
-end
-
--- Passive observation of the existing local player's parry results only.
-function H.parry.bindResult()
-    local q=H.parry
-    if q.resultConnection then return end
-    local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
-    local items=remotes and remotes:FindFirstChild('Items')
-    local folder=items and items:FindFirstChild('Parrying Dagger')
-    local result=folder and folder:FindFirstChild('parryResult')
-    if not result or not result:IsA('RemoteEvent') then return end
-    q.resultConnection=H.con(result.OnClientEvent,function(success,cd,permanent,chain,char)
-        if not char or char~=Me.Character then return end
-        -- A valid result may arrive after the dagger is put away.
-        H.parry.resetLife(char)
-        q.cooldownWeapon=H.parry.dagger()
-        q.pendingUntil=0
-        q.diagnostics.results+=1
-        q.diagnostics.lastResult=success==true and 'Success' or 'Not successful'
-        H.parry.status('Game result: '..q.diagnostics.lastResult)
-        -- ParryClient clears cooldown on the explicit chain flag, independently
-        -- of the success argument. Do not infer hit success from this flag.
-        if chain==true then
-            q.serverLocked=false;q.serverCooldownUntil=0;q.rechargeEpoch=nil;q.chainReady=true
+    if not q.active or unloaded then return end
+    local char=Me.Character
+    local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
+    local event=folder and folder:FindFirstChild('IncomingLunge')
+    if event and not event:IsA('BindableEvent') then event=nil end
+    if folder~=q.folder or event~=q.event then
+        if q.cue then q.cue:Disconnect();q.cue=nil end
+        q.folder=folder;q.event=event
+        table.clear(q.seen)
+        if event then
+            q.cue=event.Event:Connect(function(killer,id,kind)
+                if q.event==event then H.parry.onCue(killer,id,kind) end
+            end)
+            H.parry.status('Ready for native swing or lunge cue')
         else
-            q.chainReady=false
-            q.serverLocked=permanent==true
-            local epoch=game:GetService('ReplicatedStorage'):GetAttribute('ItemRechargeEpoch')
-            q.rechargeEpoch=type(epoch)=='number' and epoch or nil
-            q.serverCooldownUntil=H.parry.rechargeNow(q.rechargeEpoch)+math.max(0,tonumber(cd) or 0)
+            H.parry.status('Waiting for owned-game combat cue')
         end
-        -- Native result supplies the cooldown; 0.8 is a rotation-lock duration,
-        -- not a measured hit window. Keep fallback delay only without a result.
-        q.lastParry=-math.huge
-        if q.debug then print('[Orona Parry] Server result:',success,'cooldown:',cd,'locked:',q.serverLocked) end
-    end)
+    end
 end
 function H.parry.setEnabled(value)
-    H.parry.active=value==true
-    H.parry.status(value and 'Enabled; waiting for round / attack' or 'Disabled')
-    if not H.parry.active then
-        if H.parry.heartbeat then H.parry.heartbeat:Disconnect();H.parry.heartbeat=nil end
-        H.parry.clearObservations()
-        H.parry.inRound=false
-        return
+    local q=H.parry
+    q.active=value==true
+    if q.heartbeat then q.heartbeat:Disconnect();q.heartbeat=nil end
+    if q.cue then q.cue:Disconnect();q.cue=nil end
+    if q.resultConnection then q.resultConnection:Disconnect();q.resultConnection=nil end
+    q.folder=nil;q.event=nil;table.clear(q.seen)
+    if not q.active then H.parry.status('Disabled');return end
+    H.parry.status('Waiting for owned-game combat cue')
+    local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
+    local items=remotes and remotes:FindFirstChild('Items')
+    local dagger=items and items:FindFirstChild('Parrying Dagger')
+    local result=dagger and dagger:FindFirstChild('parryResult')
+    if result and result:IsA('RemoteEvent') then
+        q.resultConnection=result.OnClientEvent:Connect(function(success,cd,permanent,chain,char)
+            if not q.active or char~=Me.Character then return end
+            q.diagnostics.results+=1
+            q.diagnostics.lastResult=success==true and 'Success' or 'Not successful'
+            H.parry.status('Game result: '..q.diagnostics.lastResult)
+        end)
     end
-    H.parry.clock=0;H.parry.watchClock=.5
-    
-    H.parry.bindResult()
-    H.parry.warnedInput=false;H.parry.warnedBinding=false
-    H.parry.lastAttackDiagnostic=0
-    local dagger=H.parry.dagger()
-    if not dagger then
-        print('[Orona Parry] Waiting for the game to automatically attach the dagger to your character.')
-    elseif not dagger:FindFirstChild('OronaAutoParryRequest',true)
-        and type(mouse2click)~='function'
-        and type(mouse2press)~='function' then
-        print('[Orona Parry] Dagger recognized; checking RMB input availability.')
-    end
-    if not H.vaultRoundActive() then
-        warn('Orona Auto Parry: waiting for a replicated active-round state or survivor role.')
-    end
-    if not H.parry.heartbeat then
-        H.parry.heartbeat=RS.Heartbeat:Connect(H.parry.step)
-    end
+    q.heartbeat=RS.Heartbeat:Connect(H.parry.step)
+    H.parry.step()
 end
--- V76 diagnostics: F7 deliberately tests the equipped weapon's RMB path.
--- This cannot confirm the ability executed, but separates input problems
--- from swing-detection problems in Roblox Studio Output.
-H.con(UIS.InputBegan,function(input,processed)
-    if processed or unloaded or menuOpen or not S.AutoParry then return end
-    if input.KeyCode==Enum.KeyCode.F7 then
-        local weapon=H.parry.dagger()
-        if not weapon then
-            warn('[Orona Parry Test] No equipped Weapon / Weapons / Dagger / Parry Dagger in Character.')
-        else
-            local dispatched=H.parry.rightClick()
-            warn('[Orona Parry Test] Weapon:',weapon.Name,
-                'RMB dispatched:',dispatched,
-                '(does not guarantee the game parried; see Dagger diagnostics if nothing happens).')
-        end
-    end
-end)
--- ===== END V74 AUTO PARRY =====
+-- ===== END V95.9 NATIVE DAGGER ASSIST =====
 
 -- Native combat cues from the game's installed controller integration.
 H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',character=nil,watchers={},darkTracks={},watchAt=0}
@@ -4696,33 +4061,6 @@ function H.combatAssist.step()
         H.combatAssist.release()
         if q.cue then q.cue:Disconnect();q.cue=nil end
         q.folder=folder;table.clear(q.seen)
-    end
-    if folder and not q.cue then
-        local event=folder:FindFirstChild('IncomingLunge')
-        if event and event:IsA('BindableEvent') then
-            q.cue=event.Event:Connect(function(killer,id,kind)
-                if unloaded or not S.AutoParry or not H.parry.active
-                    or not Me.Character or q.folder~=Me.Character:FindFirstChild('KittyNativeCombatAssist')
-                    or not H.vaultRoundActive()
-                    or typeof(killer)~='Instance' or not killer:IsA('Player')
-                    or not H.parry.killer(killer) or type(id)~='string' then return end
-                if kind~='Swing' then return end
-                local isLunge=false
-                local now=os.clock()
-                local cueKey=tostring(killer.UserId)..':'..id
-                for key,t in pairs(q.seen) do if now-t>10 then q.seen[key]=nil end end
-                if q.seen[cueKey] then return end
-                q.seen[cueKey]=now
-                local old=H.parry.attacks[killer]
-                if old and old.parried and now-old.started<=(isLunge and H.parry.nativeLungeFreshness or H.parry.normalFreshness) then return end
-                local attack=H.parry.newAttack(killer,isLunge,'nativeImpact')
-                attack.confirmed=true;attack.released=true;attack.nativeImpact=true
-                attack.expires=now+.18
-                H.parry.diagnostics.swings+=1
-                H.parry.status('Native '..(isLunge and 'lunge' or 'fast swing')..' cue: '..killer.Name)
-                H.parry.evaluate(killer,true,false,isLunge)
-            end)
-        end
     end
     local request=folder and folder:FindFirstChild('SetAssistCrouch')
     if request and not request:IsA('BindableFunction') then request=nil end
@@ -11951,7 +11289,7 @@ do
         BorderSizePixel=0,ZIndex=25},sidePanel)
     H.round(card,10);H.stroke(card,C.pink,1)
     H.dashboardControls.ping=card
-    local heading=H.label(card,'Auto ping: -- ms',12,C.dark,
+    local heading=H.label(card,'Network ping: -- ms',12,C.dark,
         UDim2.fromOffset(9,2),UDim2.new(1,-88,0,23))
     heading.TextXAlignment=Enum.TextXAlignment.Left;heading.ZIndex=26
     local auto=H.new('TextButton',{Position=UDim2.new(1,-77,0,3),Size=UDim2.fromOffset(70,21),
@@ -13550,7 +12888,6 @@ do
             version=1,switches=switches,espColors=table.clone(H.espColors.values),
             moonKey=moonKey and tostring(moonKey) or 'Unbound',
             tpKey=H.movement.tpKey and H.movement.tpKey.Name or nil,
-            parryPing={auto=true},
             mouseUnlockKey=H.freeMouse.key.Name,
             dashboard=H.dashboard and H.dashboard.ready and {theme=H.dashboard.theme,zoom=H.dashboard.zoom,custom=table.clone(H.dashboard.custom),borderWidth=H.dashboard.borderWidth,textOutline=H.dashboard.textOutline} or nil,
             fov=H.chosenFOV,fovCustomized=H.fovCustomized,
@@ -13584,7 +12921,6 @@ do
             local t=moonKey and (moonKey==Enum.UserInputType.MouseButton3 and 'Mouse 3' or moonKey.Name) or 'Unbound'
             bindButton.Text=t
         end
-        H.parry.autoPing=true
         if H.parry.updatePingUI then H.parry.updatePingUI() end
         if type(data.tpKey)=='string' then
             local ok,key=pcall(function() return Enum.KeyCode[data.tpKey] end)
@@ -15322,9 +14658,9 @@ function H.installDashboard()
     end)
     d.refreshColors()
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
-    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Existing dagger control.')
+    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Native swing/lunge cues in the owned game; uses normal dagger action.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
-    controlCard('Combat','Automatic ping','Live network estimate; no artificial input delay.',refs.ping,67)
+    controlCard('Combat','Network latency','Display only; no input timing adjustment.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',242)
     local diagStatus=label(parryDiag,'Disabled',12,UDim2.fromOffset(12,54),UDim2.new(1,-24,0,28),'ink',true)
     diagStatus.TextWrapped=true
@@ -15574,7 +14910,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.8 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V95.9 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15699,7 +15035,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.8 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.8 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.9 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.9 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
