@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.80 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.81 | Combat and Gathering | authorized testing use only
+-- V6.81: Ore ESP type selection, independent of gathering and distance settings.
 -- V6.80: isolate ordinary NPC multi-strike results; retain upcoming strikes after ambiguous player stagger.
 -- V6.79: independent display range sliders for all six ESP categories.
 -- V6.78: prominent synchronized Mob range controls and render-synchronized local night lighting.
@@ -123,7 +124,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.80",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.81",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -143,7 +144,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.80",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.81",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4753,6 +4754,92 @@ startup.stage="Initializing visuals"
     local function endRangeDrag()
         if dragInput then dragInput=nil;dragTrack=nil;dragCategory=nil;page.ScrollingEnabled=scrollBeforeDrag end
     end
+    -- Ore filter uses native resource IDs and display names, not guessed names.
+    local ore={known={},overrides={},default=true,rows={},nextScan=0}
+    ore.panel=new("Frame",pop,{Position=UDim2.fromOffset(12,254),Size=UDim2.fromOffset(450,190),BackgroundTransparency=1,Visible=false})
+    ore.title=label(ore.panel,"ORE TYPES",0,0,210,26,12,true)
+    ore.all=smallButton(ore.panel,"Select all",234,0,104,26)
+    ore.none=smallButton(ore.panel,"Clear all",344,0,106,26)
+    ore.list=new("ScrollingFrame",ore.panel,{Position=UDim2.fromOffset(0,32),Size=UDim2.fromOffset(450,150),CanvasSize=UDim2.fromOffset(0,150),BackgroundColor3=COLORS.row,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=COLORS.white,ScrollingDirection=Enum.ScrollingDirection.Y})
+    round(ore.list,8);stroke(ore.list,COLORS.rowStroke)
+    function ore.enabled(id)
+        local selected=ore.overrides[id]
+        if selected~=nil then return selected end
+        return ore.default
+    end
+    function ore.discover()
+        if not resourceData then return false end
+        local changed=false
+        for _,node in ipairs(cs:GetTagged("GatherNode")) do
+            local id=node:GetAttribute("Node")
+            if type(id)=="string" and not ore.known[id] then
+                local data=resourceData.node(id)
+                if data and data.skill=="Mining" then
+                    ore.known[id]=tostring(data.name or id);changed=true
+                end
+            end
+        end
+        return changed
+    end
+    function ore.paint()
+        local total,enabled=0,0
+        for id,name in pairs(ore.known) do
+            total=total+1
+            local on=ore.enabled(id)
+            if on then enabled=enabled+1 end
+            local b=ore.rows[id]
+            if b then
+                b.Text=(on and "✓  " or "□  ")..name
+                b.TextColor3=on and COLORS.white or COLORS.dim
+                b.BackgroundColor3=on and COLORS.active or COLORS.surface
+            end
+        end
+        ore.title.Text="ORE TYPES  "..enabled.."/"..total
+    end
+    function ore.rebuild()
+        local scroll=ore.list.CanvasPosition
+        for _,child in ipairs(ore.list:GetChildren()) do
+            if child:IsA("GuiObject") then child:Destroy() end
+        end
+        table.clear(ore.rows)
+        local ids={}
+        for id in pairs(ore.known) do ids[#ids+1]=id end
+        table.sort(ids,function(a,b)
+            if ore.known[a]==ore.known[b] then return a<b end
+            return ore.known[a]<ore.known[b]
+        end)
+        for i,id in ipairs(ids) do
+            local b=smallButton(ore.list,"",6,6+(i-1)*34,432,30)
+            b.TextXAlignment=Enum.TextXAlignment.Left
+            b.TextTruncate=Enum.TextTruncate.AtEnd
+            new("UIPadding",b,{PaddingLeft=UDim.new(0,10)})
+            b.ZIndex=32;ore.rows[id]=b
+            -- Row connections are disposed with the row itself.
+            b.Activated:Connect(function()
+                if unloaded or open~="Ore" or not pop.Visible then return end
+                local value=not ore.enabled(id)
+                if value==ore.default then ore.overrides[id]=nil else ore.overrides[id]=value end
+                ore.paint()
+            end)
+            for _,child in ipairs(b:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=33 end end
+        end
+        if #ids==0 then
+            local empty=label(ore.list,"No ore types discovered yet. Explore the floor.",10,8,420,44,11,false,COLORS.dim)
+            empty.ZIndex=32
+        end
+        ore.list.CanvasSize=UDim2.fromOffset(0,math.max(150,#ids*34+12))
+        ore.list.CanvasPosition=Vector2.new(0,math.min(scroll.Y,math.max(0,#ids*34+12-150)))
+        ore.paint()
+    end
+    connect(ore.all.Activated,function() ore.default=true;table.clear(ore.overrides);ore.paint() end)
+    connect(ore.none.Activated,function() ore.default=false;table.clear(ore.overrides);ore.paint() end)
+    connect(Run.Heartbeat,function()
+        if not pop.Visible or open~="Ore" then return end
+        local now=os.clock()
+        if now<ore.nextScan then return end
+        ore.nextScan=now+1
+        if ore.discover() then ore.rebuild() end
+    end)
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
     local function paintRange()
         local function paintOne(st,caption,fill,knob)
@@ -4791,7 +4878,9 @@ startup.stage="Initializing visuals"
         plus.Position=UDim2.fromOffset(196,158+offset)
         hp.Position=UDim2.fromOffset(240,154+offset)
         percent.Position=UDim2.fromOffset(240,196+offset)
-        pop.Size=UDim2.fromOffset(474,healthOptions and 308 or 260)
+        ore.panel.Visible=open=="Ore"
+        if open=="Ore" then ore.paint() end
+        pop.Size=UDim2.fromOffset(474,open=="Ore" and 454 or (healthOptions and 308 or 260))
         size.Text="Text size: "..st.size
     end
     for i,name in ipairs(categories) do
@@ -4805,7 +4894,9 @@ startup.stage="Initializing visuals"
         connect(dots.Activated,function()
             endRangeDrag()
             if open==name then open=nil;pop.Visible=false;return end
-            open=name;paint()
+            open=name
+            if name=="Ore" then ore.discover();ore.rebuild() end
+            paint()
             local top=page.CanvasPosition.Y+8
             -- Use logical canvas units when UIScale is below 1.
             local bottom=page.CanvasPosition.Y+page.AbsoluteWindowSize.Y/math.max(uiScale.Scale,.01)-8
@@ -4998,7 +5089,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={spectate=spectateEnabled,nightMode=night.enabled,esp={}}
+        local result={spectate=spectateEnabled,nightMode=night.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)}}
         for _,name in ipairs(categories) do
             local st=settings[name]
             result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance}
@@ -5022,6 +5113,16 @@ startup.stage="Initializing visuals"
                     paintSwitch(rows[name],st.on)
                 end
             end
+        end
+        if type(profile.oreFilter)=="table" then
+            ore.default=profile.oreFilter.default~=false
+            table.clear(ore.overrides)
+            if type(profile.oreFilter.overrides)=="table" then
+                for id,value in pairs(profile.oreFilter.overrides) do
+                    if type(id)=="string" and type(value)=="boolean" and value~=ore.default then ore.overrides[id]=value end
+                end
+            end
+            ore.paint()
         end
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
@@ -5290,7 +5391,7 @@ startup.stage="Initializing visuals"
             for _,n in ipairs(cs:GetTagged("GatherNode")) do if n.Parent and n:GetAttribute("Depleted")~=true then
                 local id=n:GetAttribute("Node");local d=type(id)=="string" and resourceData.node(id)
                 local cat=d and ({Mining="Ore",Lumbering="Tree",Alchemy="Plant"})[d.skill]
-                if cat then draw(n,n,cat,d.name,origin,seen) end
+                if cat and (cat~="Ore" or ore.enabled(id)) then draw(n,n,cat,d.name,origin,seen) end
             end end
         end
         for key in pairs(entries) do if not seen[key] then remove(key) end end
@@ -6453,10 +6554,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.80] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.81] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.80 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.81 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6477,7 +6578,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.80] Starting...")
+print("[Rin Hub V6.81] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
