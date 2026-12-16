@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.76 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.77 | Combat and Gathering | authorized testing use only
+-- V6.77: Mob ESP display-range slider and reversible client-side Night Mode.
 -- V6.76: optional team Deathblow contributions below the solo Parry threshold.
 -- V6.75: Nerius Sword Skewer dodge, Heartbeat Pulse ring defense, Sword Tempest sequence, manual Blight Brand.
 -- Tempest and Skewer timing/geometry are client-data estimates; server collision and live behavior unverified.
@@ -223,7 +224,7 @@ local function switch(parent,name,x,y,w,sub,rowHeight)
         ["Auto sprint"]="Auto Sprint",["Auto fish"]="Auto Fish",
         ["Auto skill check"]="Auto Skill Check",["Auto gather"]="Auto Gather",
         ["Auto travel"]="Auto Travel",["Route indicator"]="Route Indicator",
-        ["Show studs"]="Show Distance",["Show outline"]="Show Outline",
+        ["Show studs"]="Show Distance Text",["Show outline"]="Show Outline",
         ["Show health"]="Show Health",["Show health %"]="Show Health %",
         ["Click to spectate"]="Click to Spectate",
     }
@@ -4677,6 +4678,10 @@ startup.stage="Initializing visuals"
     label(page,"Visuals",6,4,474,32,19,true)
     heading(page,"ENTITY OVERLAYS",6,44,474)
     local open=nil
+    local rangeMin,rangeMax,rangeStep=25,1200,25
+    local function normalizeRange(value)
+        return math.clamp(math.floor(value/rangeStep+.5)*rangeStep,rangeMin,rangeMax)
+    end
     local pop=new("Frame",page,{Position=UDim2.fromOffset(6,8),Size=UDim2.fromOffset(474,160),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Visible=false,ZIndex=30,Active=true})
     round(pop,12);stroke(pop,COLORS.accentStroke)
     local popTitle=label(pop,"ESP settings",12,6,410,24,11,true)
@@ -4694,6 +4699,18 @@ startup.stage="Initializing visuals"
     local plus=smallButton(pop,"+",196,158,32,28)
     local hp=switch(pop,"Show health",240,154,222)
     local percent=switch(pop,"Show health %",240,196,222)
+    local rangeLabel=label(pop,"Show distance: 1200 studs",12,244,450,24,12,true)
+    local rangeTrack=new("TextButton",pop,{Position=UDim2.fromOffset(18,278),Size=UDim2.fromOffset(438,12),BackgroundColor3=COLORS.soft,BorderSizePixel=0,Text="",AutoButtonColor=false,Active=true})
+    round(rangeTrack,6)
+    local rangeFill=new("Frame",rangeTrack,{Size=UDim2.fromScale(1,1),BackgroundColor3=COLORS.accentStroke,BorderSizePixel=0,Active=false})
+    round(rangeFill,6)
+    local rangeKnob=new("Frame",rangeTrack,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(1,.5),Size=UDim2.fromOffset(16,20),BackgroundColor3=COLORS.white,BorderSizePixel=0,Active=false})
+    round(rangeKnob,7)
+    local dragInput=nil
+    local scrollBeforeDrag=true
+    local function endRangeDrag()
+        if dragInput then dragInput=nil;page.ScrollingEnabled=scrollBeforeDrag end
+    end
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
     local function paint()
         local st=open and settings[open];if not st then return end
@@ -4708,18 +4725,27 @@ startup.stage="Initializing visuals"
         local healthOptions=open=="Mob" or open=="Player" or open=="NPC"
         hp.Visible=healthOptions;paintSwitch(hp,st.hp==true)
         percent.Visible=healthOptions;paintSwitch(percent,st.percent==true)
-        pop.Size=UDim2.fromOffset(474,healthOptions and 244 or 200)
+        local mobOptions=open=="Mob"
+        rangeLabel.Visible=mobOptions;rangeTrack.Visible=mobOptions
+        if mobOptions then
+            local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
+            rangeLabel.Text="Show distance: "..st.maxDistance.." studs"
+            rangeFill.Size=UDim2.fromScale(fraction,1)
+            rangeKnob.Position=UDim2.fromScale(fraction,.5)
+        end
+        pop.Size=UDim2.fromOffset(474,mobOptions and 308 or (healthOptions and 244 or 200))
         size.Text="Text size: "..st.size
     end
     for i,name in ipairs(categories) do
         local y=76+(i-1)*54
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false};settings[name]=st
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax};settings[name]=st
         local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
         local b=switch(page,name.." ESP",6,y,430,sub,46)
         local dots=smallButton(page,"•••",444,y+6,36,34);rows[name]=b
         paintSwitch(b,false)
         connect(b.Activated,function() st.on=not st.on;paintSwitch(b,st.on) end)
         connect(dots.Activated,function()
+            endRangeDrag()
             if open==name then open=nil;pop.Visible=false;return end
             open=name;paint()
             local top=page.CanvasPosition.Y+8
@@ -4732,8 +4758,30 @@ startup.stage="Initializing visuals"
             pop.Position=UDim2.fromOffset(6,py);pop.Visible=true
         end)
     end
-    connect(close.Activated,function() open=nil;pop.Visible=false end)
-    connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then open=nil;pop.Visible=false end end)
+    connect(close.Activated,function() endRangeDrag();open=nil;pop.Visible=false end)
+    connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then endRangeDrag();open=nil;pop.Visible=false end end)
+    local function dragRange(x)
+        if open~="Mob" or not pop.Visible or rangeTrack.AbsoluteSize.X<=0 then return end
+        local f=math.clamp((x-rangeTrack.AbsolutePosition.X)/rangeTrack.AbsoluteSize.X,0,1)
+        settings.Mob.maxDistance=normalizeRange(rangeMin+f*(rangeMax-rangeMin))
+        paint()
+    end
+    connect(rangeTrack.InputBegan,function(input)
+        if dragInput or open~="Mob" then return end
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            dragInput=input;scrollBeforeDrag=page.ScrollingEnabled;page.ScrollingEnabled=false
+            dragRange(input.Position.X)
+        end
+    end)
+    connect(UIS.InputChanged,function(input)
+        if not dragInput then return end
+        if input==dragInput or (dragInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement) then dragRange(input.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(input)
+        if input==dragInput or (dragInput and dragInput.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseButton1) then endRangeDrag() end
+    end)
+    connect(UIS.WindowFocusReleased,endRangeDrag)
+    connect(panel:GetPropertyChangedSignal("Visible"),function() if not panel.Visible then endRangeDrag() end end)
     connect(studs.Activated,function() if open then settings[open].studs=not settings[open].studs;paint() end end)
     connect(outline.Activated,function() if open then settings[open].outline=not settings[open].outline;paint() end end)
     for i,swatch in ipairs(swatches) do
@@ -4749,7 +4797,39 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,410,474)
-    page.CanvasSize=UDim2.fromOffset(0,532)
+    page.CanvasSize=UDim2.fromOffset(0,640)
+    heading(page,"ENVIRONMENT",6,536,474)
+    local nightBtn=switch(page,"Night Mode",6,566,474,"Local night sky and darker lighting",46)
+    local night={enabled=false,saved=nil,lighting=game:GetService("Lighting"),nextUpdate=0}
+    night.values={ClockTime=0,Brightness=.65,Ambient=Color3.fromRGB(30,33,55),OutdoorAmbient=Color3.fromRGB(24,28,48),ExposureCompensation=-.65}
+    local function applyNight()
+        for property,value in pairs(night.values) do
+            if night.lighting[property]~=value then night.lighting[property]=value end
+        end
+    end
+    local function setNight(value)
+        value=value==true
+        if value==night.enabled then return end
+        if value then
+            night.saved={}
+            for property in pairs(night.values) do night.saved[property]=night.lighting[property] end
+            night.enabled=true;night.nextUpdate=0;applyNight()
+        else
+            night.enabled=false
+            if night.saved then
+                for property,oldValue in pairs(night.saved) do night.lighting[property]=oldValue end
+                night.saved=nil
+            end
+        end
+        paintSwitch(nightBtn,night.enabled)
+    end
+    paintSwitch(nightBtn,false)
+    connect(nightBtn.Activated,function() setNight(not night.enabled) end)
+    connect(Run.Heartbeat,function()
+        if night.enabled and os.clock()>=night.nextUpdate then
+            night.nextUpdate=os.clock()+.25;applyNight()
+        end
+    end)
     local spectateBtn=switch(page,"Click to spectate",6,440,474,"Click a leaderboard player again to return",46)
     local spectateStatus=label(page,"Spectate: off",6,492,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
@@ -4856,10 +4936,10 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={spectate=spectateEnabled,esp={}}
+        local result={spectate=spectateEnabled,nightMode=night.enabled,esp={}}
         for _,name in ipairs(categories) do
             local st=settings[name]
-            result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent}
+            result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance}
         end
         return result
     end
@@ -4876,11 +4956,13 @@ startup.stage="Initializing visuals"
                         st.palette=saved.palette;st.color=palette[st.palette]
                     end
                     if type(saved.size)=="number" and saved.size==saved.size then st.size=math.clamp(math.floor(saved.size+.5),9,32) end
+                    if type(saved.maxDistance)=="number" and saved.maxDistance==saved.maxDistance then st.maxDistance=normalizeRange(saved.maxDistance) end
                     paintSwitch(rows[name],st.on)
                 end
             end
         end
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
+        if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         paint()
     end
     connect(player.CharacterAdded,function() stopSpectate() end)
@@ -4920,7 +5002,7 @@ startup.stage="Initializing visuals"
     espCleanup=function()
         clearFar()
         for key in pairs(entries) do remove(key) end
-        if unloaded then stopSpectate();clearHooks() end
+        if unloaded then endRangeDrag();setNight(false);stopSpectate();clearHooks() end
     end
     local function escapeRichText(value)
         return (tostring(value):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
@@ -4930,6 +5012,7 @@ startup.stage="Initializing visuals"
         local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
         if not part then return end
         local distance=(part.Position-origin).Magnitude
+        if category=="Mob" and distance>st.maxDistance then return end
         seen[key]=true
         local e=entries[key]
         if e and (e.model~=model or e.category~=category) then remove(key);e=nil end
@@ -5000,7 +5083,8 @@ startup.stage="Initializing visuals"
     local function updateFar(origin,nearNPCs,now)
         -- Remove duplicate or disabled markers immediately, even between distant refreshes.
         for key,e in pairs(farEntries) do
-            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) then
+            local mobOutside=e.category=="Mob" and ((e.anchor.Position-Vector3.new(0,3,0)-origin).Magnitude>settings.Mob.maxDistance)
+            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) or mobOutside then
                 removeFar(key)
             end
         end
@@ -5010,7 +5094,8 @@ startup.stage="Initializing visuals"
         local function add(key,category,id,position,title)
             if typeof(position)~="Vector3" then return end
             local distance=(position-origin).Magnitude
-            if distance>farRange[category] or distance~=distance then return end
+            local limit=category=="Mob" and settings.Mob.maxDistance or farRange[category]
+            if distance>limit or distance~=distance then return end
             table.insert(candidates[category],{key=key,id=id,position=position,title=title,distance=distance})
         end
         if settings.Mob.on then
