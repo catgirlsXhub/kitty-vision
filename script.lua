@@ -1,3 +1,4 @@
+-- ORONA V96.0: add optional native Masked chainsaw camera preference.
 -- ORONA V95.9: replace legacy dagger automation with native owned-game swing/lunge assist.
 -- ORONA V95.5: temporary local injury/downed cat meow with opt-out.
 -- ORONA V95.4: close-range ordinary parry only, expanded killer recognition, Dark Severance start cue where explicitly identified.
@@ -105,7 +106,7 @@ local enabled, menuOpen, unloaded = true, true, false
 local S = {Players=false, Kitties=false, Hooks=false, Generators=false,
 Pallets=false, Vaults=false, ExitGates=false, Traps=false, Pumpkins=false, AutoGen=false, Rain=false,
 Streamer=false, Moonwalk=false, Aimlock=false, GunAimlock=false, AutoParry=false, AutoCrouch=false, PerkViewer=false, MouseUnlock=false,
-Fullbright=false, BrightFlashlight=false}
+Fullbright=false, BrightFlashlight=false, ChainsawFreeLook=false}
 local C = {
 pink=Color3.fromRGB(255,105,180), hot=Color3.fromRGB(255,45,145),
 soft=Color3.fromRGB(255,190,222), pale=Color3.fromRGB(255,230,242),
@@ -5465,7 +5466,7 @@ end
 local sideOpen=false
 local sidePanel=H.new('Frame',{
     Name='OronaSecondMenu',
-    Size=UDim2.fromOffset(328,720),
+    Size=UDim2.fromOffset(328,760),
     Position=UDim2.new(1,13,0,15),
     BackgroundColor3=C.cream,BorderSizePixel=0,
     Visible=false,ZIndex=18,ClipsDescendants=false
@@ -11233,6 +11234,9 @@ elseif key=='AutoParry' then
 H.parry.setEnabled(value)
 elseif key=='AutoCrouch' then
 if not value then H.combatAssist.release() end
+ elseif key=='ChainsawFreeLook' then
+ -- Local preference consumed only by the owned game's camera controller.
+ Me:SetAttribute('KittyChainsawFreeLook',value and true or nil)
 elseif key=='Moonwalk' then
 if not value then finishMoonwalk() end
 elseif key=='Aimlock' or key=='GunAimlock' then
@@ -11281,6 +11285,7 @@ toggleRow(197,"♡ Exit Gate ESP","ExitGates",sidePanel)
 toggleRow(232,"♡ Trap ESP","Traps",sidePanel)
 toggleRow(267,"♡ Auto Parry (Need Dagger)","AutoParry",sidePanel)
 toggleRow(680,"♡ Abyss Walker Auto Crouch","AutoCrouch",sidePanel)
+toggleRow(715,"Chainsaw Free Look","ChainsawFreeLook",sidePanel)
 -- V86 ping controls directly below the Auto Parry toggle.
 do
     local q=H.parry
@@ -13916,6 +13921,7 @@ workspace.CurrentCamera.FieldOfView=H.startingFOV
 end
 setAutoGen(false)
 if H.parry then H.parry.setEnabled(false) end
+Me:SetAttribute('KittyChainsawFreeLook',nil)
 if H.combatAssist then H.combatAssist.release();if H.combatAssist.cue then H.combatAssist.cue:Disconnect() end;for _,info in pairs(H.combatAssist.watchers or {}) do info.con:Disconnect() end end
 if S.Streamer then
     S.Streamer=false
@@ -14327,7 +14333,7 @@ function H.installDashboard()
     H.dashboard=d
     local refs=H.dashboardControls
     for _,key in ipairs({'Players','Hooks','Generators','Pallets','Vaults','AutoGen','Moonwalk','Streamer',
-        'Kitties','Rain','ExitGates','Traps','AutoParry','AutoCrouch','Pumpkins','Aimlock','GunAimlock','ping',
+        'Kitties','Rain','ExitGates','Traps','AutoParry','AutoCrouch','ChainsawFreeLook','Pumpkins','Aimlock','GunAimlock','ping',
         'teleport','speed','perks','cursor','moonKey','config'}) do
         assert(refs[key],'Missing dashboard control: '..key)
     end
@@ -14659,6 +14665,7 @@ function H.installDashboard()
     d.refreshColors()
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
     toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Native swing/lunge cues in the owned game; uses normal dagger action.')
+    toggleCard('Combat','ChainsawFreeLook','Chainsaw Free Look','Camera preference for Masked in your own game; requires native controller support.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     controlCard('Combat','Network latency','Display only; no input timing adjustment.',refs.ping,67)
     local parryDiag=section('Combat','Dagger diagnostics','Live observation and action status; no server rules changed.',242)
@@ -14910,7 +14917,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V95.9 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V96.0 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15035,7 +15042,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V95.9 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V95.9 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V96.0 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V96.0 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
