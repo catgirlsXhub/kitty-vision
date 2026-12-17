@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.90 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.91 | Combat and Gathering | authorized testing use only
+-- V6.91: optional local quest-completion meow, explicit event or visible completion toast.
 -- V6.90: Illfang wall-leap defense with contact prediction and explicit AoE precedence.
 -- V6.89: Illfang tail sweep uses rear-facing preview and defensive geometry.
 -- V6.88: independent current-floor tree ESP type selection.
@@ -133,7 +134,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.90",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.91",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -153,7 +154,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.90",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.91",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -5139,7 +5140,7 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,528,474)
-    page.CanvasSize=UDim2.fromOffset(0,812)
+    page.CanvasSize=UDim2.fromOffset(0,920)
     heading(page,"ENVIRONMENT",6,654,474)
     local nightBtn=switch(page,"Night Mode",6,684,474,"Local night sky and darker lighting",46)
     local playerList={hidden=false,target=nil,property=nil,saved=nil,watch=nil,nextScan=0}
@@ -5187,6 +5188,94 @@ startup.stage="Initializing visuals"
         if now<playerList.nextScan then return end
         playerList.nextScan=now+.25
         playerList.refresh()
+    end)
+    heading(page,"NOTIFICATIONS",6,798,474)
+    local questMeow={enabled=false,nextScan=0,lastPlay=-math.huge,active={},hooks={}}
+    questMeow.button=switch(page,"Quest Completion Meow",6,828,474,"Play a local cat meow when a quest is completed",46)
+    questMeow.sound=new("Sound",game:GetService("SoundService"),{Name="RinQuestMeow",SoundId="rbxassetid://96600830616146",Volume=.65,Looped=false})
+    function questMeow.play()
+        if not questMeow.enabled or unloaded then return end
+        local now=os.clock()
+        if now-questMeow.lastPlay<1.1 then return end
+        questMeow.lastPlay=now
+        questMeow.sound:Stop()
+        questMeow.sound:Play()
+    end
+    function questMeow.completionText(label)
+        local value=string.lower(label.Text:gsub("<[^>]+>"," ")):gsub("%s+"," ")
+        value=value:match("^%s*(.-)%s*$")
+        if not (value=="quest complete" or value=="quest completed" or value=="quest complete!" or value=="quest completed!"
+            or value:match("^quest completed%s*:") or value:match("^quest complete%s*:")
+            or value:match("^quest completed!%s+") or value:match("^quest complete!%s+")
+            or value:match("^you completed the quest%s") or value:match("^you have completed the quest%s")) then return nil end
+        local node=label
+        local isNotice=false
+        while node and node~=pg do
+            if node==gui then return nil end
+            if node:IsA("GuiObject") and not node.Visible then return nil end
+            if node:IsA("LayerCollector") and not node.Enabled then return nil end
+            local name=string.lower(node.Name)
+            if name:find("journal",1,true) or name:find("questlog",1,true) or name:find("questtracker",1,true) then return nil end
+            if name:find("notif",1,true) or name:find("toast",1,true) or name:find("announce",1,true)
+                or name:find("questcomplete",1,true) or name:find("questreward",1,true) or name:find("popup",1,true) or name:find("banner",1,true) then isNotice=true end
+            node=node.Parent
+        end
+        if node==pg and isNotice then return value end
+        return nil
+    end
+    function questMeow.scan(baseline)
+        local current={}
+        for _,label in ipairs(pg:GetDescendants()) do
+            if label:IsA("TextLabel") then
+                local value=questMeow.completionText(label)
+                if value then
+                    current[label]=value
+                    if not baseline and questMeow.active[label]~=value then questMeow.play() end
+                end
+            end
+        end
+        questMeow.active=current
+    end
+    function questMeow.hook(remote)
+        if not remote:IsA("RemoteEvent") or questMeow.hooks[remote] then return end
+        local name=string.lower(remote.Name):gsub("[^%w]","")
+        local dedicated=name=="questcompleted" or name=="questcomplete"
+        if not dedicated and name~="questevent" and name~="questupdate" then return end
+        questMeow.hooks[remote]=connect(remote.OnClientEvent,function(kind)
+            if not questMeow.enabled or unloaded then return end
+            if dedicated then
+                if kind~=false then questMeow.play() end
+                return
+            end
+            if type(kind)~="string" then return end
+            local eventName=string.lower(kind):gsub("[^%w]","")
+            if eventName=="questcompleted" or eventName=="questcomplete" then questMeow.play() end
+        end)
+    end
+    local questRemotes=RS:FindFirstChild("Remotes")
+    if questRemotes then
+        for _,remote in ipairs(questRemotes:GetDescendants()) do questMeow.hook(remote) end
+        connect(questRemotes.DescendantAdded,questMeow.hook)
+    end
+    function questMeow.set(value)
+        questMeow.enabled=value==true
+        table.clear(questMeow.active)
+        if questMeow.enabled then questMeow.scan(true) else questMeow.sound:Stop() end
+        paintSwitch(questMeow.button,questMeow.enabled)
+    end
+    paintSwitch(questMeow.button,false)
+    connect(questMeow.button.Activated,function() questMeow.set(not questMeow.enabled) end)
+    connect(Run.Heartbeat,function()
+        if not questMeow.enabled or unloaded then return end
+        local now=os.clock()
+        if now<questMeow.nextScan then return end
+        questMeow.nextScan=now+.25
+        questMeow.scan(false)
+    end)
+    -- Cleanup is also tied to GUI destruction in case initialization stops early.
+    connect(gui.Destroying,function()
+        questMeow.enabled=false
+        if questMeow.sound.Parent then questMeow.sound:Destroy() end
     end)
     local night={enabled=false,saved=nil,lighting=game:GetService("Lighting"),binding="RinHubLocalNight"}
     -- Apply after normal game render updates, rather than visibly alternating every .25s.
@@ -5323,7 +5412,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         for _,name in ipairs(categories) do
             local st=settings[name]
             result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance,alliesOnly=name=="Player" and st.alliesOnly or nil}
@@ -5370,6 +5459,7 @@ startup.stage="Initializing visuals"
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
+        if type(profile.questCompletionMeow)=="boolean" then questMeow.set(profile.questCompletionMeow) end
         paint()
     end
     connect(player.CharacterAdded,function() stopSpectate() end)
@@ -5409,7 +5499,7 @@ startup.stage="Initializing visuals"
     espCleanup=function()
         clearFar()
         for key in pairs(entries) do remove(key) end
-        if unloaded then endRangeDrag();setNight(false);playerList.set(false);stopSpectate();clearHooks() end
+        if unloaded then endRangeDrag();setNight(false);playerList.set(false);questMeow.enabled=false;questMeow.sound:Destroy();stopSpectate();clearHooks() end
     end
     local function escapeRichText(value)
         return (tostring(value):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
@@ -6801,10 +6891,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.90] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.91] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.90 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.91 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6825,7 +6915,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.90] Starting...")
+print("[Rin Hub V6.91] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
