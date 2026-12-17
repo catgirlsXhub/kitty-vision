@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.91 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.92 | Combat and Gathering | authorized testing use only
+-- V6.92: Nato-specific circular attack classification, radial melee fallback and defense selection.
 -- V6.91: optional local quest-completion meow, explicit event or visible completion toast.
 -- V6.90: Illfang wall-leap defense with contact prediction and explicit AoE precedence.
 -- V6.89: Illfang tail sweep uses rear-facing preview and defensive geometry.
@@ -134,7 +135,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.91",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.92",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -154,7 +155,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.91",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.92",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -2271,17 +2272,18 @@ local function capacity()
     return math.floor(total)
 end
 local function attackOf(handle,id)
-    if typeof(handle)~="Instance" or type(id)~="string" then return nil end
+    if typeof(handle)~="Instance" then return nil end
     local model=mobState.resolve(handle)
     local replicated=mobState.handleOf(handle)
     local mobId=handle:GetAttribute("MobId") or (replicated and replicated:GetAttribute("MobId")) or (model and model:GetAttribute("MobId"))
     local mob=data[mobId]
     if not mob then return nil end
+    if type(id)~="string" then return nil,mob end
     local boss=mob.boss
     local phase=boss and boss.finalPhase and boss.finalPhase.attacks or mob.phase and mob.phase.attacks
     local flood=boss and boss.flood and boss.flood.attacks
     local function find(list)
-        for _,a in pairs(list or {}) do if type(a)=="table" and a.id==id then return a end end
+        for key,a in pairs(list or {}) do if type(a)=="table" and (a.id==id or (a.id==nil and key==id)) then return a end end
     end
     if handle:GetAttribute("FinalPhase")==true or (replicated and replicated:GetAttribute("FinalPhase")==true) or (model and model:GetAttribute("FinalPhase")==true) then return find(phase) or find(mob.attacks) or find(flood),mob end
     return find(mob.attacks) or find(phase) or find(flood),mob
@@ -2297,6 +2299,20 @@ function feintState.isBoss(handle,mob)
     if handle:GetAttribute("Boss")==true then return true end
     local model=mobState.resolve(handle)
     return model~=nil and model:GetAttribute("Boss")==true
+end
+function sprintState.isNato(mob,handle)
+    if game.PlaceId~=79696697291467 then return false end
+    local function matches(v)
+        local n=string.lower(tostring(v or "")):gsub("[^%w]","")
+        return n=="nato" or n=="natothecoloneltaurus" or n=="natocoloneltaurus" or n=="tauruscolonel" or n=="coloneltaurus"
+    end
+    return (mob and (matches(mob.id) or matches(mob.name))) or (handle and matches(handle:GetAttribute("MobId"))) or false
+end
+function sprintState.yellowTell(value)
+    if typeof(value)=="Color3" then return value.R>.65 and value.G>.5 and value.B<.5 and math.abs(value.R-value.G)<.4 end
+    if type(value)~="string" then return false end
+    local n=string.lower(value)
+    return n=="yellow" or n=="unblockable" or n=="parryable"
 end
 local function classification(a,tell,area,isBoss)
     if not a then return nil end
@@ -2470,6 +2486,14 @@ function sprintState.leapContact(e,root,now)
 end
 local function geometry(e, useRaw)
     if e.pulseRing then return nil end -- native ring FX is the visual reference
+    if e.natoRadial then
+        local pose=flatPose(rawPose(e.handle))
+        if not pose then return nil end
+        local height=e.natoHeight
+        local cf=bossStrikePose(e,pose,height)
+        if not cf then cf=pose*CFrame.new(0,height*.5-(tonumber(e.mobData and e.mobData.hipHeight) or 0)-1,0) end
+        return "cylinder",cf,Vector3.new(e.natoRadius*2,height,e.natoRadius*2)
+    end
     if e.illfangLeap then
         local cf,size=sprintState.leapVolume(e)
         if cf then return "cylinder",cf,size end
@@ -2584,7 +2608,7 @@ end
 -- Ordinary radial AoE circles remain exempt; lobbed AoE is directional in Auto Fight.
 local function facingForParry(e,root)
     local fighting=sprintState.fightActive and sprintState.fightActive()
-    if e.tempestRadial or (e.center and not (fighting and e.lobFlight)) then return true end
+    if e.natoRadial or e.tempestRadial or (e.center and not (fighting and e.lobFlight)) then return true end
     if not e.handle or not e.handle.Parent then return false end
     local pose=rawPose(e.handle)
     if not pose then return false end
@@ -2614,7 +2638,7 @@ local function threatened(e,root,action)
     if e.ringProjectile then return sprintState.ringContact(e,root,os.clock())~=nil end
     local shape,cf,size=geometry(e,true)
     if not shape then return false end
-    if e.skewer or e.tempestRadial then return inside(shape,cf,size,root) end
+    if e.natoRadial or e.skewer or e.tempestRadial then return inside(shape,cf,size,root) end
     if e.special then
         if e.contact then return e.contact(e,root,os.clock())~=nil end
         -- Snore is a ground-centered radial blast, not a frontal swing.
@@ -2891,6 +2915,19 @@ local function effectiveAction(e,away,root)
     end
     -- Deathblow lunge is not a normal dodge if parry is unavailable.
     if e.neriusLunge and away then return nil end
+    if e.natoAttack and e.action=="parry" and not e.need then
+        local now=os.clock()
+        local native=feintState.defense(now)
+        local parryReady=feintState.readyAt("parry",native)
+        local canParry=not away and autoParry and (sprintState.combatFocus() or backgroundParry) and (not root or facingForParry(e,root))
+        local parryLead=leadFor("parry",e.center~=nil or e.natoRadial)
+        local dodgeLead=leadFor("dodge",e.center~=nil or e.natoRadial)
+        if canParry and parryReady<=math.max(now,e.impact-parryLead*.5) then return "parry" end
+        if autoDodge and sprintState.combatFocus() and not (e.attack and e.attack.noAutoDodge)
+            and feintState.readyAt("dodge",native)<=math.max(now,e.impact-dodgeLead+.035) then return "dodge" end
+        if canParry then return "parry" end
+        return nil
+    end
     if e.illfangLeap and e.action=="parry" and not e.need then
         local now=os.clock()
         local native=feintState.defense(now)
@@ -3370,7 +3407,8 @@ connect(event.OnClientEvent,function(kind,...)
         if mob and mob.id=="NeriusTheEvilTreant" and not neriusGuide.isNerius(handle) then return end
         neriusGuide.tell(handle,id,windup)
         local model=mobState.resolve(handle)
-        local isBoss=mob and mob.boss~=nil or handle:GetAttribute("Boss")==true or (model and model:GetAttribute("Boss")==true)
+        local nato=sprintState.isNato(mob,handle)
+        local isBoss=nato or mob and mob.boss~=nil or handle:GetAttribute("Boss")==true or (model and model:GetAttribute("Boss")==true)
         local key=mobState.handleOf(handle) or handle
         if model then key=mobState.handleOf(model) or key end
         lastTell[key]={attack=a,tell=tell,id=id,expires=os.clock()+math.max(4,windup+(tonumber(hold) or 0)+2)}
@@ -3384,6 +3422,10 @@ connect(event.OnClientEvent,function(kind,...)
                 e.attack=a or e.attack;e.tell=tell;e.name=id or e.name
                 e.deathblowBoss=isBoss==true
                 e.action,e.need=classification(e.attack,tell,true,e.deathblowBoss)
+                if nato then
+                    e.natoAttack=true
+                    if not e.attack and sprintState.yellowTell(tell) then e.action="parry" end
+                end
                 sprintState.markLob(e)
                 if mob and mob.id=="NeriusTheEvilTreant" then e.bossCircle=true;e.bossData=mob end
                 if not e.responded and canQueue(e) and not table.find(pending,e) then
@@ -3465,6 +3507,19 @@ connect(event.OnClientEvent,function(kind,...)
                 illfangLeap=true,leapRadius=math.clamp(radius,2,30),leapHeight=math.clamp(height,4,30)})
             return
         end
+        if nato and a and not a.feint and (a.anyFacing or a.kind=="aoe" or a.kind=="area" or a.kind=="radial") then
+            local radius=positive(a.radius) or (a.anyFacing and positive(a.range))
+            if radius then
+                local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+                for _,e in ipairs(previews) do
+                    if sameArea(e) or (e.natoRadial and e.handle==handle and e.name==id and math.abs(e.impact-at)<.15) then return end
+                end
+                local action,need=classification(a,tell,true,true)
+                queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=true,tell=tell,name=id,impact=at,duration=0,
+                    mobData=mob,bossData=mob,natoAttack=true,natoRadial=true,natoRadius=radius,natoHeight=positive(a.top) or 9})
+                return
+            end
+        end
         if not a or (a.kind~="melee" and a.kind~="charge") then
             -- Drop stale melee windups, while retaining explicit area warnings.
             local function oldMelee(e) return not e.ringProjectile and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
@@ -3504,7 +3559,7 @@ connect(event.OnClientEvent,function(kind,...)
         local interval=positive(a.interval)
         if not interval then count=1 end
         for swing=1,count do
-            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,swingCount=count,swingInterval=interval,sequenceStart=firstImpact,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
+            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,swingCount=count,swingInterval=interval,sequenceStart=firstImpact,natoAttack=nato,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
         end
     elseif kind=="NPCThrow" then
         -- Verified native MobClient -> ThrownRing.play payload.
@@ -3557,7 +3612,7 @@ connect(event.OnClientEvent,function(kind,...)
         updateCharge(previews)
     elseif kind=="AoE" then
         local receivedAt=os.clock()
-        local center,radius,duration,_,handle,mode,follow,id,shape=...
+        local center,radius,duration,warningColor,handle,mode,follow,id,shape=...
         if typeof(center)~="Vector3" or not positive(radius) or type(duration)~="number" or mode=="linger" then return end
         if typeof(handle)~="Instance" then return end
         if sprintState.friendlyNPC(handle) then clearFor(handle);return end
@@ -3585,7 +3640,18 @@ connect(event.OnClientEvent,function(kind,...)
                 if e.special and e.name==a.id and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) then return end
             end
         end
-        local action,need=classification(a,tell,true,feintState.isBoss(handle,mob))
+        local nato=sprintState.isNato(mob,handle)
+        local action,need=classification(a,tell,true,nato or feintState.isBoss(handle,mob))
+        if nato and not a and (sprintState.yellowTell(tell) or sprintState.yellowTell(warningColor)) and tell~="deathblow" then action="parry" end
+        if nato and action then
+            local at=receivedAt+math.max(0,duration)
+            local function superseded(e)
+                return e.natoRadial and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
+                    and (id==nil or e.name==id) and math.abs(e.impact-at)<.4 and not e.attempt and not e.dispatched and not e.responded
+            end
+            for i=#pending,1,-1 do if superseded(pending[i]) then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if superseded(previews[i]) then removePreview(i) end end
+        end
         -- Prefer a matching actual landing warning over the estimated moving volume.
         local function replacedLeap(e)
             return e.illfangLeap and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
@@ -3598,13 +3664,13 @@ connect(event.OnClientEvent,function(kind,...)
         end
         -- Normal area attacks use their explicit fill duration, not melee windup.
         -- Unknown, persistent, and excess-capacity attacks remain manual.
-        local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob}
+        local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=nato or feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob,natoAttack=nato}
         sprintState.markLob(entry)
         if neriusGuide.isNerius(handle) then
             entry.bossCircle=true
             entry.bossData=mob or data.NeriusTheEvilTreant
         end
-        if entry.bossCircle or (mob and (tonumber(mob.hipHeight) or 0)>=3.5) then
+        if nato or entry.bossCircle or (mob and (tonumber(mob.hipHeight) or 0)>=3.5) then
             if not entry.sphere then
                 -- The game's showArea grounds its rings with a downward raycast.
                 -- One bounded query at receipt, never repeated on Heartbeat.
@@ -3790,7 +3856,7 @@ connect(Run.Heartbeat,function(dt)
             local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
             if action then
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
-                local lead=leadFor(action,e.center~=nil)
+                local lead=leadFor(action,e.center~=nil or e.natoRadial)
                 if (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
@@ -6891,10 +6957,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.91] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.92] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.91 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.92 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6915,7 +6981,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.91] Starting...")
+print("[Rin Hub V6.92] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
