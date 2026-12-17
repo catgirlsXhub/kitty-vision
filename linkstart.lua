@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.87 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.88 | Combat and Gathering | authorized testing use only
+-- V6.88: independent current-floor tree ESP type selection.
 -- V6.87: reversible client-only visibility toggle for the game's custom leaderboard.
 -- V6.86: increase ESP maximum display range to 5000 studs, retaining existing default and marker caps.
 -- V6.85: scope the ore selector to current-floor resource discovery.
@@ -130,7 +131,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.87",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.88",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -150,7 +151,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.87",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.88",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4840,7 +4841,7 @@ startup.stage="Initializing visuals"
                 b.BackgroundColor3=on and COLORS.active or COLORS.surface
             end
         end
-        local floor=category=="Ore" and floorByPlace[filter.placeId]
+        local floor=(category=="Ore" or category=="Tree") and floorByPlace[filter.placeId]
         filter.title.Text=headingText..(floor and (" F"..floor) or "").."  "..enabled.."/"..total
     end
     function filter.rebuild()
@@ -4882,7 +4883,7 @@ startup.stage="Initializing visuals"
     connect(filter.none.Activated,function() filter.default=false;table.clear(filter.overrides);filter.paint() end)
     connect(Run.Heartbeat,function()
         local editing=pop.Visible and open==category
-        if not editing and category~="Ore" then return end
+        if not editing and category~="Ore" and category~="Tree" then return end
         local now=os.clock()
         if now<filter.nextScan then return end
         filter.nextScan=now+1
@@ -4892,7 +4893,8 @@ startup.stage="Initializing visuals"
     end
     local ore=makeResourceFilter("Ore","Mining","ORE TYPES","No ore types discovered yet. Explore the floor.")
     local ingredients=makeResourceFilter("Plant","Alchemy","INGREDIENTS","No ingredients discovered yet. Explore the floor.")
-    local resourceFilters={Ore=ore,Plant=ingredients}
+    local trees=makeResourceFilter("Tree","Lumbering","TREE TYPES","No tree types discovered yet. Explore the floor.")
+    local resourceFilters={Ore=ore,Plant=ingredients,Tree=trees}
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
     local function paintRange()
         local function paintOne(st,caption,fill,knob)
@@ -5198,7 +5200,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)}}
+        local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         for _,name in ipairs(categories) do
             local st=settings[name]
             result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance,alliesOnly=name=="Player" and st.alliesOnly or nil}
@@ -5241,6 +5243,7 @@ startup.stage="Initializing visuals"
         end
         restoreFilter(ore,profile.oreFilter)
         restoreFilter(ingredients,profile.ingredientFilter)
+        restoreFilter(trees,profile.treeFilter)
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
@@ -6675,10 +6678,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.87] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.88] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.87 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.88 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6699,7 +6702,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.87] Starting...")
+print("[Rin Hub V6.88] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
