@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.83 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.84 | Combat and Gathering | authorized testing use only
+-- V6.84: preselectable Lesser Crystal Vein ore filter and continuous ore discovery.
 -- V6.83: optional allies-only Player ESP filter using existing ally detection.
 -- V6.82: independent ingredient type selection for Plant ESP.
 -- V6.81: Ore ESP type selection, independent of gathering and distance settings.
@@ -126,7 +127,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.83",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.84",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -146,7 +147,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.83",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.84",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4765,7 +4766,27 @@ startup.stage="Initializing visuals"
     filter.none=smallButton(filter.panel,"Clear all",344,0,106,26)
     filter.list=new("ScrollingFrame",filter.panel,{Position=UDim2.fromOffset(0,32),Size=UDim2.fromOffset(450,150),CanvasSize=UDim2.fromOffset(0,150),BackgroundColor3=COLORS.row,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=COLORS.white,ScrollingDirection=Enum.ScrollingDirection.Y})
     round(filter.list,8);stroke(filter.list,COLORS.rowStroke)
-    function filter.enabled(id)
+    -- Stable display-name alias: do not guess an internal node ID.
+    local crystalKey="@lesser-crystal-vein"
+    function filter.key(id,data)
+        if category=="Ore" and data then
+            local function matches(value)
+                local name=string.lower(tostring(value or "")):gsub("[^%w]","")
+                return name=="lessercrystalvein" or name=="lessercrystalveins"
+            end
+            if matches(data.name) or matches(id) then
+                if filter.overrides[crystalKey]==nil and filter.overrides[id]~=nil then
+                    filter.overrides[crystalKey]=filter.overrides[id]
+                    filter.overrides[id]=nil
+                end
+                return crystalKey
+            end
+        end
+        return id
+    end
+    if category=="Ore" then filter.known[crystalKey]="Lesser Crystal Vein" end
+    function filter.enabled(id,data)
+        id=filter.key(id,data)
         local selected=filter.overrides[id]
         if selected~=nil then return selected end
         return filter.default
@@ -4775,10 +4796,13 @@ startup.stage="Initializing visuals"
         local changed=false
         for _,node in ipairs(cs:GetTagged("GatherNode")) do
             local id=node:GetAttribute("Node")
-            if type(id)=="string" and not filter.known[id] then
+            if type(id)=="string" then
                 local data=resourceData.node(id)
-                if data and data.skill==skill then
-                    filter.known[id]=tostring(data.name or id);changed=true
+                if data then
+                    local key=filter.key(id,data)
+                    if (data.skill==skill or (category=="Ore" and key==crystalKey)) and not filter.known[key] then
+                        filter.known[key]=tostring(data.name or id);changed=true
+                    end
                 end
             end
         end
@@ -4837,11 +4861,12 @@ startup.stage="Initializing visuals"
     connect(filter.all.Activated,function() filter.default=true;table.clear(filter.overrides);filter.paint() end)
     connect(filter.none.Activated,function() filter.default=false;table.clear(filter.overrides);filter.paint() end)
     connect(Run.Heartbeat,function()
-        if not pop.Visible or open~=category then return end
+        local editing=pop.Visible and open==category
+        if not editing and category~="Ore" then return end
         local now=os.clock()
         if now<filter.nextScan then return end
         filter.nextScan=now+1
-        if filter.discover() then filter.rebuild() end
+        if filter.discover() and editing then filter.rebuild() end
     end)
     return filter
     end
@@ -5418,8 +5443,9 @@ startup.stage="Initializing visuals"
             for _,n in ipairs(cs:GetTagged("GatherNode")) do if n.Parent and n:GetAttribute("Depleted")~=true then
                 local id=n:GetAttribute("Node");local d=type(id)=="string" and resourceData.node(id)
                 local cat=d and ({Mining="Ore",Lumbering="Tree",Alchemy="Plant"})[d.skill]
+                if d and ore.key(id,d)=="@lesser-crystal-vein" then cat="Ore" end
                 local filter=cat and resourceFilters[cat]
-                if cat and (not filter or filter.enabled(id)) then draw(n,n,cat,d.name,origin,seen) end
+                if cat and (not filter or filter.enabled(id,d)) then draw(n,n,cat,d.name,origin,seen) end
             end end
         end
         for key in pairs(entries) do if not seen[key] then remove(key) end end
@@ -6582,10 +6608,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.83] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.84] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.83 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.84 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6606,7 +6632,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.83] Starting...")
+print("[Rin Hub V6.84] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
