@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.82 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.83 | Combat and Gathering | authorized testing use only
+-- V6.83: optional allies-only Player ESP filter using existing ally detection.
 -- V6.82: independent ingredient type selection for Plant ESP.
 -- V6.81: Ore ESP type selection, independent of gathering and distance settings.
 -- V6.80: isolate ordinary NPC multi-strike results; retain upcoming strikes after ambiguous player stagger.
@@ -125,7 +126,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.82",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.83",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -145,7 +146,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.82",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.83",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4744,9 +4745,9 @@ startup.stage="Initializing visuals"
     round(rangeKnob,7)
     -- Duplicate the range control immediately under the Mob ESP switch.
     local directRange={}
-    directRange.label=label(page,"Show distance: 1200 studs",12,234,450,24,12,true)
+    directRange.label=label(page,"Show distance: 1200 studs",12,288,450,24,12,true)
     directRange.track=rangeTrack:Clone()
-    directRange.track.Position=UDim2.fromOffset(18,262)
+    directRange.track.Position=UDim2.fromOffset(18,316)
     directRange.track.Parent=page
     directRange.fill=directRange.track:FindFirstChild("RangeFill")
     directRange.knob=directRange.track:FindFirstChild("RangeKnob")
@@ -4892,9 +4893,11 @@ startup.stage="Initializing visuals"
         pop.Size=UDim2.fromOffset(474,resourceFilters[open] and 454 or (healthOptions and 308 or 260))
         size.Text="Text size: "..st.size
     end
+    local alliesOnlyBtn=switch(page,"Allies Only",6,130,474,"Only show friends, party and guild members",46)
+    paintSwitch(alliesOnlyBtn,false)
     for i,name in ipairs(categories) do
-        local y=76+(i-1)*54+(i>3 and 64 or 0)
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax};settings[name]=st
+        local y=76+(i-1)*54+(i>1 and 54 or 0)+(i>3 and 64 or 0)
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax,alliesOnly=false};settings[name]=st
         local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
@@ -4916,6 +4919,11 @@ startup.stage="Initializing visuals"
             pop.Position=UDim2.fromOffset(6,py);pop.Visible=true
         end)
     end
+    connect(alliesOnlyBtn.Activated,function()
+        local st=settings.Player
+        st.alliesOnly=not st.alliesOnly
+        paintSwitch(alliesOnlyBtn,st.alliesOnly)
+    end)
     connect(close.Activated,function() endRangeDrag();open=nil;pop.Visible=false end)
     connect(page:GetPropertyChangedSignal("Visible"),function() if not page.Visible then endRangeDrag();open=nil;pop.Visible=false end end)
     paintRange()
@@ -4960,10 +4968,10 @@ startup.stage="Initializing visuals"
     connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
-    heading(page,"CAMERA",6,474,474)
-    page.CanvasSize=UDim2.fromOffset(0,704)
-    heading(page,"ENVIRONMENT",6,600,474)
-    local nightBtn=switch(page,"Night Mode",6,630,474,"Local night sky and darker lighting",46)
+    heading(page,"CAMERA",6,528,474)
+    page.CanvasSize=UDim2.fromOffset(0,758)
+    heading(page,"ENVIRONMENT",6,654,474)
+    local nightBtn=switch(page,"Night Mode",6,684,474,"Local night sky and darker lighting",46)
     local night={enabled=false,saved=nil,lighting=game:GetService("Lighting"),binding="RinHubLocalNight"}
     -- Apply after normal game render updates, rather than visibly alternating every .25s.
     -- A moderate ambient floor keeps the world readable at midnight.
@@ -4993,8 +5001,8 @@ startup.stage="Initializing visuals"
     end
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    local spectateBtn=switch(page,"Click to spectate",6,504,474,"Click a leaderboard player again to return",46)
-    local spectateStatus=label(page,"Spectate: off",6,556,474,28,11,false,COLORS.dim)
+    local spectateBtn=switch(page,"Click to spectate",6,558,474,"Click a leaderboard player again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,610,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
     local previousSubject,previousType,activeCamera=nil,nil,nil
@@ -5102,7 +5110,8 @@ startup.stage="Initializing visuals"
         local result={spectate=spectateEnabled,nightMode=night.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)}}
         for _,name in ipairs(categories) do
             local st=settings[name]
-            result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance}
+            result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance,alliesOnly=name=="Player" and st.alliesOnly or nil}
+            if name=="Player" then result.esp[name].alliesOnly=st.alliesOnly end
         end
         return result
     end
@@ -5120,6 +5129,10 @@ startup.stage="Initializing visuals"
                     end
                     if type(saved.size)=="number" and saved.size==saved.size then st.size=math.clamp(math.floor(saved.size+.5),9,32) end
                     if type(saved.maxDistance)=="number" and saved.maxDistance==saved.maxDistance then st.maxDistance=normalizeRange(saved.maxDistance) end
+                    if name=="Player" then
+                        st.alliesOnly=saved.alliesOnly==true
+                        paintSwitch(alliesOnlyBtn,st.alliesOnly)
+                    end
                     paintSwitch(rows[name],st.on)
                 end
             end
@@ -5339,7 +5352,8 @@ startup.stage="Initializing visuals"
         if settings.Player.on then
             for _,p in ipairs(Players:GetPlayers()) do if p~=player and p.Character then
                 local h=p.Character:FindFirstChildOfClass("Humanoid")
-                if (not h or h.Health>0) and not (playerNames and playerNames.unlisted(p)) then
+                local ally=isAlly(p)
+                if (not settings.Player.alliesOnly or ally) and (not h or h.Health>0) and not (playerNames and playerNames.unlisted(p)) then
                     local level=p:GetAttribute("Level") or p.Character:GetAttribute("Level")
                     local display=p.DisplayName
                     local username=nil
@@ -5350,7 +5364,7 @@ startup.stage="Initializing visuals"
                             username=p.Name
                         end
                     end
-                    draw(p,p.Character,"Player",display.."  [Lv. "..tostring(level or "?").."]",origin,seen,isAlly(p) and allyColor or nil,username,h and h.Health,h and h.MaxHealth)
+                    draw(p,p.Character,"Player",display.."  [Lv. "..tostring(level or "?").."]",origin,seen,ally and allyColor or nil,username,h and h.Health,h and h.MaxHealth)
                 end
             end end
         end
@@ -6568,10 +6582,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.82] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.83] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.82 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.83 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6592,7 +6606,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.82] Starting...")
+print("[Rin Hub V6.83] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
