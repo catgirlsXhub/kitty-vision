@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.89 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.90 | Combat and Gathering | authorized testing use only
+-- V6.90: Illfang wall-leap defense with contact prediction and explicit AoE precedence.
 -- V6.89: Illfang tail sweep uses rear-facing preview and defensive geometry.
 -- V6.88: independent current-floor tree ESP type selection.
 -- V6.87: reversible client-only visibility toggle for the game's custom leaderboard.
@@ -132,7 +133,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.89",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.90",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -152,7 +153,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.89",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.90",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -2408,8 +2409,71 @@ function sprintState.rearStrike(e)
     local name=normalized(e.attack and e.attack.name)
     return id=="tailsweep" or id=="tailwhip" or name=="tailsweep" or name=="tailwhip"
 end
+-- Boss-specific leap fallback. The exported event does not establish exact server collision.
+function sprintState.illfangWallLeap(mob,a,id)
+    if not mob or type(a)~="table" then return false end
+    local boss=string.lower(tostring(mob.id or "").." "..tostring(mob.name or ""))
+    if not string.find(boss,"illfang",1,true) then return false end
+    local label=string.lower(tostring(id or a.id or "").." "..tostring(a.name or ""))
+    local kind=string.lower(tostring(a.kind or ""))
+    return (string.find(label,"wall",1,true) and (string.find(label,"jump",1,true) or string.find(label,"leap",1,true) or string.find(label,"pounce",1,true) or string.find(label,"dive",1,true) or string.find(label,"dash",1,true)))
+        or kind=="leap" or kind=="pounce" or kind=="jump"
+        or string.find(label,"pounce",1,true)~=nil
+        or string.find(label,"leap",1,true)~=nil
+        or string.find(label,"jump",1,true)~=nil
+end
+function sprintState.leapVolume(e)
+    local pose=flatPose(rawPose(e.handle))
+    if not pose then return nil end
+    local height=e.leapHeight
+    local cf=bossStrikePose(e,pose,height)
+    if not cf then
+        cf=pose*CFrame.new(0,height*.5-(tonumber(e.mobData and e.mobData.hipHeight) or 0)-1,0)
+    end
+    return cf,Vector3.new(e.leapRadius*2,height,e.leapRadius*2)
+end
+function sprintState.leapContact(e,root,now)
+    local cf,size=sprintState.leapVolume(e)
+    if not cf then return nil end
+    local p=cf.Position
+    local sample=e.leapSample
+    if not sample then
+        e.leapSample={at=now,pos=p,velocity=Vector3.zero}
+        return nil
+    end
+    local dt=now-sample.at
+    if dt>=.012 then
+        local velocity=(p-sample.pos)/dt
+        if dt>.3 or velocity.Magnitude>500 then velocity=Vector3.zero end
+        sample.velocity=velocity;sample.pos=p;sample.at=now
+    end
+    -- Do not react to the wall perch or climb. Require an actual incoming leap.
+    if now<e.impact-.45 then return nil end
+    local v=sample.velocity
+    local delta=root.Position-p
+    local flat=Vector3.new(delta.X,0,delta.Z)
+    local horizontal=Vector3.new(v.X,0,v.Z)
+    local incoming=horizontal.Magnitude>9 and (flat.Magnitude<.2 or horizontal:Dot(flat)>0)
+    local falling=v.Y< -7
+    if incoming or falling then e.leapMovingAt=now end
+    if not e.leapMovingAt or now-e.leapMovingAt>.18 then return nil end
+    local pad=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+    for i=0,25 do
+        local t=i*.01
+        local d=root.Position-(p+v*t)
+        if d.X*d.X+d.Z*d.Z<=(size.X*.5+pad+.75)^2 and math.abs(d.Y)<=size.Y*.5+root.Size.Y*.5+1 then
+            return now+t
+        end
+    end
+    return nil
+end
 local function geometry(e, useRaw)
     if e.pulseRing then return nil end -- native ring FX is the visual reference
+    if e.illfangLeap then
+        local cf,size=sprintState.leapVolume(e)
+        if cf then return "cylinder",cf,size end
+        return nil
+    end
     if e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true) then return nil end
     if e.ringProjectile then
         local r=e.ringProjectile
@@ -2536,6 +2600,7 @@ local function facingForParry(e,root)
     return look.Unit:Dot(to.Unit)>=math.cos(math.rad(75))
 end
 local function threatened(e,root,action)
+    if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
     if e.pulseRing then
         local r=e.pulseRing
         local delta=root.Position-r.center
@@ -2609,6 +2674,7 @@ end
 -- Charge timing is based on estimated first contact along the dash, not
 -- simply the windup end. Refresh against the player's current position.
 local function chargeContact(e,root,now)
+    if e.illfangLeap then return sprintState.leapContact(e,root,now) end
     if e.ringProjectile then return sprintState.ringContact(e,root,now) end
     if e.special and e.contact then return e.contact(e,root,now) end
     if not threatened(e,root) then return nil end
@@ -2824,6 +2890,15 @@ local function effectiveAction(e,away,root)
     end
     -- Deathblow lunge is not a normal dodge if parry is unavailable.
     if e.neriusLunge and away then return nil end
+    if e.illfangLeap and e.action=="parry" and not e.need then
+        local now=os.clock()
+        local native=feintState.defense(now)
+        local canParry=not away and autoParry and (sprintState.combatFocus() or backgroundParry) and (not root or facingForParry(e,root)) and feintState.readyAt("parry",native)<=now+.12
+        if canParry then return "parry" end
+        if autoDodge and sprintState.combatFocus() and not e.attack.noAutoDodge then return "dodge" end
+        if not away and autoParry and (sprintState.combatFocus() or backgroundParry) then return "parry" end
+        return nil
+    end
     if e.action=="parry" then
         local nerius=e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")
         local indolent=e.bossData and e.bossData.id=="TheIndolentTreent"
@@ -3368,6 +3443,27 @@ connect(event.OnClientEvent,function(kind,...)
             end
             return
         end
+        if sprintState.illfangWallLeap(mob,a,id) and not a.feint then
+            local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+            local function sameBoss(e)
+                return e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
+            end
+            -- A native warning already bound to this move is more accurate.
+            for _,e in ipairs(previews) do
+                if sameBoss(e) and e.name==id and e.center and not e.responded and e.impact>=os.clock() then return end
+                if sameBoss(e) and e.illfangLeap and e.name==id and math.abs(e.impact-at)<.15 then return end
+            end
+            for i=#pending,1,-1 do if sameBoss(pending[i]) and not pending[i].center then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if sameBoss(previews[i]) and not previews[i].center then removePreview(i) end end
+            local action,need=classification(a,tell,true,isBoss==true)
+            if not action and not a.deathblow and not a.noAutoParry then action="parry" end
+            local radius=positive(a.radius) or (positive(a.width) and a.width*.5) or (a.leap and type(a.leap)=="table" and positive(a.leap.radius)) or 5
+            local height=positive(a.top) or 9
+            queue({handle=handle,attack=a,mobData=mob,bossData=mob,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,
+                name=id,impact=at,duration=math.clamp(tonumber(a.duration) or 3,1,8),charge=true,chargeStarted=true,
+                illfangLeap=true,leapRadius=math.clamp(radius,2,30),leapHeight=math.clamp(height,4,30)})
+            return
+        end
         if not a or (a.kind~="melee" and a.kind~="charge") then
             -- Drop stale melee windups, while retaining explicit area warnings.
             local function oldMelee(e) return not e.ringProjectile and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
@@ -3489,6 +3585,16 @@ connect(event.OnClientEvent,function(kind,...)
             end
         end
         local action,need=classification(a,tell,true,feintState.isBoss(handle,mob))
+        -- Prefer a matching actual landing warning over the estimated moving volume.
+        local function replacedLeap(e)
+            return e.illfangLeap and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
+                and (e.name==id or (id==nil and recent and recent.id==e.name))
+                and not e.responded and not e.attempt and not e.dispatched
+        end
+        if action then
+            for i=#pending,1,-1 do if replacedLeap(pending[i]) then table.remove(pending,i) end end
+            for i=#previews,1,-1 do if replacedLeap(previews[i]) then removePreview(i) end end
+        end
         -- Normal area attacks use their explicit fill duration, not melee windup.
         -- Unknown, persistent, and excess-capacity attacks remain manual.
         local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob}
@@ -6695,10 +6801,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.89] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.90] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.89 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.90 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6719,7 +6825,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.89] Starting...")
+print("[Rin Hub V6.90] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
