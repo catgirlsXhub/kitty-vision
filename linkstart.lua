@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.84 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.85 | Combat and Gathering | authorized testing use only
+-- V6.85: scope the ore selector to current-floor resource discovery.
 -- V6.84: preselectable Lesser Crystal Vein ore filter and continuous ore discovery.
 -- V6.83: optional allies-only Player ESP filter using existing ally detection.
 -- V6.82: independent ingredient type selection for Plant ESP.
@@ -127,7 +128,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.84",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.85",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -147,7 +148,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.84",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.85",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4759,7 +4760,21 @@ startup.stage="Initializing visuals"
     end
     -- Independent resource filters use native IDs and display names.
     local function makeResourceFilter(category,skill,headingText,emptyText)
-    local filter={known={},overrides={},default=true,rows={},nextScan=0}
+    local filter={known={},overrides={},default=true,rows={},nextScan=0,placeId=game.PlaceId}
+    local floorByPlace={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3}
+    local function seedCurrentFloor()
+        -- Floor 1 labyrinth crystal nodes are documented; do not advertise them on other floors.
+        if category=="Ore" and floorByPlace[filter.placeId]==1 then
+            filter.known["@lesser-crystal-vein"]="Lesser Crystal Vein"
+        end
+    end
+    local function resetFloor()
+        if filter.placeId==game.PlaceId then return false end
+        filter.placeId=game.PlaceId
+        table.clear(filter.known)
+        seedCurrentFloor()
+        return true
+    end
     filter.panel=new("Frame",pop,{Position=UDim2.fromOffset(12,254),Size=UDim2.fromOffset(450,190),BackgroundTransparency=1,Visible=false})
     filter.title=label(filter.panel,headingText,0,0,210,26,12,true)
     filter.all=smallButton(filter.panel,"Select all",234,0,104,26)
@@ -4784,7 +4799,7 @@ startup.stage="Initializing visuals"
         end
         return id
     end
-    if category=="Ore" then filter.known[crystalKey]="Lesser Crystal Vein" end
+    seedCurrentFloor()
     function filter.enabled(id,data)
         id=filter.key(id,data)
         local selected=filter.overrides[id]
@@ -4792,11 +4807,12 @@ startup.stage="Initializing visuals"
         return filter.default
     end
     function filter.discover()
-        if not resourceData then return false end
-        local changed=false
+        local changed=resetFloor()
+        if not resourceData then return changed end
+        -- Only nodes in the active floor's Workspace count; ignore stored templates.
         for _,node in ipairs(cs:GetTagged("GatherNode")) do
             local id=node:GetAttribute("Node")
-            if type(id)=="string" then
+            if type(id)=="string" and node:IsDescendantOf(workspace) then
                 local data=resourceData.node(id)
                 if data then
                     local key=filter.key(id,data)
@@ -4821,7 +4837,8 @@ startup.stage="Initializing visuals"
                 b.BackgroundColor3=on and COLORS.active or COLORS.surface
             end
         end
-        filter.title.Text=headingText.."  "..enabled.."/"..total
+        local floor=category=="Ore" and floorByPlace[filter.placeId]
+        filter.title.Text=headingText..(floor and (" F"..floor) or "").."  "..enabled.."/"..total
     end
     function filter.rebuild()
         local scroll=filter.list.CanvasPosition
@@ -5440,7 +5457,7 @@ startup.stage="Initializing visuals"
             end
         end
         if resourceData and (settings.Ore.on or settings.Tree.on or settings.Plant.on) then
-            for _,n in ipairs(cs:GetTagged("GatherNode")) do if n.Parent and n:GetAttribute("Depleted")~=true then
+            for _,n in ipairs(cs:GetTagged("GatherNode")) do if n:IsDescendantOf(workspace) and n:GetAttribute("Depleted")~=true then
                 local id=n:GetAttribute("Node");local d=type(id)=="string" and resourceData.node(id)
                 local cat=d and ({Mining="Ore",Lumbering="Tree",Alchemy="Plant"})[d.skill]
                 if d and ore.key(id,d)=="@lesser-crystal-vein" then cat="Ore" end
@@ -6608,10 +6625,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.84] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.85] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.84 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.85 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6632,7 +6649,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.84] Starting...")
+print("[Rin Hub V6.85] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
