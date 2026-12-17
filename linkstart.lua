@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.85 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.86 | Combat and Gathering | authorized testing use only
+-- V6.86: increase ESP maximum display range to 5000 studs, retaining existing default and marker caps.
 -- V6.85: scope the ore selector to current-floor resource discovery.
 -- V6.84: preselectable Lesser Crystal Vein ore filter and continuous ore discovery.
 -- V6.83: optional allies-only Player ESP filter using existing ally detection.
@@ -128,7 +129,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.85",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.86",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -148,7 +149,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.85",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.86",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -4717,7 +4718,8 @@ startup.stage="Initializing visuals"
     label(page,"Visuals",6,4,474,32,19,true)
     heading(page,"ENTITY OVERLAYS",6,44,474)
     local open=nil
-    local rangeMin,rangeMax,rangeStep=25,1200,25
+    local rangeMin,rangeMax,rangeStep=25,5000,25
+    local rangeDefault=1200
     local function normalizeRange(value)
         return math.clamp(math.floor(value/rangeStep+.5)*rangeStep,rangeMin,rangeMax)
     end
@@ -4939,7 +4941,7 @@ startup.stage="Initializing visuals"
     paintSwitch(alliesOnlyBtn,false)
     for i,name in ipairs(categories) do
         local y=76+(i-1)*54+(i>1 and 54 or 0)+(i>3 and 64 or 0)
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeMax,alliesOnly=false};settings[name]=st
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeDefault,alliesOnly=false};settings[name]=st
         local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
@@ -5217,7 +5219,7 @@ startup.stage="Initializing visuals"
     -- Distant labels use existing client position data, never force model streaming.
     local farEntries={}
     local nextFarUpdate=0
-    local farRange={Mob=1200,NPC=1600}
+    local farRange={Mob=rangeMax,NPC=rangeMax}
     local farLimit={Mob=48,NPC=32}
     local function removeFar(key)
         local e=farEntries[key]
@@ -6625,10 +6627,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.85] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.86] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.85 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.86 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6649,7 +6651,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.85] Starting...")
+print("[Rin Hub V6.86] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
