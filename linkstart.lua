@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.88 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.89 | Combat and Gathering | authorized testing use only
+-- V6.89: Illfang tail sweep uses rear-facing preview and defensive geometry.
 -- V6.88: independent current-floor tree ESP type selection.
 -- V6.87: reversible client-only visibility toggle for the game's custom leaderboard.
 -- V6.86: increase ESP maximum display range to 5000 studs, retaining existing default and marker caps.
@@ -131,7 +132,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.88",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.89",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -151,7 +152,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.88",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.89",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -2394,6 +2395,19 @@ function sprintState.ringContact(e,root,now)
     end
     return nil
 end
+-- Illfang's tail sweep strikes toward positive local Z (behind its root).
+-- Restrict this correction to the named boss and tail attack, not all boss melee.
+function sprintState.rearStrike(e)
+    local mob=e.bossData or e.mobData
+    if not mob then return false end
+    local function normalized(value) return (string.lower(tostring(value or "")):gsub("[^%w]","")) end
+    local bossId=normalized(mob.id)
+    local bossName=normalized(mob.name)
+    if not string.find(bossId,"illfang",1,true) and not string.find(bossName,"illfang",1,true) then return false end
+    local id=normalized(e.name or (e.attack and e.attack.id))
+    local name=normalized(e.attack and e.attack.name)
+    return id=="tailsweep" or id=="tailwhip" or name=="tailsweep" or name=="tailwhip"
+end
 local function geometry(e, useRaw)
     if e.pulseRing then return nil end -- native ring FX is the visual reference
     if e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true) then return nil end
@@ -2470,7 +2484,8 @@ local function geometry(e, useRaw)
     if not cf then return nil end
     -- Some boss strikes (e.g. AxeChop) are offset to the left.
     local left=e.bossData and (tonumber(a.left) or 0) or 0
-    return "box",cf*CFrame.new(-left,0,-reach/2),Vector3.new(width,height,reach)
+    local direction=sprintState.rearStrike(e) and 1 or -1
+    return "box",cf*CFrame.new(-left,0,direction*reach/2),Vector3.new(width,height,reach)
 end
 -- Include the player's root volume rather than only its center. For melee,
 -- do not count a character whose center is behind the attacking monster.
@@ -2550,12 +2565,14 @@ local function threatened(e,root,action)
         if not origin then return false end
         -- The visible box is an estimate. Give forward melee strikes a small
         -- detection-only cushion for movement/replication and root-size error.
-        -- Never extend behind the mob: teammates facing it can still fight safely.
+        -- Gate toward the actual strike direction; Illfang's tail sweep is rear-facing.
         local q=origin:PointToObjectSpace(root.Position)
+        local rear=sprintState.rearStrike(e)
+        local along=rear and q.Z or -q.Z
         local indolentSwat=e.bossData and e.bossData.id=="TheIndolentTreent" and e.name=="Swat"
         local fighting=sprintState.fightActive and sprintState.fightActive()
         local rearMargin=fighting and 2.5 or (indolentSwat and .75 or 0)
-        if q.Z>rearMargin then
+        if along<-(rear and .75 or rearMargin) then
             if fighting and not e.bossData and math.abs(q.Y)<6 and Vector3.new(q.X,0,q.Z).Magnitude<=4.5 then return true end
             return false
         end
@@ -2569,7 +2586,7 @@ local function threatened(e,root,action)
         local sideBuffer=action=="parry" and 2.5 or 1.5
         if fighting and not e.bossData then forwardBuffer=forwardBuffer+1;sideBuffer=sideBuffer+1 end
         local heightBuffer=indolentSwat and 2.5 or 1.0
-        return -q.Z<=size.Z+r+forwardBuffer
+        return along<=size.Z+r+forwardBuffer
             and math.abs(volumeQ.X)<=size.X*.5+r+sideBuffer
             and math.abs(volumeQ.Y)<=size.Y*.5+y+heightBuffer
     end
@@ -6678,10 +6695,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.88] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.89] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.88 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.89 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6702,7 +6719,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.88] Starting...")
+print("[Rin Hub V6.89] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
