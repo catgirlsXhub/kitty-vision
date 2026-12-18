@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.06 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.07 | Combat and Gathering | authorized testing use only
+-- V7.07: Nerius Sword Lunge native Parry contributions and stable dash-contact prediction.
 -- V7.06: Preserve live Mob ESP in every boss arena; pause unrelated overlays only.
 -- V7.05: Ensnare target-specific server-timed vine dodge.
 -- V7.04: confirmed native tap guard release between Tempest Frenzy hits.
@@ -157,7 +158,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.06",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.07",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2515,8 +2516,12 @@ local function attackOf(handle,id)
 end
 -- This only relaxes the hub's optional solo-capacity filter. It does not
 -- change stats, cooldowns, native inputs, or the server's team calculation.
-function feintState.deathblowEligible(need,isBoss)
-    return not need or need<=capacity() or (isBoss==true and feintState.teamDeathblows)
+function feintState.deathblowEligible(need,isBoss,attack)
+    -- Sword Lunge supports combined Parry. A native tap may contribute even
+    -- when our personal capacity is below 210. Do not modify native stats,
+    -- server eligibility or the optional team policy for other deathblows.
+    local lunge=isBoss==true and attack and attack.id=="SwordLunge" and attack.kind=="lunge" and attack.lunge~=nil
+    return not need or need<=capacity() or (isBoss==true and feintState.teamDeathblows) or lunge==true
 end
 function feintState.isBoss(handle,mob)
     if mob and mob.boss~=nil then return true end
@@ -2544,7 +2549,7 @@ local function classification(a,tell,area,isBoss)
     if a.feint or a.id=="BlightBrand" then return nil end
     local need=tonumber(a.deathblow)
     if need and need>0 then
-        if not feintState.deathblowEligible(need,isBoss) then return "manual",need end
+        if not feintState.deathblowEligible(need,isBoss,a) then return "manual",need end
         if a.parryable==false or a.unparryable==true or a.noAutoParry then return "manual",need end
         return "parry",need
     end
@@ -2841,7 +2846,7 @@ function sprintState.markLob(e)
 end
 function sprintState.parrySource(e)
     if not e then return nil end
-    if e.neriusLunge and not e.neriusLunge.estimate then return e.neriusLunge.pose.Position end
+    if e.neriusLunge then return e.neriusLunge.pose.Position end
     if e.lobFlight and e.lobOrigin then return e.lobOrigin end
     local pose=e.handle and e.handle.Parent and rawPose(e.handle)
     return pose and pose.Position or nil
@@ -2871,7 +2876,19 @@ end
 function sprintState.phaseContact(e,root,now)
     local p=e.phaseTwo
     local cf=p.pose
-    if p.estimate and p.kind~="wave" and not p.fixed then cf=flatPose(rawPose(e.handle)) or cf end
+    if p.estimate and p.kind=="dash" then
+        -- The boss turns throughout its windup. Follow that aim until just
+        -- before launch, but do not slide the start forward with the boss
+        -- after it begins dashing. The server packet replaces this estimate.
+        if not p.frozen and now<e.impact-.035 then
+            local sample=flatPose(rawPose(e.handle))
+            if sample then
+                if cf and now>e.impact-.22 and (sample.Position-cf.Position).Magnitude>12 then
+                    p.frozen=true
+                else p.pose=sample;cf=sample end
+            end
+        else p.frozen=true end
+    elseif p.estimate and p.kind~="wave" and not p.fixed then cf=flatPose(rawPose(e.handle)) or cf end
     if not cf then return nil end
     local delay=e.impact-now
     local v=root.AssemblyLinearVelocity
@@ -3256,7 +3273,7 @@ function feintState.readyAt(action,native)
     return action=="parry" and lastParry+cfg.Block.parryCooldown or lastDodge+cfg.Dodge.cooldown
 end
 local function effectiveAction(e,away,root)
-    if e.need and (away or not feintState.deathblowEligible(e.need,e.deathblowBoss)) then return nil end
+    if e.need and (away or not feintState.deathblowEligible(e.need,e.deathblowBoss,e.attack)) then return nil end
     -- Shrinking circles are impact warnings, not automatic dodge instructions.
     -- A guard-unblockable attack may still be parryable. Preserve its parry
     -- when the native cooldown permits, even before defensive facing locks.
@@ -3406,7 +3423,7 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
         bar.BackgroundColor3=color;rim.Color=color;title.TextColor3=color;card.Visible=true
     end
     local hints={
-        SwordLunge={"FACE BOSS / PARRY","Deathblow: 210 Parry target"},
+        SwordLunge={"FACE BOSS / PARRY","Deathblow: 210 combined Parry"},
         SwordSkewer={"DODGE / MOVE AWAY","Unparryable grab - evade before impale"},
         BlightBrand={"MOVE TO CLEAR GROUND","Purple veins cannot be parried"},
         SwordTempest={"PARRY THE SEQUENCE","Consecutive strikes; dodge fallback"},
@@ -3567,6 +3584,9 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
     function g.phase(handle,a,mob,p,at)
         if not a or not mob or at~=at or at>os.clock()+8 then return end
         local action,need=classification(a,a.deathblow and "deathblow" or a.tell,true,true)
+        if p.kind=="dash" and need and capacity()<need and action=="parry" then
+            g.alert("DEATHBLOW / PARRY CONTRIBUTION",string.format("Your Parry: %d / %d combined required",capacity(),need),2,3)
+        end
         if action~="parry" then
             if need then g.alert("DEATHBLOW - MANUAL",string.format("Parry %d / %d",capacity(),need),1.5,3) end
             return
@@ -3576,14 +3596,19 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
         local best,gap=nil,math.huge
         for _,old in ipairs(previews) do
             local prev=old.phaseTwo
-            if prev and prev.kind==p.kind and old.handle==handle then
+            if prev and not old.cancelled and prev.kind==p.kind and old.handle==handle then
                 local diff=math.abs(old.impact-at)
-                local tolerance=(prev.estimate or p.estimate) and (p.kind=="wave" and .22 or .55) or .035
+                -- Sword Lunge has a 14s cooldown. Match its windup to the
+                -- authoritative dash even if the two clocks drift by a little.
+                local tolerance=(prev.estimate or p.estimate) and (p.kind=="wave" and .22 or (p.kind=="dash" and 1.0 or .55)) or .035
                 if diff<tolerance and diff<gap then best=old;gap=diff end
             end
         end
         if best and (best.attempt or best.dispatched or best.responded) then return end
-        if best and p.estimate and (not p.fixed or not best.phaseTwo.estimate or best.phaseTwo.fixed) then return end
+        if best and p.estimate and (not p.fixed or not best.phaseTwo.estimate or best.phaseTwo.fixed) then
+            -- A clip may refine a receipt-relative windup, never server timing.
+            if not (p.kind=="dash" and p.clip and best.phaseTwo.estimate and not best.phaseTwo.clip) then return end
+        end
         local e=best or {handle=handle,attack=a,bossData=mob,action=action,need=need,deathblowBoss=true,
             name=a.id,charge=true,chargeStarted=true}
         e.phaseTwo=p;e.timestamped=not p.estimate;e.impact=at;e.duration=length
@@ -3594,13 +3619,48 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
             e.center=p.pose.Position;e.bossCircle=true;e.radius=p.radius or p.reach
             if p.kind=="band" then e.name="SwordSpin detonation" end
         end
-        if not best then queue(e) end
+        if not best or (p.kind=="dash" and not table.find(pending,e) and canQueue(e)) then queue(e) end
     end
-    function g.dash(handle,a,mob,cf,length,at,duration,estimate)
+    function g.dash(handle,a,mob,cf,length,at,duration,estimate,clip)
         local l=a.lunge
         if not cf or not l or not positive(length) or not positive(duration) or duration>2 then return end
-        g.phase(handle,a,mob,{kind="dash",pose=cf,length=length,duration=duration,estimate=estimate,
+        -- Telegraph can identify a rendered rig while LungeDash identifies
+        -- its replicated handle. Use one canonical identity for both.
+        handle=mobState.handleOf(handle) or handle
+        g.phase(handle,a,mob,{kind="dash",pose=cf,length=length,duration=duration,estimate=estimate,clip=clip,
             front=l.blade,reach=l.reach or l.blade,back=l.back,width=l.width,top=l.top},at)
+    end
+    function g.lungeClip(handle,options)
+        if not isNerius(handle) then return end
+        local a,mob=attackOf(handle,"SwordLunge")
+        if not a or not a.lunge then return end
+        options=type(options)=="table" and options or {}
+        if options.after or options.loop then return end
+        -- Native clip impact=1.2; thrustAt=1.45 is the end of the dash.
+        -- Use the actual clip clock if the windup packet was missed.
+        local target=tonumber(a.lunge.thrustAt) and (a.lunge.thrustAt-a.lunge.dash) or a.telegraph
+        if not target then return end
+        local from=tonumber(options.from) or 0
+        if from>target then return end
+        local dt=target-from
+        local knots=options.knots
+        if type(knots)=="table" and #knots>0 then
+            local prev=knots[1]
+            if type(prev)=="table" and type(prev.real)=="number" and type(prev.clip)=="number" then
+                dt=prev.real+target-prev.clip
+                for i=2,#knots do
+                    local k=knots[i]
+                    if type(k)~="table" or type(k.real)~="number" or type(k.clip)~="number" then break end
+                    if target<=k.clip and k.clip>prev.clip then
+                        dt=prev.real+math.clamp((target-prev.clip)/(k.clip-prev.clip),0,1)*(k.real-prev.real);break
+                    end
+                    prev=k;dt=prev.real+target-prev.clip
+                end
+            end
+        end
+        if dt<0 or dt>3 or dt~=dt then return end
+        local cf=flatPose(rawPose(handle))
+        if cf then g.dash(handle,a,mob,cf,a.lunge.travel,os.clock()+dt,a.lunge.dash,true,true) end
     end
     function g.spin(handle,a,mob,cf,at,finish,fixed)
         if not cf or not a.detonate then return end
@@ -4346,7 +4406,8 @@ connect(event.OnClientEvent,function(kind,...)
     elseif kind=="Sprout" or kind=="SproutSink" then
         neriusGuide.sproutEvent(kind,...)
     elseif kind=="NPCClip" then
-        neriusGuide.tempestClip(...)
+        local handle,clip,options=...
+        if clip=="SwordLunge" then neriusGuide.lungeClip(handle,options) else neriusGuide.tempestClip(handle,clip,options) end
     elseif kind=="LungeDash" then
         local handle,from,to,serverStart,duration=...
         if not neriusGuide.isNerius(handle) or typeof(from)~="Vector3" or typeof(to)~="Vector3" or type(serverStart)~="number" or not positive(duration) then return end
@@ -4850,7 +4911,7 @@ connect(Run.Heartbeat,function(dt)
     local feintCandidate,feintAt
     for i=#pending,1,-1 do
         local e=pending[i]
-        if ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or not canQueue(e) or (e.other and (e.other.Character~=e.handle or not enemyAllowed(e.other))) or (e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true)) or (e.need and not feintState.deathblowEligible(e.need,e.deathblowBoss) and not fighting) or now>e.impact+(e.duration or 0)+((e.attempt or e.dispatched or (e.swingCount and e.swingCount>1)) and .35 or .035) then
+        if ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or not canQueue(e) or (e.other and (e.other.Character~=e.handle or not enemyAllowed(e.other))) or (e.handle and (not e.handle.Parent or e.handle:GetAttribute("Dead")==true)) or (e.need and not feintState.deathblowEligible(e.need,e.deathblowBoss,e.attack) and not fighting) or now>e.impact+(e.duration or 0)+((e.attempt or e.dispatched or (e.swingCount and e.swingCount>1)) and .35 or .035) then
             table.remove(pending,i)
         else
             -- A successful input dispatch is not proof the native controller accepted it.
@@ -8144,10 +8205,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.06] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.07] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.06 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.07 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8168,7 +8229,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.06] Starting...")
+print("[Rin Hub V7.07] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
