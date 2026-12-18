@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.92 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.93 | Combat and Gathering | authorized testing use only
+-- V6.93: Keep the Floor 3 guide active through stairs and the summit teleport.
 -- V6.92: Nato-specific circular attack classification, radial melee fallback and defense selection.
 -- V6.91: optional local quest-completion meow, explicit event or visible completion toast.
 -- V6.90: Illfang wall-leap defense with contact prediction and explicit AoE precedence.
@@ -135,7 +136,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.92",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.93",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -155,7 +156,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.92",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.93",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -643,6 +644,42 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         walk=false;show=false;stopMovement();stopSprint();invalidate()
         pcall(function() Run:UnbindFromRenderStep("RinHubTravel") end)
     end
+    -- Inside Heartwood each map ends one cell before the stairs. The hall
+    -- and its upper exit share X/Z, so use height to choose the next leg.
+    local function thirdLeg(hw,pos,hall)
+        local parts=workspace:FindFirstChild("Floor3Parts")
+        local lab=parts and parts:FindFirstChild("Labyrinth")
+        local model=lab and lab:FindFirstChild("BossDoor")
+        local door=model and model:FindFirstChild("Door")
+        local base=door and door:IsA("BasePart") and (door.Position-Vector3.new(0,door.Size.Y*.5,0))
+            or Vector3.new(0,530.58,-794.734)
+        local d=pos-base
+        if math.abs(d.Y)<50 and math.abs(d.X)<300 and math.abs(d.Z)<300 then
+            return base+Vector3.new(0,0,-4),"Summit boss door"
+        end
+        if not (hw and hw.Halls and hw.Levels and hw.Origin) then return end
+        local here=pos-hw.Origin
+        for i,h in ipairs(hw.Halls) do
+            local layer=hw.Levels[i]
+            local gate=h.inGate
+            if layer and gate and h.landing then
+                local delta=here-layer.exit
+                local approach=math.abs(delta.X)<=24 and delta.Z*gate.z.Z<=12
+                    and math.abs(here.Z-gate.p.Z)<=82 and math.abs(here.Y-h.Hf)<=12
+                local upper=math.abs(here.Y-h.Ht)<=8 and math.abs(here.X-h.landing.X)<=24
+                    and math.abs(here.Z-h.landing.Z)<=24
+                if upper then
+                    if h.last then return hw.Origin+(h.door or h.landing),"Summit teleporter" end
+                    local nextLayer=hw.Levels[i+1]
+                    if nextLayer then return hw.Origin+nextLayer.entry,"Enter "..nextLayer.name end
+                elseif hall==i then
+                    return hw.Origin+h.landing,"Climb stairs "..i
+                elseif approach then
+                    return hw.Origin+Vector3.new(gate.p.X,h.Hf,gate.p.Z)-gate.z*12,"Stairs "..i
+                end
+            end
+        end
+    end
     local function selectGoal(pos)
         local entry=entries[game.PlaceId]
         if not entry then return nil,"Unsupported floor" end
@@ -651,6 +688,10 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         local level,hall
         if hw then level,hall=heartwoodLevel(pos) end
         insideThird=entry.floor==3 and (map~=nil or level~=nil or hall~=nil)
+        if show and entry.floor==3 then
+            local target,name=thirdLeg(hw,pos,hall)
+            if target then insideThird=true;return target,name end
+        end
         -- Default navigation should head deeper once the player has entered
         -- Floor 3, not attempt a path back to the distant exterior portal.
         if boss or insideThird then
@@ -961,6 +1002,10 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                 if entry and entry.floor==2 and name=="Boss door" then
                     nextPlan=os.clock()+math.min(10,2+failed)
                     setStatus("Boss route blocked — move into a clear corridor; retrying.")
+                elseif entry and entry.floor==3 and show then
+                    nextPlan=os.clock()+math.min(3,failed*.75)
+                    if failed>=3 and walk then walk=false;stopMovement();paint() end
+                    setStatus("Floor 3: clear the gate or climb the stairs; guide retrying.")
                 elseif failed>=3 then stop("No walkable route found. Move closer or enter the gate manually.")
                 else setStatus("Route unavailable; retrying from your position...") end
                 return
@@ -1196,6 +1241,21 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         elseif cache.hint=="Destination" then visual.turnText.Text="Door · "..math.floor(distance+.5).." studs";visual.turnText.TextColor3=Color3.fromRGB(110,245,166)
         else visual.turnText.Text=cache.hint.." · "..math.floor(distance+.5).." studs";visual.turnText.TextColor3=Color3.fromRGB(255,197,83) end
     end
+    local function arrive(c)
+        if show and game.PlaceId==95274786237968 and goalName~="Summit boss door" then
+            -- Stay armed while the player opens a gate or takes the lift.
+            if points or calculating or walk then
+                walk=false;stopMovement();stopSprint();invalidate();paint()
+            end
+            if not arrow then makeArrow(c) end
+            local hint=goalName=="Summit teleporter" and "USE TELEPORTER" or
+                (insideThird and "CONTINUE UP" or "ENTER LABYRINTH")
+            if arrowText then arrowText.Text="↑";detail.Text=hint;visual.turnText.Text="Guide stays on" end
+            setStatus(hint.." · Route resumes automatically.")
+            return
+        end
+        stop("Arrived at "..goalName..". Use the entrance or door normally.")
+    end
     local manual={ [Enum.KeyCode.W]=true,[Enum.KeyCode.A]=true,[Enum.KeyCode.S]=true,[Enum.KeyCode.D]=true,[Enum.KeyCode.Up]=true,[Enum.KeyCode.Down]=true,[Enum.KeyCode.Left]=true,[Enum.KeyCode.Right]=true,[Enum.KeyCode.Space]=true }
     connect(UIS.InputBegan,function(input,processed)
         if input.KeyCode==Enum.KeyCode.W and os.clock()<syntheticUntil then return end
@@ -1212,6 +1272,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end)
     connect(guide.Activated,function()
         show=not show;failed=0;paint();lastVisual=0
+        if game.PlaceId==95274786237968 then goal=nil;invalidate();stopMovement() end
         if not show then clearVisuals();if not walk then invalidate() end else nextPlan=0 end
     end)
     connect(cancel.Activated,function() stop() end)
@@ -1234,19 +1295,24 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             stop("Navigation stopped: unavailable character state.");return
         end
         local now=os.clock()
-        if now-lastGoalCheck>.75 or not goal then
+        local guideThird=show and game.PlaceId==95274786237968
+        if now-lastGoalCheck>(guideThird and .18 or .75) or not goal then
             lastGoalCheck=now
             local target,name=selectGoal(r.Position)
             paint()
-            if not target then stop(name);return end
-            if not goal or (target-goal).Magnitude>2 then
+            if not target then
+                if guideThird and insideThird then
+                    if goal or points or calculating then invalidate();stopMovement();stopSprint() end
+                    goal=nil;setStatus("Floor 3: waiting for the next corridor...");return
+                end
+                stop(name);return
+            end
+            if not goal or (target-goal).Magnitude>2 or (guideThird and name~=goalName) then
                 invalidate();stopMovement();goal=target;goalName=name;failed=0
             end
         end
         if not goal then return end
-        if atDestination(c,r) then
-            stop("Arrived at "..goalName..". Use the entrance or door normally.");return
-        end
+        if atDestination(c,r) then arrive(c);return end
         if not points then
             if show then
                 if not arrow then makeArrow(c) end
@@ -1266,7 +1332,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         if not nextPoint then invalidate();return end
         local distance=(r.Position-nextPoint.Position).Magnitude
         if index==#points and reached(r.Position,nextPoint.Position,5) then
-            if atDestination(c,r) then stop("Arrived at "..goalName..". Use the door normally.");return end
+            if atDestination(c,r) then arrive(c);return end
             -- The final door approach is not a segment hand-off. Keep walking to
             -- the exact endpoint instead of waiting for a nonexistent prefetch.
             local entry=entries[game.PlaceId]
@@ -1338,7 +1404,13 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             if now-lastWallRetry>1.2 then
                 if now-lastWallRetry>12 then wallRetries=0 end
                 lastWallRetry=now;wallRetries=wallRetries+1
-                if wallRetries>=4 then stop("Route obstructed repeatedly. Move clear of the obstacle and retry.");return end
+                if wallRetries>=4 then
+                    if show and game.PlaceId==95274786237968 then
+                        walk=false;stopMovement();stopSprint();invalidate();paint();wallRetries=0
+                        setStatus("Auto travel blocked. Continue manually with the guide.")
+                    else stop("Route obstructed repeatedly. Move clear of the obstacle and retry.") end
+                    return
+                end
                 invalidate();nextPlan=now+.15;setStatus("Wall detected — finding a clear route…")
             end
             return
@@ -6957,10 +7029,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.92] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.93] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.92 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.93 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -6981,7 +7053,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.92] Starting...")
+print("[Rin Hub V6.93] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
