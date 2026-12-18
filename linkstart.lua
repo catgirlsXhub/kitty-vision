@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.94 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.95 | Combat and Gathering | authorized testing use only
+-- V6.95: Spectator animation priority and combat cues, Aurora interface.
 -- V6.94: Refresh streamed spectate areas and center ESP on the watched player.
 -- V6.93: Keep the Floor 3 guide active through stairs and the summit teleport.
 -- V6.92: Nato-specific circular attack classification, radial melee fallback and defense selection.
@@ -63,27 +64,28 @@ local function new(class, parent, props)
     return obj
 end
 
+local aurora={}
 local COLORS = {
-    panel=Color3.fromRGB(13,14,20), surface=Color3.fromRGB(32,34,43),
-    soft=Color3.fromRGB(49,51,63), stroke=Color3.fromRGB(68,67,77),
-    text=Color3.fromRGB(249,246,239), dim=Color3.fromRGB(177,178,190),
-    active=Color3.fromRGB(47,39,33), white=Color3.fromRGB(255,219,153),
-    black=Color3.fromRGB(17,17,23), red=Color3.fromRGB(255,156,171),
-    row=Color3.fromRGB(25,27,36), rowHover=Color3.fromRGB(40,40,48),
-    rowStroke=Color3.fromRGB(55,55,66), accentStroke=Color3.fromRGB(183,145,91),
+    panel=Color3.fromRGB(12,16,29), surface=Color3.fromRGB(31,41,62),
+    soft=Color3.fromRGB(46,60,84), stroke=Color3.fromRGB(68,85,117),
+    text=Color3.fromRGB(241,246,255), dim=Color3.fromRGB(172,190,215),
+    active=Color3.fromRGB(23,53,68), white=Color3.fromRGB(130,240,228),
+    black=Color3.fromRGB(10,20,35), red=Color3.fromRGB(255,156,171),
+    row=Color3.fromRGB(24,33,52), rowHover=Color3.fromRGB(36,49,76),
+    rowStroke=Color3.fromRGB(52,70,97), accentStroke=Color3.fromRGB(86,181,197),
 }
 local gui=new("ScreenGui",pg,{Name=GUI_NAME,ResetOnSpawn=false,DisplayOrder=90,IgnoreGuiInset=true})
-local panel=new("Frame",gui,{Size=UDim2.fromOffset(744,660),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Active=true,ClipsDescendants=true})
+local panel=new("Frame",gui,{Visible=false,Size=UDim2.fromOffset(744,660),AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Active=true,ClipsDescendants=true})
 local function round(obj,n) new("UICorner",obj,{CornerRadius=UDim.new(0,n)}) end
 local function stroke(obj,color) return new("UIStroke",obj,{Color=color or COLORS.stroke,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
 round(panel,21)
 local uiScale=new("UIScale",panel,{Scale=1})
 do
-    local rim=stroke(panel,Color3.fromRGB(170,142,104));rim.Thickness=2
-    new("UIGradient",rim,{Rotation=115,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(255,237,198)),ColorSequenceKeypoint.new(.46,Color3.fromRGB(104,75,145)),ColorSequenceKeypoint.new(1,Color3.fromRGB(222,177,111))})})
+    local rim=stroke(panel,Color3.fromRGB(156,202,237));rim.Thickness=1.35
+    new("UIGradient",rim,{Rotation=115,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(167,255,247)),ColorSequenceKeypoint.new(.46,Color3.fromRGB(104,75,145)),ColorSequenceKeypoint.new(1,Color3.fromRGB(150,230,255))})})
     new("UIGradient",panel,{Rotation=105,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(177,154,211))})
     local inner=new("Frame",panel,{Position=UDim2.fromOffset(5,5),Size=UDim2.new(1,-10,1,-10),BackgroundTransparency=1,BorderSizePixel=0,Active=false})
-    round(inner,17);local inset=stroke(inner,Color3.fromRGB(194,161,105));inset.Transparency=.64
+    round(inner,17);local inset=stroke(inner,Color3.fromRGB(114,155,211));inset.Transparency=.64
 end
 local function label(parent,text,x,y,w,h,size,bold,color,align)
     local menu=parent==panel or parent:IsDescendantOf(panel)
@@ -99,67 +101,98 @@ end
 local function line(parent,x,y,w,h) return new("Frame",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=COLORS.stroke,BorderSizePixel=0}) end
 local topBar=new("Frame",panel,{Size=UDim2.new(1,0,0,78),BackgroundTransparency=1,Active=true})
 do
-    local wash=new("Frame",topBar,{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(55,45,35),BorderSizePixel=0,Active=false})
-    round(wash,19)
-    new("UIGradient",wash,{Rotation=0,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(158,115,186)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,.18),NumberSequenceKeypoint.new(.55,.52),NumberSequenceKeypoint.new(1,.8)})})
-end
--- Eclipse crest, cut-metal rays, and compact wordmark.
-local mark=new("Frame",topBar,{Position=UDim2.fromOffset(22,16),Size=UDim2.fromOffset(46,46),BackgroundColor3=COLORS.black,BorderSizePixel=0})
-round(mark,12)
-do
-    local crestRim=stroke(mark,COLORS.white);crestRim.Thickness=1.5
-    new("UIGradient",crestRim,{Rotation=125,Color=ColorSequence.new(Color3.fromRGB(255,246,218),Color3.fromRGB(155,99,65))})
-end
-do
-    local diamond=new("Frame",mark,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(30,30),Rotation=45,BackgroundColor3=COLORS.active,BorderSizePixel=0,Active=false})
-    round(diamond,5);local rim=stroke(diamond,COLORS.white);rim.Transparency=.25
-    new("UIGradient",diamond,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(155,119,181))})
-    local monogram=label(mark,"R",0,-2,46,48,32,true,COLORS.white,Enum.TextXAlignment.Center)
-    monogram.Font=Enum.Font.Garamond
-end
-do
-    local word=label(topBar,"RIN",84,7,94,43,36,true,COLORS.text);word.Font=Enum.Font.Garamond
-    local hub=label(topBar,"HUB",175,12,100,36,26,false,COLORS.white);hub.Font=Enum.Font.Garamond
-    label(topBar,"G I L D E D   E C L I P S E",86,49,240,15,10,true,COLORS.dim)
-    -- Short radial strokes, layered behind the decorative central crest.
-    for i=1,7 do
-        local ray=line(topBar,330+i*22,38,18,1);ray.Rotation=(i-4)*11;ray.BackgroundColor3=COLORS.accentStroke;ray.BackgroundTransparency=.40+math.abs(i-4)*.12
+    local ice,iris=COLORS.white,Color3.fromRGB(186,167,255)
+    local white=Color3.new(1,1,1)
+    local function ramp(obj,a,b,c,angle)
+        return new("UIGradient",obj,{Rotation=angle or 0,Color=ColorSequence.new({
+            ColorSequenceKeypoint.new(0,a),ColorSequenceKeypoint.new(.52,b),ColorSequenceKeypoint.new(1,c)})})
+    end
+    local function shape(parent,x,y,w,h,color,rotation,alpha)
+        local f=new("Frame",parent,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+            BorderSizePixel=0,BackgroundColor3=color,Rotation=rotation or 0,BackgroundTransparency=alpha or 0})
+        round(f,math.min(w,h)/2)
+        return f
+    end
+    local sky=new("Frame",topBar,{Size=UDim2.fromScale(1,1),BackgroundColor3=white,BorderSizePixel=0})
+    round(sky,20)
+    ramp(sky,Color3.fromRGB(17,32,51),Color3.fromRGB(40,43,85),Color3.fromRGB(17,21,39),10)
+    -- Draw a small night sky in native UI so the first frame needs no asset fetch.
+    for i=1,37 do
+        local x,y=225+(i*137)%319,9+(i*i*13+i*7)%59
+        local size=i%5==0 and 3 or 2
+        shape(sky,x,y,size,size,i%2==0 and iris or ice,0,.18+(i%4)*.14)
+    end
+    for _,p in ipairs({{261,47},{327,21},{476,54},{523,25}}) do
+        shape(sky,p[1],p[2],2,12,white,0,.21)
+        shape(sky,p[1],p[2],9,2,ice,0,.32)
     end
     for i=1,3 do
-        local d=new("Frame",topBar,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(418,39),Size=UDim2.fromOffset(12+i*10,12+i*10),Rotation=45,BackgroundTransparency=1,BorderSizePixel=0,Active=false})
-        local rim=stroke(d,COLORS.white);rim.Transparency=.38+i*.15
+        local size=74-i*9
+        shape(sky,399,38,size,size,iris,0,.94-i*.025)
     end
-    local gem=new("Frame",topBar,{Position=UDim2.fromOffset(415,36),Size=UDim2.fromOffset(6,6),Rotation=45,BackgroundColor3=COLORS.white,BorderSizePixel=0,Active=false})
-    local left=line(topBar,316,39,54,1);left.BackgroundColor3=COLORS.accentStroke;left.BackgroundTransparency=.38
-    local right=line(topBar,466,39,65,1);right.BackgroundColor3=COLORS.accentStroke;right.BackgroundTransparency=.38
-end
-do
-    local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
-    round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
-    label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.94",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    local moon=shape(sky,399,38,41,41,white)
+    ramp(moon,white,ice,iris,66)
+    shape(sky,406,33,36,36,Color3.fromRGB(47,51,95))
+    local orbit=shape(sky,399,39,132,20,white,-13,1)
+    local edge=stroke(orbit,white);edge.Transparency=.32
+    ramp(edge,iris,white,ice)
+    shape(sky,454,21,5,5,white)
+    local mark=shape(topBar,45,39,44,44,white,45)
+    mark:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(0,12)
+    ramp(mark,ice,Color3.fromRGB(150,206,255),iris,40)
+    local monogram=label(topBar,"R",22,15,46,46,32,true,COLORS.black,Enum.TextXAlignment.Center)
+    monogram.Font=Enum.Font.GothamBlack
+    local word=label(topBar,"RIN HUB",88,10,145,35,26,true,white)
+    word.Font=Enum.Font.GothamBlack
+    ramp(word,white,ice,iris)
+    label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
+    label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
+    label(topBar,"V6.95",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    function aurora.reveal()
+        local tween=game:GetService("TweenService")
+        for i,v in ipairs({mark,moon,orbit}) do
+            local scale=v:FindFirstChildOfClass("UIScale") or new("UIScale",v)
+            scale.Scale=.78
+            tween:Create(scale,TweenInfo.new(.34+i*.075,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Scale=1}):Play()
+        end
+        orbit.Rotation=12
+        tween:Create(orbit,TweenInfo.new(.74,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Rotation=-13}):Play()
+    end
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
 do
     local rail=line(panel,0,77,744,1)
-    new("UIGradient",rail,{Color=ColorSequence.new(Color3.fromRGB(245,214,163),Color3.fromRGB(93,93,98))})
+    new("UIGradient",rail,{Color=ColorSequence.new(Color3.fromRGB(124,244,223),Color3.fromRGB(187,161,255))})
 end
-local side=new("Frame",panel,{Position=UDim2.fromOffset(0,78),Size=UDim2.fromOffset(200,582),BackgroundColor3=Color3.fromRGB(18,20,28),BorderSizePixel=0})
+local side=new("Frame",panel,{Position=UDim2.fromOffset(0,78),Size=UDim2.fromOffset(200,582),BackgroundColor3=Color3.fromRGB(15,24,42),BorderSizePixel=0})
 new("UIGradient",side,{Rotation=105,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(168,142,204))})
 line(panel,200,78,1,582)
 label(side,"N A V I G A T I O N",22,14,156,22,10,true,COLORS.white)
 line(side,20,42,160,1)
 do
-    local plate=new("Frame",side,{Position=UDim2.fromOffset(14,430),Size=UDim2.fromOffset(172,105),BackgroundColor3=COLORS.row,BorderSizePixel=0,Active=false})
-    round(plate,12);local rim=stroke(plate,COLORS.accentStroke);rim.Transparency=.65
-    new("UIGradient",plate,{Rotation=125,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(186,165,137))})
-    label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
-    label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
-    local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.94",12,68,148,20,10,false,COLORS.dim)
+    local plate=new("Frame",side,{Position=UDim2.fromOffset(14,445),Size=UDim2.fromOffset(172,106),BackgroundColor3=Color3.fromRGB(32,47,69),BorderSizePixel=0})
+    round(plate,15);local rim=stroke(plate,COLORS.accentStroke);rim.Transparency=.58
+    new("UIGradient",plate,{Rotation=32,Color=ColorSequence.new(Color3.new(1,1,1),Color3.fromRGB(162,124,199))})
+    local dot=line(plate,15,19,7,7);round(dot,4);dot.BackgroundColor3=COLORS.white
+    local status=label(plate,"MY VIEW",30,12,128,20,10,true,COLORS.white)
+    local who=label(plate,"",14,33,145,30,16,true,COLORS.text)
+    who.TextWrapped=false;who.TextTruncate=Enum.TextTruncate.AtEnd
+    line(plate,14,67,144,1)
+    local info=label(plate,"",14,74,146,20,11,false,COLORS.dim)
+    function aurora.view(p,display)
+        local subject=p or player
+        status.Text=p and "SPECTATING" or "MY VIEW"
+        who.Text=display or subject.DisplayName
+        local level=subject:GetAttribute("Level") or (subject.Character and subject.Character:GetAttribute("Level"))
+        info.Text=level and ("Level "..tostring(level)) or "Link Start"
+    end
+    aurora.view()
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
+function aurora.ease(obj,props)
+    game:GetService("TweenService"):Create(obj,TweenInfo.new(.16,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play()
+end
 local function smallButton(parent,text,x,y,w,h,dropdown)
     if parent:IsA("ScrollingFrame") and x==0 then x=4;w=w-4 end
     local b=new("TextButton",parent,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text=text,TextColor3=COLORS.text,Font=Enum.Font.GothamMedium,TextSize=w>=100 and 13 or 11,TextTruncate=Enum.TextTruncate.AtEnd,AutoButtonColor=true})
@@ -217,8 +250,8 @@ for i,name in ipairs({"Combat","Visuals","Movement","Life Skills","Experimental"
     local sub=label(b,({"Combat controls","Visual settings","Movement tools","Life & gathering","Advanced tools","Saved settings"})[i],52,27,119,15,10,false,COLORS.dim);sub.Name="TabSubtitle";sub.TextWrapped=false;sub.TextTruncate=Enum.TextTruncate.AtEnd
     local m=new("Frame",b,{Position=UDim2.fromOffset(0,7),Size=UDim2.fromOffset(3,34),BackgroundColor3=COLORS.white,BorderSizePixel=0,Visible=false})
     round(m,2);tabs[name]=b;tabMarks[name]=m
-    b.MouseEnter:Connect(function() if not m.Visible then b.BackgroundTransparency=.55;edge.Transparency=.55 end end)
-    b.MouseLeave:Connect(function() b.BackgroundTransparency=m.Visible and 0 or 1;edge.Transparency=m.Visible and .16 or 1 end)
+    b.MouseEnter:Connect(function() if not m.Visible then aurora.ease(b,{BackgroundTransparency=.48});aurora.ease(edge,{Transparency=.55}) end end)
+    b.MouseLeave:Connect(function() aurora.ease(b,{BackgroundTransparency=m.Visible and 0 or 1});aurora.ease(edge,{Transparency=m.Visible and .16 or 1}) end)
     pages[name]=new("ScrollingFrame",contentWrap,{Position=UDim2.fromOffset(22,12),Size=UDim2.fromOffset(504,514),CanvasSize=UDim2.fromOffset(0,442),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=COLORS.accentStroke,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=name=="Combat"})
 end
 do
@@ -284,15 +317,15 @@ local function switch(parent,name,x,y,w,sub,rowHeight)
     end
     local track=new("Frame",b,{Position=UDim2.fromOffset(w-51,math.floor((h-22)/2)),Size=UDim2.fromOffset(42,22),BackgroundColor3=COLORS.soft,BorderSizePixel=0})
     round(track,11);local trackBorder=stroke(track,COLORS.stroke);trackBorder.Thickness=1.2
-    new("UIGradient",track,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(213,177,147))})
+    new("UIGradient",track,{Rotation=90,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(171,204,255))})
     local knob=new("Frame",track,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=COLORS.dim,BorderSizePixel=0})
     round(knob,8);new("UIGradient",knob,{Rotation=100,Color=ColorSequence.new(Color3.fromRGB(255,255,255),Color3.fromRGB(189,168,204))})
-    local knobRim=stroke(knob,Color3.fromRGB(253,233,191));knobRim.Transparency=.65
+    local knobRim=stroke(knob,Color3.fromRGB(185,222,252));knobRim.Transparency=.65
     local state=label(track,"",0,0,42,22,9,true,COLORS.dim,Enum.TextXAlignment.Center)
     state.TextSize=8;state.TextWrapped=false
     switches[b]={track=track,knob=knob,text=text,description=description,name=displayName,sub=sub,border=border,trackBorder=trackBorder,accent=accent,state=state}
-    b.MouseEnter:Connect(function() b.BackgroundColor3=COLORS.rowHover;border.Transparency=0 end)
-    b.MouseLeave:Connect(function() b.BackgroundColor3=switches[b].on and COLORS.active or COLORS.row;border.Transparency=roomy and .38 or .12 end)
+    b.MouseEnter:Connect(function() aurora.ease(b,{BackgroundColor3=COLORS.rowHover});aurora.ease(border,{Transparency=0}) end)
+    b.MouseLeave:Connect(function() aurora.ease(b,{BackgroundColor3=switches[b].on and COLORS.active or COLORS.row});aurora.ease(border,{Transparency=roomy and .38 or .12}) end)
     return b
 end
 local function heading(parent,text,x,y,w)
@@ -303,7 +336,7 @@ local function heading(parent,text,x,y,w)
     local rule=line(parent,x,y+23,w,1)
     rule.BackgroundColor3=COLORS.white
     local cap=line(parent,x,y+23,48,2);cap.BackgroundColor3=COLORS.white;round(cap,1)
-    new("UIGradient",rule,{Color=ColorSequence.new(Color3.fromRGB(255,245,213),Color3.fromRGB(134,90,171)),Transparency=NumberSequence.new(0,.66)})
+    new("UIGradient",rule,{Color=ColorSequence.new(Color3.fromRGB(163,249,240),Color3.fromRGB(134,90,171)),Transparency=NumberSequence.new(0,.66)})
 end
 label(combat,"Combat",0,0,480,28,19,true)
 heading(combat,"DEFENSE",4,48,232)
@@ -364,12 +397,12 @@ local function paintSwitch(b,on,holdKey)
     v.text.Text=v.name..(holdKey and ("  ["..holdKey.."]") or "")
     if v.on==on then return end
     local initial=v.on==nil;v.on=on
-    v.border.Color=on and Color3.fromRGB(137,112,75) or COLORS.rowStroke
+    v.border.Color=on and Color3.fromRGB(67,151,168) or COLORS.rowStroke
     v.border.Thickness=b.Parent==combat and 1 or (on and 1.4 or 1)
     v.trackBorder.Color=on and COLORS.white or COLORS.stroke
-    b.BackgroundColor3=on and COLORS.active or COLORS.row
+    if initial then b.BackgroundColor3=on and COLORS.active or COLORS.row else aurora.ease(b,{BackgroundColor3=on and COLORS.active or COLORS.row}) end
     v.text.TextColor3=COLORS.text
-    if v.description then v.description.TextColor3=on and Color3.fromRGB(208,194,171) or COLORS.dim end
+    if v.description then v.description.TextColor3=on and Color3.fromRGB(182,218,229) or COLORS.dim end
     v.accent.BackgroundTransparency=on and (b.Parent==combat and .23 or 0) or .82
     v.state.Text=on and "ON" or "OFF"
     v.state.Position=UDim2.fromOffset(on and 0 or 20,0)
@@ -1505,7 +1538,7 @@ local function selectTab(name)
             page.Position=UDim2.fromOffset(28,12)
             game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),{Position=UDim2.fromOffset(22,12)}):Play()
         end
-        tabs[n].BackgroundTransparency=n==name and 0 or 1
+        aurora.ease(tabs[n],{BackgroundTransparency=n==name and 0 or 1})
         tabMarks[n].Visible=n==name
         local token=tabs[n]:FindFirstChild("TabToken")
         local title=tabs[n]:FindFirstChild("TabTitle")
@@ -1516,7 +1549,7 @@ local function selectTab(name)
             if part:IsA("Frame") then part.BackgroundColor3=n==name and COLORS.black or COLORS.dim end
         end
         title.TextColor3=n==name and COLORS.white or COLORS.text
-        tabs[n].TabEdge.Transparency=n==name and .16 or 1
+        aurora.ease(tabs[n].TabEdge,{Transparency=n==name and .16 or 1})
         tabs[n].TabSubtitle.TextColor3=n==name and COLORS.text or COLORS.dim
     end
 end
@@ -5453,7 +5486,93 @@ startup.stage="Initializing visuals"
     local hooks={}
     local previousZoom=nil
     local streaming={busy=false,next=0,last=nil,revision=0}
+    -- MobClient snapshots AlwaysAnimate when constructing a rig. Prime only
+    -- nearby undrawn rigs before publishing observed, then return the attribute.
+    streaming.primed={}
+    streaming.cues={}
+    function streaming.release(handle)
+        local saved=streaming.primed[handle]
+        if saved and handle:GetAttribute("AlwaysAnimate")==true then
+            handle:SetAttribute("AlwaysAnimate",saved.value)
+        end
+        streaming.primed[handle]=nil
+    end
+    function streaming.prime(root)
+        for handle in pairs(streaming.primed) do
+            if not root or not handle.Parent or mobState.resolve(handle)
+                or (handle.Value.Position-root.Position).Magnitude>145 or handle:GetAttribute("Dead") then
+                streaming.release(handle)
+            end
+        end
+        if not root then return end
+        local candidates={}
+        for _,handle in ipairs(mobState.handles()) do
+            if handle.Parent and handle:IsA("CFrameValue") and not mobState.resolve(handle)
+                and not handle:GetAttribute("Dead") and not handle:GetAttribute("AlwaysAnimate") then
+                local dist=(handle.Value.Position-root.Position).Magnitude
+                if dist<=120 then
+                    table.insert(candidates,{handle=handle,rank=dist-(handle:GetAttribute("Boss") and 150 or 0)})
+                end
+            end
+        end
+        if #candidates==0 then return end
+        table.sort(candidates,function(a,b) return a.rank<b.rank end)
+        for i=1,math.min(8,#candidates) do
+            local h=candidates[i].handle
+            streaming.primed[h]={value=h:GetAttribute("AlwaysAnimate")}
+            h:SetAttribute("AlwaysAnimate",true)
+        end
+    end
+    -- Visual-only event buffer. A telegraph can precede creation of its rig.
+    do
+        local actions={NPCSwing="Strike",NPCThrow="Throw",NPCHammerThrow="Throw",NPCCharge="Charge",LungeDash="Dash",NPCLand="Impact",NPCClip="Action"}
+        local cancel={NPCFeint=true,NPCClipEnd=true,Stagger=true,Break=true,Shatter=true}
+        connect(event.OnClientEvent,function(kind,source,windup,tell,hold,id)
+            if not target or not streaming.root or (kind~="Telegraph" and not actions[kind] and not cancel[kind]) then return end
+            if typeof(source)~="Instance" then return end
+            local key=mobState.handleOf(source) or source
+            if cancel[kind] then streaming.cues[key]=nil;return end
+            if not key:IsA("CFrameValue") or not key.Parent or (key.Value.Position-streaming.root.Position).Magnitude>200 then return end
+            local now=os.clock()
+            if kind=="Telegraph" and type(windup)=="number" then
+                local duration=math.clamp(windup+math.max(0,tonumber(hold) or 0),.1,30)
+                streaming.cues[key]={caption="Windup",start=now,finish=now+duration}
+            elseif actions[kind] then
+                streaming.cues[key]={caption=actions[kind],start=now,finish=now+.48}
+            end
+        end)
+    end
+    function streaming.feedback(key,e,health,color)
+        local now=os.clock()
+        local cue=streaming.cues[key]
+        if target and type(health)=="number" and type(e.watchHP)=="number" and health<e.watchHP then e.hitUntil=now+.32 end
+        e.watchHP=target and health or nil
+        local hit=target and e.hitUntil and now<e.hitUntil
+        local active=target and cue and now<cue.finish
+        if active then
+            local wind=cue.caption=="Windup"
+            color=wind and Color3.fromRGB(255,205,109) or Color3.fromRGB(255,130,121)
+            e.text.Text=e.text.Text.."\n"..cue.caption..(wind and string.format("  %.1fs",cue.finish-now) or "")
+        end
+        e.highlight.FillColor=hit and Color3.fromRGB(255,168,163) or color
+        e.highlight.FillTransparency=hit and (.72+.28*(1-(e.hitUntil-now)/.32)) or
+            (active and (.93-.22*(now-cue.start)/(cue.finish-cue.start)) or 1)
+        return color
+    end
     local function observeRoot(root)
+        if streaming.root~=root then
+            streaming.cues={}
+            streaming.prime(nil)
+            for _,entry in pairs(entries) do entry.watchHP=nil;entry.hitUntil=nil end
+        end
+        local now=os.clock()
+        if streaming.root~=root or now>=(streaming.nextPrime or 0) then
+            streaming.nextPrime=now+.35
+            streaming.prime(root)
+        end
+        for key,cue in pairs(streaming.cues) do
+            if not key.Parent or os.clock()>=cue.finish then streaming.cues[key]=nil end
+        end
         if streaming.root==root then return end
         if streaming.root and mobState.observed==streaming.root then
             mobState.observed=streaming.previous
@@ -5500,7 +5619,7 @@ startup.stage="Initializing visuals"
         end
         if previousZoom then pcall(function() player.CameraMaxZoomDistance=previousZoom end);previousZoom=nil end
         observeRoot(nil)
-        target=nil;previousSubject=nil;previousType=nil;activeCamera=nil
+        target=nil;previousSubject=nil;previousType=nil;activeCamera=nil;aurora.view()
         spectateStatus.Text=reason or (spectateEnabled and "Click a player in the leaderboard." or "Spectate: off")
     end
     local function rowTarget(row)
@@ -5538,7 +5657,7 @@ startup.stage="Initializing visuals"
             pcall(function() player.CameraMaxZoomDistance=math.max(previousZoom,100) end)
         end
         observeRoot(nil)
-        target=p;activeCamera=camera
+        target=p;activeCamera=camera;aurora.view(p,playerNames and playerNames.of(p))
         requestSpectateArea(p)
         camera.CameraType=Enum.CameraType.Custom;camera.CameraSubject=h
         spectateStatus.Text="Spectating: "..(playerNames and playerNames.of(p) or p.DisplayName)
@@ -5733,6 +5852,7 @@ startup.stage="Initializing visuals"
             e.text.Text=title..healthText..distanceText
         end
         local color=overrideColor or st.color
+        if category=="Mob" and (target or e.highlight.FillTransparency~=1) then color=streaming.feedback(key,e,health,color) end
         local _,lineBreaks=e.text.Text:gsub("\n","")
         e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,(lineBreaks+1)*(st.size+5)))
         e.text.TextColor3=color;e.text.TextSize=st.size;e.highlight.OutlineColor=color;e.highlight.Enabled=st.outline
@@ -7053,10 +7173,14 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.94] Startup complete. Right Shift toggles menu.")
+aurora.reveal()
+connect(panel:GetPropertyChangedSignal("Visible"),function()
+    if panel.Visible then aurora.reveal() end
+end)
+print("[Rin Hub V6.95] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.94 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.95 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7077,7 +7201,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.94] Starting...")
+print("[Rin Hub V6.95] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
