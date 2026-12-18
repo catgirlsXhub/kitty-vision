@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.00 | Combat and Gathering | authorized testing use only
--- V7.00: Nerius Phase 2 sword waves, delayed spin band and lunge.
+-- Rin Hub V7.01 | Combat and Gathering | authorized testing use only
+-- V7.01: armed pulse safe zone, inward healing rings, Tempest clip-synchronized followups.
 -- V6.99: Predict Indolent Whirl from fresh positions and verify moving contacts.
 -- V6.98: Nerius pursuing branches, Trample sequence and both slam shockwaves.
 -- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
@@ -152,7 +152,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.00",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.01",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2591,7 +2591,7 @@ local function bossStrikePose(e, pose, height)
         e.bossRootHeight=hip+part.Size.Y*.5
     end
     local rootHeight=e.bossRootHeight
-    if not rootHeight and e.bossData and e.bossData.id=="TheIndolentTreent" then
+    if not rootHeight and e.bossData and (e.bossData.id=="TheIndolentTreent" or e.tempestSequence) then
         local h=mobState.handleOf(e.handle) or e.handle
         local size=h:GetAttribute("Size")
         if typeof(size)=="Vector3" and size.Y>0 then rootHeight=hip+math.clamp(size.Y*.5,.5,12) end
@@ -2699,7 +2699,7 @@ function sprintState.leapContact(e,root,now)
     return nil
 end
 local function geometry(e, useRaw)
-    if (e.phaseTwo and not e.neriusLunge) or e.growth or e.pulseRing then return nil end -- native FX already show these
+    if (e.phaseTwo and not e.neriusLunge) or e.growth or e.pulseRing or e.lifeRing then return nil end -- native FX already show these
     if e.trampleEstimate then
         local pose=flatPose(rawPose(e.handle))
         if not pose then return nil end
@@ -2899,9 +2899,10 @@ local function threatened(e,root,action)
     if e.phaseTwo then return sprintState.phaseContact(e,root,os.clock())~=nil end
     if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
     if e.growth then return not e.cancelled and e.reachable and e.character==player.Character end
+    if e.lifeRing then return not e.cancelled and e.lifeRing.approaching end
     if e.pulseRing then
         local r=e.pulseRing
-        if not r.pulse and not r.approaching then return false end
+        if e.cancelled or not r.approaching then return false end
         local delta=root.Position-r.center
         local distance=Vector3.new(delta.X,0,delta.Z).Magnitude
         local serverNow=workspace:GetServerTimeNow()
@@ -3134,7 +3135,8 @@ local function clearFor(handle,keepUnresolvedSequence)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
         if e.phaseTwo and (keepUnresolvedSequence or (not e.phaseTwo.estimate and e.phaseTwo.kind=="wave")) then return false end
-        if e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
+        if e.growth or e.lifeRing or e.pulseRing then return false end
+        if keepUnresolvedSequence and e.tempestSequence then return false end
         if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+e.duration then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
         return true
@@ -3251,7 +3253,7 @@ local function queue(e)
     if e.need and e.deathblowBoss==nil then
         e.deathblowBoss=feintState.isBoss(e.handle,e.bossData or e.mobData)
     end
-    addPreview(e)
+    if not table.find(previews,e) then addPreview(e) end
     if not canQueue(e) then return end
     if #pending>=64 then table.remove(pending,1) end
     table.insert(pending,e)
@@ -3259,7 +3261,7 @@ end
 startup.stage="Initializing boss guidance"
 -- Nerius: separate manual hazard guidance. No blind defense or auto-jump for
 -- server mechanics whose collision rules are absent from the client export.
-local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
+local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
 ;(function(g)
     local card=new("Frame",gui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,86),Size=UDim2.fromOffset(320,66),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Visible=false,ZIndex=60})
     round(card,12);local rim=stroke(card,COLORS.accentStroke);rim.Thickness=1.5
@@ -3274,7 +3276,12 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
     local function inEncounter()
         return player:GetAttribute("BossFight")=="NeriusTheEvilTreant" and getRoot()~=nil
     end
+    local lifeCurve=loadModule(shared,"LifeRings")
     local function reset()
+        if g.tempest then for _,e in ipairs(g.tempest.entries) do e.cancelled=true end;g.tempest=nil end
+        for _,r in ipairs(g.lifeRings) do if r.entry then r.entry.cancelled=true end end
+        for _,r in ipairs(g.rings) do if r.entry then r.entry.cancelled=true end end
+        table.clear(g.lifeRings)
         for _,e in pairs(g.branches) do e.cancelled=true end
         table.clear(g.branches)
         table.clear(g.rings);g.vine=nil;g.alertUntil=0;g.priority=0;card.Visible=false
@@ -3299,7 +3306,7 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         SwordSkewer={"DODGE / MOVE AWAY","Unparryable grab - evade before impale"},
         BlightBrand={"MOVE TO CLEAR GROUND","Purple veins cannot be parried"},
         SwordTempest={"PARRY THE SEQUENCE","Consecutive strikes; dodge fallback"},
-        HeartbeatPulse={"PARRY EACH PULSE","Three expanding rings; dodge fallback"},
+        HeartbeatPulse={"PULSE","Stay inside the unarmed inner zone or parry on contact"},
         TwoHandSlam={"SLAM THEN SHOCKWAVE","Watch the impact and the ring"},
         SwordWhirl={"SWORD WHIRL","Tracking each incoming wave"},
         SwordSpin={"SPIN THEN DETONATION","The outer ring hits separately"},
@@ -3468,6 +3475,178 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
             end
         end
     end
+    -- Reuse the game's native inward-ring curve, including its rising funnel.
+    function g.lifeEvent(handle,center,starts,outer,speed,throat,zone,rise,_,lean)
+        if not lifeCurve or typeof(center)~="Vector3" or not positive(outer) or not positive(speed) or not positive(throat) or not positive(zone) or not positive(rise) or type(starts)~="number" then return end
+        if outer>500 or speed>500 or rise>100 or zone>150 or throat>150 then return end
+        local _,mob=attackOf(handle,"LifeforceStalks")
+        local phase=mob and mob.boss and mob.boss.finalPhase
+        local a
+        for _,v in pairs(phase and phase.attacks or {}) do if type(v)=="table" and v.id=="LifeforceStalks" then a=v;break end end
+        if not a or not a.lifeRings then return end
+        for _,r in ipairs(g.lifeRings) do if r.handle==handle and math.abs(r.starts-starts)<.015 and (r.center-center).Magnitude<.25 then return end end
+        if typeof(lean)~="Vector3" then
+            local model=mobState.resolve(handle)
+            local heart=model and model:FindFirstChild("Torso_Heart",true)
+            if heart and heart:IsA("BasePart") then
+                rise=math.clamp(heart.Position.Y-center.Y,12,80)
+                lean=Vector3.new(heart.Position.X-center.X,0,heart.Position.Z-center.Z)
+            else lean=Vector3.zero end
+        end
+        local curve={throat=throat,zone=zone}
+        local length=lifeCurve.length(curve,outer,rise)
+        if not positive(length) or length/speed>30 then return end
+        if #g.lifeRings>=32 then local old=table.remove(g.lifeRings,1);if old.entry then old.entry.cancelled=true end end
+        table.insert(g.lifeRings,{handle=handle,center=center,starts=starts,outer=outer,speed=speed,curve=curve,rise=rise,lean=lean,
+            length=length,band=a.lifeRings.band,thick=a.lifeRings.thick,attack=a,mob=mob})
+    end
+    function g.lifeContact(r,root,now)
+        local velocity=root.AssemblyLinearVelocity
+        if velocity.Magnitude>90 then velocity=Vector3.zero end
+        local pad=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
+        local first=math.max(0,r.starts-now)
+        local last=math.min(.8,r.starts+r.length/r.speed-now)
+        if first>last then return nil end
+        -- The render ring rises and leans toward the heart. Check the actual
+        -- moving annulus, not a full circle or a guessed fixed inward speed.
+        local offset=first
+        while offset<=last+.00001 do
+            local radius,height=lifeCurve.at(r.curve,r.outer,r.rise,(now+offset-r.starts)*r.speed)
+            local center=r.center+r.lean*math.clamp(height/r.rise,0,1)
+            local q=root.Position+velocity*math.min(offset,.35)-center
+            if math.abs(math.sqrt(q.X*q.X+q.Z*q.Z)-radius)<=r.band*.5+pad
+                and math.abs(q.Y-height)<=r.thick*.5+root.Size.Y*.5+2.5 then return offset end
+            offset=offset+.01
+        end
+    end
+    function g.trackLife(root,now)
+        local best
+        for i=#g.lifeRings,1,-1 do
+            local r=g.lifeRings[i]
+            r.approaching=false
+            if not isNerius(r.handle) or now>r.starts+r.length/r.speed then
+                if r.entry then r.entry.cancelled=true end
+                table.remove(g.lifeRings,i)
+            elseif not (r.entry and (r.entry.attempt or r.entry.dispatched or r.entry.responded)) then
+                local eta=g.lifeContact(r,root,now)
+                if eta then
+                    r.approaching=true
+                    best=not best and eta or math.min(best,eta)
+                    if not r.entry then r.entry={handle=r.handle,attack=r.attack,bossData=r.mob,bossCircle=true,center=r.center,radius=r.outer,
+                        action="parry",name="LifeforceStalks ring",lifeRing=r,timestamped=true} end
+                    local e=r.entry;e.impact=os.clock()+eta;e.cancelled=false
+                    if not table.find(pending,e) and canQueue(e) then queue(e) end
+                elseif r.entry then r.entry.cancelled=true end
+            end
+        end
+        if best then g.alert("LIFE RING / PARRY",string.format("Inward ring arrival: %.2f s",best),.12,3) end
+    end
+    local function sameTempestHandle(t,handle)
+        if not t or typeof(handle)~="Instance" then return false end
+        if t.handle==handle then return true end
+        local model=mobState.resolve(handle)
+        return model~=nil and model==mobState.resolve(t.handle)
+    end
+    function g.tempestActive(handle)
+        local t=g.tempest
+        return sameTempestHandle(t,handle) and os.clock()<=t.start+13
+    end
+    function g.cancelTempest(handle)
+        local t=g.tempest
+        if not sameTempestHandle(t,handle) then return end
+        for _,e in ipairs(t.entries) do e.cancelled=true end
+        g.tempest=nil
+    end
+    function g.tempestSubstep(handle,id)
+        if not g.tempestActive(handle) then return false end
+        for _,step in ipairs(g.tempest.steps) do if step.clip==id then return true end end
+        return false
+    end
+    function g.startTempest(handle,a,mob,start)
+        g.cancelTempest(handle)
+        local t={handle=handle,start=start,steps=a.tempest.steps or {},entries={},seen={}}
+        g.tempest=t
+        local function strike(offset,radius,step,blow)
+            local attack=table.clone(a);attack.noAutoParry=false;attack.kind="melee"
+            local e={handle=handle,attack=attack,bossData=mob,action="parry",name="SwordTempest",impact=start+offset,
+                radius=radius,tempestRadial=radius~=nil,sequenceStart=start,tempestEstimate=true,tempestSequence=true,
+                step=step,blow=blow,swingIndex=#t.entries+1,swingCount=13,swingInterval=.35}
+            t.entries[#t.entries+1]=e
+            -- If the explicit circle arrived first, preserve its server warning.
+            for _,old in ipairs(previews) do
+                if radius and old.handle==handle and old.center and old.name==a.id and math.abs(old.impact-e.impact)<.25 then
+                    e.center=old.center;e.groundY=old.groundY;e.follow=old.follow;e.radius=old.radius;e.impact=old.impact;e.tempestEstimate=false;e.tempestRadial=false
+                    old.cancelled=true;break
+                end
+            end
+            queue(e)
+        end
+        local d=a.tempest
+        if d.crash and positive(d.crash.radius) then strike(d.crash.at,d.crash.radius) end
+        for i,step in ipairs(t.steps) do
+            for _,blow in ipairs(step.blows or {}) do
+                local radius=blow.land and step.leap and positive(step.leap.radius) or (blow.spin and d.spin and positive(d.spin.radius))
+                strike(step.at+blow.t,radius or nil,i,blow)
+            end
+        end
+        for i,e in ipairs(t.entries) do
+            e.swingCount=#t.entries
+            local prev,next=e.impact-(t.entries[i-1] and t.entries[i-1].impact or e.impact-1), (t.entries[i+1] and t.entries[i+1].impact or e.impact+1)-e.impact
+            e.swingInterval=math.max(.15,math.min(prev,next))
+        end
+    end
+    function g.tempestClip(handle,clip,options)
+        if not g.tempestActive(handle) or type(clip)~="string" then return end
+        options=type(options)=="table" and options or {}
+        if options.after or options.loop then return end
+        local t=g.tempest
+        local now=os.clock()
+        local index,dist
+        for i,step in ipairs(t.steps) do
+            local d=math.abs(now-(t.start+step.at))
+            if step.clip==clip and not t.seen[i] and d<1.25 and (not dist or d<dist) then index=i;dist=d end
+        end
+        if not index then return end
+        t.seen[index]=true
+        local step=t.steps[index]
+        for _,e in ipairs(t.entries) do
+            if e.step==index and e.tempestEstimate and not (e.cancelled or e.attempt or e.dispatched or e.responded) then
+                local target=(step.from or 0)+e.blow.t
+                local dt=math.max(0,target-(tonumber(options.from) or 0))
+                if type(options.knots)=="table" and #options.knots>0 then
+                    local last=options.knots[1]
+                    if type(last)=="table" and type(last.clip)=="number" and type(last.real)=="number" then
+                        dt=math.max(0,last.real+target-last.clip)
+                        for i=2,#options.knots do
+                            local k=options.knots[i]
+                            if type(k)~="table" or type(k.clip)~="number" or type(k.real)~="number" then break end
+                            if target<=k.clip and k.clip>last.clip then
+                                dt=last.real+math.clamp((target-last.clip)/(k.clip-last.clip),0,1)*(k.real-last.real);break
+                            end
+                            last=k;dt=last.real+target-last.clip
+                        end
+                    end
+                end
+                e.impact=now+math.clamp(dt,0,3)
+                if not table.find(pending,e) and canQueue(e) then queue(e) end
+            end
+        end
+    end
+    function g.tempestArea(entry)
+        if not g.tempestActive(entry.handle) then return false end
+        local best,gap
+        for _,e in ipairs(g.tempest.entries) do
+            local d=math.abs(e.impact-entry.impact)
+            if (e.tempestRadial or e.center) and d<.35 and (not gap or d<gap) then best=e;gap=d end
+        end
+        if not best then return false end
+        if not (best.attempt or best.dispatched or best.responded) then
+            best.center=entry.center;best.groundY=entry.groundY;best.follow=entry.follow;best.radius=entry.radius
+            best.impact=entry.impact;best.tempestRadial=false;best.tempestEstimate=false
+            if not table.find(pending,best) and canQueue(best) then queue(best) end
+        end
+        return true
+    end
     function g.event(kind,...)
         local handle=...
         if not isNerius(handle) then return end
@@ -3498,18 +3677,28 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         elseif kind=="VineSpinEnd" then
             if g.vine and g.vine.handle==handle then g.vine=nil end
         elseif kind=="NeriusRing" then
-            local _,center,starts,speed,reach,band,_,_,style=...
+            local _,center,starts,speed,reach,band,_,_,style,arm=...
             if type(style)=="string" and style~="pulse" and style~="slam" then return end
             if typeof(center)~="Vector3" or not positive(speed) or not positive(reach) or not positive(band) or type(starts)~="number" then return end
             for _,r in ipairs(g.rings) do
                 if r.handle==handle and math.abs(r.starts-starts)<.015 and (r.center-center).Magnitude<.25 then return end
             end
             if #g.rings>=32 then table.remove(g.rings,1) end
-            table.insert(g.rings,{handle=handle,center=center,starts=starts,speed=speed,reach=reach,band=band,pulse=style=="pulse"})
+            local pulse=style=="pulse"
+            local a=pulse and attackOf(handle,"HeartbeatPulse")
+            local arming=pulse and math.clamp(tonumber(arm) or (a and a.rings and a.rings.arm) or .5,0,3) or 0
+            table.insert(g.rings,{handle=handle,center=center,starts=starts,speed=speed,reach=reach,band=band,pulse=pulse,arm=arming})
         elseif kind=="BrandVeins" or kind=="RotTide" or kind=="RootSweep" then
             g.alert("WATCH THE GROUND","Moving hazard - use manual movement",2.5,2)
         elseif kind=="NeriusLifeRing" then
-            g.alert("WATCH THE LIFE RINGS","Follow safe gaps; do not blindly parry",2.5,2)
+            g.lifeEvent(...)
+        elseif kind=="NeriusLifeRingsEnd" then
+            for i=#g.lifeRings,1,-1 do
+                if g.lifeRings[i].handle==handle then
+                    if g.lifeRings[i].entry then g.lifeRings[i].entry.cancelled=true end
+                    table.remove(g.lifeRings,i)
+                end
+            end
         end
     end
     -- Use the same angular acceleration and radius-dependent bend as NeriusFXClient.
@@ -3604,6 +3793,8 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         local root=getRoot();if not root then reset();return end
         local now=workspace:GetServerTimeNow()
         trackGrowth(root,now)
+        g.trackLife(root,now)
+        if g.tempest and (not isNerius(g.tempest.handle) or os.clock()>g.tempest.start+13) then g.cancelTempest(g.tempest.handle) end
         local nextAt,nextPulse=nil,false
         for i=#g.rings,1,-1 do
             local r=g.rings[i]
@@ -3620,13 +3811,17 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
                     if closing>1 then
                         local eta=(horizontal.Magnitude-radius-r.band/2-1)/closing
                         local endEta=(horizontal.Magnitude-radius+r.band/2+1)/closing
-                        if eta<=.8 and endEta>=0 then
-                            if not nextAt or eta<nextAt then nextAt=eta;nextPulse=r.pulse end
-                            if eta>=-.035 or (not r.pulse and endEta>=0) then
+                        local armAt=r.starts+(r.arm or 0)-now
+                        -- Inside the inner safe zone, the band has already passed before it arms.
+                        local contact=math.max(0,eta,armAt)
+                        if contact<=.8 and endEta>=contact then
+                            if not nextAt or contact<nextAt then nextAt=contact;nextPulse=r.pulse end
+                            if eta>=-.035 or (not r.pulse and endEta>=0) or (r.pulse and endEta>=contact) then
                                 r.approaching=true
-                                local impact=os.clock()+math.max(0,eta,r.pulse and 0 or r.starts-now)
+                                local impact=os.clock()+contact
                                 if r.entry and not r.entry.attempt and not r.entry.dispatched and not r.entry.responded then
                                     r.entry.impact=impact
+                                    if not table.find(pending,r.entry) and canQueue(r.entry) then queue(r.entry) end
                                 elseif not r.entry then
                                     -- NeriusRing carries actual speed and origin for both slam types.
                                     local id=r.pulse and "HeartbeatPulse" or "TwoHandSlam"
@@ -3837,8 +4032,10 @@ connect(event.OnClientEvent,function(kind,...)
         end
         queue(e)
         return
-    elseif kind=="SpinCharge" or kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+    elseif kind=="SpinCharge" or kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="NeriusLifeRingsEnd" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
         neriusGuide.event(kind,...)
+    elseif kind=="NPCClip" then
+        neriusGuide.tempestClip(...)
     elseif kind=="LungeDash" then
         local handle,from,to,serverStart,duration=...
         if not neriusGuide.isNerius(handle) or typeof(from)~="Vector3" or typeof(to)~="Vector3" or type(serverStart)~="number" or not positive(duration) then return end
@@ -3922,6 +4119,8 @@ connect(event.OnClientEvent,function(kind,...)
         local isBoss=nato or mob and mob.boss~=nil or handle:GetAttribute("Boss")==true or (model and model:GetAttribute("Boss")==true)
         local key=mobState.handleOf(handle) or handle
         if model then key=mobState.handleOf(model) or key end
+        if neriusGuide.tempestSubstep(handle,id) then return end
+        if id~="SwordTempest" and type(id)=="string" and neriusGuide.tempestActive(handle) then neriusGuide.cancelTempest(handle) end
         lastTell[key]={attack=a,tell=tell,id=id,expires=os.clock()+math.max(4,windup+(tonumber(hold) or 0)+2)}
         -- An explicit AoE warning may have arrived before this telegraph.
         -- Keep matching live area entries and resolve their classification now.
@@ -3978,29 +4177,7 @@ connect(event.OnClientEvent,function(kind,...)
                 queue({handle=handle,attack=a,bossData=mob,action="dodge",name=id,impact=start,
                     radius=a.skewer.range,skewer=true,sequenceStart=start})
             elseif id=="SwordTempest" and a.tempest then
-                local function strike(offset,radius,radial)
-                    if type(offset)~="number" or offset<0 or offset>15 then return end
-                    local attack=table.clone(a);attack.noAutoParry=false;attack.kind="melee"
-                    local at=start+offset
-                    -- Explicit area warnings override approximate leap/spin entries.
-                    for _,old in ipairs(previews) do
-                        if old.handle==handle and old.center and old.name==id and math.abs(old.impact-at)<.25 then return end
-                    end
-                    queue({handle=handle,attack=attack,bossData=mob,action="parry",name=id,impact=at,
-                        radius=radius,tempestRadial=radial==true,sequenceStart=start,tempestEstimate=true})
-                end
-                local t=a.tempest
-                if t.crash and positive(t.crash.radius) then strike(t.crash.at,t.crash.radius,true) end
-                for _,step in ipairs(t.steps or {}) do
-                    if type(step.at)=="number" then
-                        for _,blow in ipairs(step.blows or {}) do
-                            if type(blow.t)=="number" then
-                                local radius=blow.land and step.leap and positive(step.leap.radius) or (blow.spin and t.spin and positive(t.spin.radius))
-                                strike(step.at+blow.t,radius,radius~=nil)
-                            end
-                        end
-                    end
-                end
+                neriusGuide.startTempest(handle,a,mob,start)
             end
             return
         end
@@ -4049,7 +4226,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bosses may launch an independent area warning and start another
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
-                if e.phaseTwo or e.ringProjectile or e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
+                if e.phaseTwo or e.ringProjectile or e.growth or e.lifeRing or e.pulseRing then return false end
                 if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
@@ -4151,12 +4328,6 @@ connect(event.OnClientEvent,function(kind,...)
             return
         end
         if a and (a.feint or a.id=="BlightBrand" or a.id=="HeartbeatPulse" or a.id=="SwordLunge" and a.kind=="lunge") then return end
-        if a and a.id=="SwordTempest" then
-            local at=receivedAt+math.max(0,duration)
-            -- An explicitly timed circle takes precedence over a predicted radial strike.
-            for i=#pending,1,-1 do local e=pending[i];if e.handle==handle and e.tempestEstimate and e.tempestRadial and not e.attempt and not e.dispatched and math.abs(e.impact-at)<.3 then table.remove(pending,i) end end
-            for i=#previews,1,-1 do local e=previews[i];if e.handle==handle and e.tempestEstimate and e.tempestRadial and not e.attempt and not e.dispatched and math.abs(e.impact-at)<.3 then removePreview(i) end end
-        end
         if a and (a.id=="Snore" or a.id=="LogRoll" or a.id=="Whirl") then
             for _,e in ipairs(previews) do
                 if e.special and e.name==a.id and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) then return end
@@ -4211,6 +4382,7 @@ connect(event.OnClientEvent,function(kind,...)
                 if ok then entry.groundY=y end
             end
             if entry.bossCircle and id=="Trample" and neriusGuide.matchStomp(entry) then return end
+            if entry.bossCircle and id=="SwordTempest" and neriusGuide.tempestArea(entry) then return end
             -- Ignore retransmissions of the same warning, but retain distinct hits.
             for _,old in ipairs(previews) do
                 if (old.bossCircle or old.mobData==mob) and old.handle==handle and old.name==id and old.center and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.045 and math.abs(old.radius-radius)<.1 then return end
@@ -4225,14 +4397,16 @@ connect(event.OnClientEvent,function(kind,...)
         -- Explicit Cancel, Feint and NPCSkid still clear the interrupted attack.
         local involvesLocal=ambiguous and character~=nil and (handle==character or other==character)
         if typeof(handle)=="Instance" then
-            local keep=involvesLocal and handle~=character
+            local keep=(involvesLocal and handle~=character) or ((ambiguous or kind=="NPCSkid") and neriusGuide.tempestActive(handle))
+            if not keep then neriusGuide.cancelTempest(handle) end
             clearFor(handle,keep)
             if not keep then
                 local model=mobState.resolve(handle);lastTell[(model and mobState.handleOf(model)) or handle]=nil
             end
         end
         if ambiguous and typeof(other)=="Instance" then
-            local keep=involvesLocal and other~=character
+            local keep=(involvesLocal and other~=character) or (ambiguous and neriusGuide.tempestActive(other))
+            if not keep then neriusGuide.cancelTempest(other) end
             clearFor(other,keep)
             if not keep then
                 local model=mobState.resolve(other);lastTell[(model and mobState.handleOf(model)) or other]=nil
@@ -4263,7 +4437,8 @@ connect(event.OnClientEvent,function(kind,...)
                             if deadline and receivedAt<deadline-.035 then deadline=nil end
                         end
                         -- Feedback from the slam itself must not consume its traveling wave.
-                        if (e.growth or (e.pulseRing and not e.pulseRing.pulse)) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if (e.growth or e.lifeRing or e.pulseRing) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
                             if e.swingCount and e.swingCount>1 then
@@ -4330,7 +4505,7 @@ connect(Run.Heartbeat,function(dt)
     end
     for i=#previews,1,-1 do
         local e=previews[i]
-        if sprintState.friendlyNPC(e.handle) or ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or now>e.impact+(e.duration or 0)+.1 or (e.handle and not e.handle.Parent) then removePreview(i)
+        if e.cancelled or sprintState.friendlyNPC(e.handle) or ((e.neriusLunge or e.bossCircle or (e.bossData and e.bossData.id=="NeriusTheEvilTreant")) and not neriusGuide.isNerius(e.handle)) or now>e.impact+(e.duration or 0)+.1 or (e.handle and not e.handle.Parent) then removePreview(i)
         else
             -- A failed cosmetic update must not interrupt the defensive scheduler.
             local ok,err=pcall(function() lockCharge(e);renderPreview(e,root) end)
@@ -7652,10 +7827,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.00] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.01] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.00 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.01 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7676,7 +7851,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.00] Starting...")
+print("[Rin Hub V7.01] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
