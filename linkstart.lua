@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.97 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.98 | Combat and Gathering | authorized testing use only
+-- V6.98: Nerius pursuing branches, Trample sequence and both slam shockwaves.
 -- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
 -- V6.96: Redesign Life Skills, Experimental and Config.
 -- V6.95: Spectator animation priority and combat cues, Aurora interface.
@@ -149,7 +150,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V6.97",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V6.98",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2696,7 +2697,14 @@ function sprintState.leapContact(e,root,now)
     return nil
 end
 local function geometry(e, useRaw)
-    if e.pulseRing then return nil end -- native ring FX is the visual reference
+    if e.growth or e.pulseRing then return nil end -- native FX already show these
+    if e.trampleEstimate then
+        local pose=flatPose(rawPose(e.handle))
+        if not pose then return nil end
+        local base=bossStrikePose(e,pose,12)
+        if not base then return nil end
+        return "cylinder",base*CFrame.new(e.follow),Vector3.new(2*e.radius,12,2*e.radius)
+    end
     if e.natoRadial then
         local pose=flatPose(rawPose(e.handle))
         if not pose then return nil end
@@ -2837,8 +2845,10 @@ local function facingForParry(e,root)
 end
 local function threatened(e,root,action)
     if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
+    if e.growth then return not e.cancelled and e.reachable and e.character==player.Character end
     if e.pulseRing then
         local r=e.pulseRing
+        if not r.pulse and not r.approaching then return false end
         local delta=root.Position-r.center
         local distance=Vector3.new(delta.X,0,delta.Z).Magnitude
         local serverNow=workspace:GetServerTimeNow()
@@ -3086,6 +3096,7 @@ local function clearFor(handle,keepUnresolvedSequence)
     local function same(e)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
+        if e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
         if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+.015 then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
         return true
@@ -3099,7 +3110,7 @@ local function weaponAway()
     return not c or c:GetAttribute("Sheathed")==true or typeof(player:GetAttribute("WeaponId"))~="string"
 end
 local function canQueue(e)
-    if e.name=="BlightBrand" or (e.attack and e.attack.id=="BlightBrand") then return false end
+    if e.cancelled or e.name=="BlightBrand" or (e.attack and e.attack.id=="BlightBrand") then return false end
     if sprintState.friendlyNPC(e.handle) then return false end
     if sprintState.fightActive and sprintState.fightActive() and not e.other and e.handle
         and (e.center or e.action=="manual") then return true end
@@ -3210,7 +3221,7 @@ end
 startup.stage="Initializing boss guidance"
 -- Nerius: separate manual hazard guidance. No blind defense or auto-jump for
 -- server mechanics whose collision rules are absent from the client export.
-local neriusGuide={rings={},alertUntil=0,priority=0}
+local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
 ;(function(g)
     local card=new("Frame",gui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,86),Size=UDim2.fromOffset(320,66),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Visible=false,ZIndex=60})
     round(card,12);local rim=stroke(card,COLORS.accentStroke);rim.Thickness=1.5
@@ -3226,6 +3237,8 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
         return player:GetAttribute("BossFight")=="NeriusTheEvilTreant" and getRoot()~=nil
     end
     local function reset()
+        for _,e in pairs(g.branches) do e.cancelled=true end
+        table.clear(g.branches)
         table.clear(g.rings);g.vine=nil;g.alertUntil=0;g.priority=0;card.Visible=false
     end
     local function isNerius(handle)
@@ -3253,8 +3266,9 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
         SwordWhirl={"WATCH THE WAVES","Reposition around the poison waves"},
         SwordSpin={"SPIN THEN DETONATION","Move away from the follow-up band"},
         Ensnare={"DODGE / KEEP MOVING","Vines cannot be parried"},
-        HeartwoodGrowth={"KEEP MOVING","Chasing ground hazard"},
-        RoofClimb={"WATCH THE FLOOR","Avoid roof attacks and landing zone"},
+        HeartwoodGrowth={"TRACKING ROOT","Parry on contact if targeted"},
+        Trample={"THREE STOMPS","Alternating feet / separate impacts"},
+        RoofClimb={"WATCH THE FLOOR","Watch for the landing shockwave"},
         VineSpin={"ROTATING VINES","Face freely; prepare repeated parries"},
         VineWalls={"WATCH THE WALLS","Stay in open space"},
         LifeforceStalks={"HANDLE THE STALKS","Boss can heal"},
@@ -3264,10 +3278,97 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
         local h=hints[id]
         if h then g.alert(h[1],h[2],math.clamp(windup+1,1.2,4),2) end
     end
+    -- A GrowthStart may contain several branches. Only the one chasing this
+    -- character should trigger defense. GrowthEnd uses the original array index.
+    local function growthEvent(kind,handle,branches,starts,speed,chase)
+        if kind=="GrowthEnd" then
+            local e=g.branches[branches]
+            if e and e.handle==handle then e.cancelled=true;g.branches[branches]=nil end
+            return
+        end
+        local a,mob=attackOf(handle,"HeartwoodGrowth")
+        if not (a and a.growth and type(branches)=="table" and positive(speed) and positive(chase)) then return end
+        local now=workspace:GetServerTimeNow()
+        if type(starts)~="number" then starts=now end
+        if starts+chase<now or starts>now+5 then return end
+        for i,v in pairs(branches) do
+            if type(v)=="table" and v.character==player.Character and typeof(v.from)=="Vector3" then
+                local old=g.branches[i]
+                if not old or old.handle~=handle or old.starts~=starts then
+                    if old then old.cancelled=true end
+                    local e={handle=handle,attack=a,bossData=mob,bossCircle=true,action="parry",name=a.id,
+                        growth=true,character=v.character,center=v.from,starts=starts,updated=starts,
+                        speed=speed,radius=positive(a.growth.reach) or 3.5,ends=starts+chase,timestamped=true}
+                    g.branches[i]=e
+                end
+            end
+        end
+    end
+    local function trackGrowth(root,now)
+        for i,e in pairs(g.branches) do
+            if e.character~=player.Character or not isNerius(e.handle) or now>e.ends+.035 then
+                e.cancelled=true;g.branches[i]=nil
+            elseif not (e.attempt or e.dispatched or e.responded or e.reached) then
+                -- Follow the FX pursuit in 3D, including the time spent in transit.
+                local diff=root.Position-e.center
+                local gap=math.max(0,diff.Magnitude-e.radius)
+                local advance=math.min(gap,e.speed*math.max(0,now-e.updated))
+                if advance>0 then e.center=e.center+diff.Unit*advance end
+                e.updated=math.max(e.updated,now)
+                local delta=root.Position-e.center
+                local radial=delta.Magnitude>.01 and root.AssemblyLinearVelocity:Dot(delta.Unit) or 0
+                local remaining=gap-advance
+                if remaining<=.001 and now>=e.starts then e.reached=true end
+                local closing=e.speed-radial
+                local eta=math.max(0,e.starts-now)+(remaining<=.001 and 0 or (closing>0 and remaining/closing or math.huge))
+                e.reachable=eta<=.65 and now+eta<=e.ends+.035
+                e.impact=os.clock()+(e.reachable and eta or math.max(0,e.ends-now))
+                if e.reachable and not e.queued and canQueue(e) then
+                    e.queued=true;queue(e)
+                end
+            end
+        end
+    end
+    -- Anchor all three alternating footfalls to the actual windup. Explicit
+    -- circle warnings replace only the matching footfall, in either event order.
+    function g.trample(handle,a,mob,start)
+        local cf=flatPose(rawPose(handle))
+        if not cf or type(a.blows)~="table" then return end
+        for i,blow in ipairs(a.blows) do
+            local at=start+blow.t
+            local found=false
+            for _,old in ipairs(previews) do
+                if old.handle==handle and old.name=="Trample" and math.abs(old.impact-at)<.29 then
+                    old.swingCount=#a.blows;old.swingInterval=.65;old.swingIndex=i
+                    found=true;break
+                end
+            end
+            if not found then
+                local offset=Vector3.new(-blow.left,0,-blow.ahead)
+                queue({handle=handle,attack=a,bossData=mob,bossCircle=true,action="parry",name=a.id,
+                    center=cf*offset,follow=offset,radius=blow.r,impact=at,trampleEstimate=true,
+                    swingIndex=i,swingCount=#a.blows,swingInterval=.65})
+            end
+        end
+    end
+    function g.matchStomp(entry)
+        for _,e in ipairs(previews) do
+            if e.handle==entry.handle and e.name=="Trample" and e.swingIndex and math.abs(e.impact-entry.impact)<.29 then
+                if e.trampleEstimate and not (e.attempt or e.dispatched or e.responded) then
+                    e.center=entry.center;e.follow=entry.follow;e.radius=entry.radius
+                    e.groundY=entry.groundY;e.impact=entry.impact;e.trampleEstimate=nil
+                end
+                return true
+            end
+        end
+        return false
+    end
     function g.event(kind,...)
         local handle=...
         if not isNerius(handle) then return end
-        if kind=="VineSpin" then
+        if kind=="GrowthStart" or kind=="GrowthEnd" then
+            growthEvent(kind,...)
+        elseif kind=="VineSpin" then
             -- Match the exported FX event: handle, center, initial angle,
             -- server start, vine parameters, length, rotation direction.
             local _,center,angle,starts,v,length,direction=...
@@ -3280,6 +3381,7 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
             if g.vine and g.vine.handle==handle then g.vine=nil end
         elseif kind=="NeriusRing" then
             local _,center,starts,speed,reach,band,_,_,style=...
+            if type(style)=="string" and style~="pulse" and style~="slam" then return end
             if typeof(center)~="Vector3" or not positive(speed) or not positive(reach) or not positive(band) or type(starts)~="number" then return end
             for _,r in ipairs(g.rings) do
                 if r.handle==handle and math.abs(r.starts-starts)<.015 and (r.center-center).Magnitude<.25 then return end
@@ -3383,10 +3485,12 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
         if not inEncounter() or not (autoParry or autoDodge) then reset();return end
         local root=getRoot();if not root then reset();return end
         local now=workspace:GetServerTimeNow()
+        trackGrowth(root,now)
         local nextAt,nextPulse=nil,false
         for i=#g.rings,1,-1 do
             local r=g.rings[i]
             local radius=(now-r.starts)*r.speed
+            r.approaching=false
             if not r.handle.Parent or r.handle:GetAttribute("Dead")==true or radius>r.reach+r.band then table.remove(g.rings,i)
             else
                 local delta=root.Position-r.center
@@ -3400,15 +3504,23 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
                         local endEta=(horizontal.Magnitude-radius+r.band/2+1)/closing
                         if eta<=.8 and endEta>=0 then
                             if not nextAt or eta<nextAt then nextAt=eta;nextPulse=r.pulse end
-                            if r.pulse and eta>=-.035 then
-                                local impact=os.clock()+math.max(0,eta)
+                            if eta>=-.035 or (not r.pulse and endEta>=0) then
+                                r.approaching=true
+                                local impact=os.clock()+math.max(0,eta,r.pulse and 0 or r.starts-now)
                                 if r.entry and not r.entry.attempt and not r.entry.dispatched and not r.entry.responded then
                                     r.entry.impact=impact
                                 elseif not r.entry then
-                                    local a,mob=attackOf(r.handle,"HeartbeatPulse")
+                                    -- NeriusRing carries actual speed and origin for both slam types.
+                                    local id=r.pulse and "HeartbeatPulse" or "TwoHandSlam"
+                                    if not r.pulse then
+                                        local roof=attackOf(r.handle,"RoofClimb")
+                                        local drop=roof and roof.roof and roof.roof.drop
+                                        if drop and drop.rings and drop.rings.speed==r.speed then id="RoofClimb" end
+                                    end
+                                    local a,mob=attackOf(r.handle,id)
                                     if a and mob then
                                         local e={handle=r.handle,attack=a,bossData=mob,bossCircle=true,center=r.center,radius=r.reach,
-                                            action="parry",name="HeartbeatPulse",impact=impact,pulseRing=r,timestamped=true}
+                                            action="parry",name=r.pulse and id or (id.." wave"),impact=impact,pulseRing=r,timestamped=true}
                                         if canQueue(e) then r.entry=e;queue(e) end
                                     end
                                 end
@@ -3422,7 +3534,7 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
             if nextPulse then
                 g.alert("PULSE / PARRY",string.format("Ring arrival: %.2f s / dodge fallback",math.max(0,nextAt)),.12,3)
             else
-                g.alert(nextAt<=.22 and "JUMP NOW" or "SHOCKWAVE APPROACHING",string.format("Ring arrival: %.2f s  /  manual jump",math.max(0,nextAt)),.12,3)
+                g.alert(autoParry and "SHOCKWAVE / PARRY" or "SHOCKWAVE",string.format("Ring arrival: %.2f s",math.max(0,nextAt)),.12,3)
             end
         elseif os.clock()>g.alertUntil then card.Visible=false;g.priority=0 end
     end)
@@ -3551,7 +3663,7 @@ connect(event.OnClientEvent,function(kind,...)
         end
         queue(e)
         return
-    elseif kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+    elseif kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
         neriusGuide.event(kind,...)
     elseif kind=="LungeDash" then
         local handle,from,to,serverStart,duration=...
@@ -3664,6 +3776,9 @@ connect(event.OnClientEvent,function(kind,...)
                 end
             end
         end
+        if mob and mob.id=="NeriusTheEvilTreant" and a and id=="Trample" then
+            neriusGuide.trample(handle,a,mob,os.clock()+math.max(0,windup+(tonumber(hold) or 0)))
+        end
         if mob and mob.id=="TheIndolentTreent" and a and id=="Whirl" and a.whirl then
             local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
             local existing=false
@@ -3761,7 +3876,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bosses may launch an independent area warning and start another
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
-                if e.ringProjectile then return false end
+                if e.ringProjectile or e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
                 if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
@@ -3918,6 +4033,7 @@ connect(event.OnClientEvent,function(kind,...)
                 end)
                 if ok then entry.groundY=y end
             end
+            if entry.bossCircle and id=="Trample" and neriusGuide.matchStomp(entry) then return end
             -- Ignore retransmissions of the same warning, but retain distinct hits.
             for _,old in ipairs(previews) do
                 if (old.bossCircle or old.mobData==mob) and old.handle==handle and old.name==id and old.center and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.045 and math.abs(old.radius-radius)<.1 then return end
@@ -3965,6 +4081,8 @@ connect(event.OnClientEvent,function(kind,...)
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
                         -- An older hit from this mob cannot consume a future Whirl.
                         if e.special=="whirl" and (not e.attempt or receivedAt<deadline-.035) then deadline=nil end
+                        -- Feedback from the slam itself must not consume its traveling wave.
+                        if (e.growth or (e.pulseRing and not e.pulseRing.pulse)) and not (e.attempt or e.dispatched) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
                             if e.swingCount and e.swingCount>1 then
@@ -7345,10 +7463,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V6.97] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.98] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.97 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.98 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7369,7 +7487,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.97] Starting...")
+print("[Rin Hub V6.98] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
