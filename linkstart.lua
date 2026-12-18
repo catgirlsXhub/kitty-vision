@@ -3,8 +3,9 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.04 | Combat and Gathering | authorized testing use only
--- V7.04: release confirmed native tap guard between Tempest Frenzy hits; cooldown-safe rearm.
+-- Rin Hub V7.05 | Combat and Gathering | authorized testing use only
+-- V7.05: Ensnare target-specific server-timed vine dodge.
+-- V7.04: confirmed native tap guard release between Tempest Frenzy hits.
 -- V7.03: first Tempest hop-spin and sprout platform defense.
 -- V7.02: Tempest finale independent clip/area tracking and radial defense.
 -- V7.01: armed pulses, inward healing rings, clip-synchronized followups.
@@ -155,7 +156,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.04",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.05",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2708,7 +2709,7 @@ function sprintState.leapContact(e,root,now)
     return nil
 end
 local function geometry(e, useRaw)
-    if (e.phaseTwo and not e.neriusLunge) or e.growth or e.pulseRing or e.lifeRing then return nil end -- native FX already show these
+    if (e.phaseTwo and not e.neriusLunge) or e.growth or e.ensnare or e.pulseRing or e.lifeRing then return nil end -- native FX already show these
     if e.trampleEstimate then
         local pose=flatPose(rawPose(e.handle))
         if not pose then return nil end
@@ -2939,6 +2940,10 @@ local function threatened(e,root,action)
     if e.phaseTwo then return sprintState.phaseContact(e,root,os.clock())~=nil end
     if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
     if e.growth then return not e.cancelled and e.reachable and e.character==player.Character end
+    if e.ensnare then
+        -- The native vine follows its assigned character for the full travel.
+        return not e.cancelled and e.character==player.Character and os.clock()<=e.impact+.035
+    end
     if e.lifeRing then return not e.cancelled and e.lifeRing.approaching end
     if e.pulseRing then
         local r=e.pulseRing
@@ -3220,7 +3225,7 @@ local function clearFor(handle,keepUnresolvedSequence)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
         if e.phaseTwo and (keepUnresolvedSequence or (not e.phaseTwo.estimate and e.phaseTwo.kind=="wave")) then return false end
-        if e.growth or e.lifeRing or e.pulseRing then return false end
+        if e.growth or e.ensnare or e.lifeRing or e.pulseRing then return false end
         if keepUnresolvedSequence and e.tempestSequence then return false end
         if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+e.duration then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
@@ -3353,7 +3358,7 @@ end
 startup.stage="Initializing boss guidance"
 -- Nerius: separate manual hazard guidance. No blind defense or auto-jump for
 -- server mechanics whose collision rules are absent from the client export.
-local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
+local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,priority=0}
 ;(function(g)
     local card=new("Frame",gui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,86),Size=UDim2.fromOffset(320,66),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Visible=false,ZIndex=60})
     round(card,12);local rim=stroke(card,COLORS.accentStroke);rim.Thickness=1.5
@@ -3380,6 +3385,8 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         table.clear(g.lifeRings)
         for _,e in pairs(g.branches) do e.cancelled=true end
         table.clear(g.branches)
+        for _,e in ipairs(g.snares) do e.cancelled=true end
+        table.clear(g.snares)
         table.clear(g.rings);g.vine=nil;g.alertUntil=0;g.priority=0;card.Visible=false
     end
     local function isNerius(handle)
@@ -3406,7 +3413,7 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         TwoHandSlam={"SLAM THEN SHOCKWAVE","Watch the impact and the ring"},
         SwordWhirl={"SWORD WHIRL","Tracking each incoming wave"},
         SwordSpin={"SPIN THEN DETONATION","The outer ring hits separately"},
-        Ensnare={"DODGE / KEEP MOVING","Vines cannot be parried"},
+        Ensnare={"DODGE / WATCH VINES","Dodge just before the chasing vine reaches you"},
         HeartwoodGrowth={"TRACKING ROOT","Parry on contact if targeted"},
         Trample={"THREE STOMPS","Alternating feet / separate impacts"},
         RoofClimb={"WATCH THE FLOOR","Watch for the landing shockwave"},
@@ -3469,6 +3476,56 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
                 end
             end
         end
+    end
+    -- Native EnsnareChase(handle, castId, serverStart, {vine,character,travel}).
+    -- Rise is decorative; the actual launch supplies target and arrival time.
+    function g.snareChase(handle,cast,starts,targets)
+        local a,mob=attackOf(handle,"Ensnare")
+        if not a or not a.ensnare or type(cast)~="number" or type(starts)~="number" or type(targets)~="table" then return end
+        local now=workspace:GetServerTimeNow()
+        if starts<now-3 or starts>now+4 then return end
+        for _,v in pairs(targets) do
+            if type(v)=="table" and v.character==player.Character and type(v.vine)=="number" and v.vine>=1 and v.vine<=32
+                and positive(v.travel) and v.travel<=3 then
+                local serverAt=starts+v.travel
+                if serverAt>=now-.035 then
+                    local found
+                    for _,e in ipairs(g.snares) do
+                        if e.handle==handle and e.cast==cast and math.abs(e.starts-starts)<.015 and e.vine==v.vine then found=e;break end
+                    end
+                    if not found then
+                        local e={handle=handle,attack=a,bossData=mob,bossCircle=true,action="dodge",name="Ensnare",
+                            ensnare=true,character=v.character,cast=cast,vine=v.vine,starts=starts,serverAt=serverAt,
+                            impact=os.clock()+serverAt-now,timestamped=true}
+                        if #g.snares>=32 then local old=table.remove(g.snares,1);old.cancelled=true end
+                        table.insert(g.snares,e)
+                        if canQueue(e) then queue(e) end
+                    elseif not (found.cancelled or found.attempt or found.dispatched or found.responded) and math.abs(found.serverAt-serverAt)>.005 then
+                        -- A corrected travel value for the same vine supersedes its previous clock.
+                        found.serverAt=serverAt;found.impact=os.clock()+serverAt-now
+                    end
+                end
+            end
+        end
+    end
+    function g.snareBound(character)
+        if character~=player.Character then return end
+        for _,e in ipairs(g.snares) do e.cancelled=true end
+    end
+    function g.trackSnare(now)
+        local best
+        for i=#g.snares,1,-1 do
+            local e=g.snares[i]
+            if e.character~=player.Character or not isNerius(e.handle) or now>e.serverAt+.35 then
+                e.cancelled=true;table.remove(g.snares,i)
+            elseif not (e.cancelled or e.attempt or e.dispatched or e.responded) and now<=e.serverAt+.035 then
+                e.impact=os.clock()+e.serverAt-now
+                if not table.find(pending,e) and canQueue(e) then queue(e) end
+                local eta=math.max(0,e.serverAt-now)
+                if not best or eta<best then best=eta end
+            end
+        end
+        if best then g.alert(autoDodge and "ENSNARE / DODGE" or "ENSNARE / MANUAL",string.format("Tracking vine arrival: %.2f s",best),.12,3) end
     end
     -- Anchor all three alternating footfalls to the actual windup. Explicit
     -- circle warnings replace only the matching footfall, in either event order.
@@ -3897,6 +3954,8 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
             end
         elseif kind=="GrowthStart" or kind=="GrowthEnd" then
             growthEvent(kind,...)
+        elseif kind=="EnsnareChase" then
+            g.snareChase(...)
         elseif kind=="VineSpin" then
             -- Match the exported FX event: handle, center, initial angle,
             -- server start, vine parameters, length, rotation direction.
@@ -4025,6 +4084,7 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         local root=getRoot();if not root then reset();return end
         local now=workspace:GetServerTimeNow()
         trackGrowth(root,now)
+        g.trackSnare(now)
         g.trackLife(root,now)
         if g.tempest and (not isNerius(g.tempest.handle) or os.clock()>g.tempest.start+13) then g.cancelTempest(g.tempest.handle,true) end
         if g.finale and (not isNerius(g.finale.handle) or os.clock()>g.finale.impact+.5) then g.finale.cancelled=true;g.finale=nil end
@@ -4278,8 +4338,10 @@ connect(event.OnClientEvent,function(kind,...)
         end
         queue(e)
         return
-    elseif kind=="SpinCharge" or kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="NeriusLifeRingsEnd" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+    elseif kind=="SpinCharge" or kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="NeriusLifeRingsEnd" or kind=="EnsnareChase" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
         neriusGuide.event(kind,...)
+    elseif kind=="Bound" then
+        neriusGuide.snareBound(...)
     elseif kind=="Sprout" or kind=="SproutSink" then
         neriusGuide.sproutEvent(kind,...)
     elseif kind=="NPCClip" then
@@ -4468,7 +4530,7 @@ connect(event.OnClientEvent,function(kind,...)
         end
         if not a or (a.kind~="melee" and a.kind~="charge") then
             -- Drop stale melee windups, while retaining explicit area warnings.
-            local function oldMelee(e) return not e.ringProjectile and not e.tempestFinale and not e.tempestLowSpin and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
+            local function oldMelee(e) return not e.ringProjectile and not e.ensnare and not e.tempestFinale and not e.tempestLowSpin and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
             for i=#pending,1,-1 do if oldMelee(pending[i]) then table.remove(pending,i) end end
             for i=#previews,1,-1 do if oldMelee(previews[i]) then removePreview(i) end end
             return
@@ -4477,7 +4539,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bosses may launch an independent area warning and start another
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
-                if e.phaseTwo or e.ringProjectile or e.growth or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin then return false end
+                if e.phaseTwo or e.ringProjectile or e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin then return false end
                 if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
@@ -4688,7 +4750,8 @@ connect(event.OnClientEvent,function(kind,...)
                             if deadline and receivedAt<deadline-.035 then deadline=nil end
                         end
                         -- Feedback from the slam itself must not consume its traveling wave.
-                        if (e.growth or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin or e.tempestFrenzy) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if (e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin or e.tempestFrenzy) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if e.ensnare and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.3) then deadline=nil end
                         if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
@@ -4699,7 +4762,7 @@ connect(event.OnClientEvent,function(kind,...)
                                 local early=math.min(.025,gap*.2)
                                 local late=math.min(.35,gap*.5)
                                 if receivedAt>=deadline-early and receivedAt<=deadline+late and d<delta then best=e;delta=d end
-                            elseif not sequenceActive or e.ringProjectile or e.center then
+                            elseif not sequenceActive or e.ringProjectile or e.ensnare or e.center then
                                 if d<delta and d<.7 then best=e;delta=d end
                             end
                         end
@@ -8084,10 +8147,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.04] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.05] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.04 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.05 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8108,7 +8171,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.04] Starting...")
+print("[Rin Hub V7.05] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
