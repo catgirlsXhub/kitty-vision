@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.93 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.94 | Combat and Gathering | authorized testing use only
+-- V6.94: Refresh streamed spectate areas and center ESP on the watched player.
 -- V6.93: Keep the Floor 3 guide active through stairs and the summit teleport.
 -- V6.92: Nato-specific circular attack classification, radial melee fallback and defense selection.
 -- V6.91: optional local quest-completion meow, explicit event or visible completion toast.
@@ -136,7 +137,7 @@ do
     local version=new("Frame",topBar,{Position=UDim2.fromOffset(558,19),Size=UDim2.fromOffset(114,40),BackgroundColor3=COLORS.black,BorderSizePixel=0})
     round(version,10);local rim=stroke(version,COLORS.accentStroke);rim.Transparency=.15
     label(version,"GILDED",0,2,114,15,9,true,COLORS.dim,Enum.TextXAlignment.Center)
-    label(version,"V6.93",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
+    label(version,"V6.94",0,16,114,20,12,true,COLORS.white,Enum.TextXAlignment.Center)
 end
 local hideBtn=new("TextButton",topBar,{Position=UDim2.fromOffset(686,20),Size=UDim2.fromOffset(36,38),BackgroundColor3=COLORS.surface,BorderSizePixel=0,Text="—",TextColor3=COLORS.text,TextSize=17,Font=Enum.Font.GothamMedium,AutoButtonColor=true})
 round(hideBtn,10);stroke(hideBtn)
@@ -156,7 +157,7 @@ do
     label(plate,"◆  GILDED ECLIPSE",12,8,148,19,10,true,COLORS.white)
     label(plate,"Rin Hub",12,28,148,27,19,true,COLORS.text)
     local rule=line(plate,12,61,148,1);rule.BackgroundTransparency=.35
-    label(plate,"PATCH 3.2  /  V6.93",12,68,148,20,10,false,COLORS.dim)
+    label(plate,"PATCH 3.2  /  V6.94",12,68,148,20,10,false,COLORS.dim)
 end
 local contentWrap=new("Frame",panel,{Position=UDim2.fromOffset(201,78),Size=UDim2.fromOffset(543,532),BackgroundTransparency=1})
 local function smallButton(parent,text,x,y,w,h,dropdown)
@@ -5444,7 +5445,7 @@ startup.stage="Initializing visuals"
     end
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    local spectateBtn=switch(page,"Click to spectate",6,558,474,"Click a leaderboard player again to return",46)
+    local spectateBtn=switch(page,"Click to spectate",6,558,474,"Watch a player and nearby mobs; click again to return",46)
     local spectateStatus=label(page,"Spectate: off",6,610,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
@@ -5452,18 +5453,36 @@ startup.stage="Initializing visuals"
     local hooks={}
     local previousZoom=nil
     local streaming={busy=false,next=0,last=nil,revision=0}
+    local function observeRoot(root)
+        if streaming.root==root then return end
+        if streaming.root and mobState.observed==streaming.root then
+            mobState.observed=streaming.previous
+        end
+        streaming.previous=nil
+        streaming.root=root
+        if root then
+            streaming.previous=mobState.observed
+            mobState.observed=root
+        end
+        streaming.revision=streaming.revision+1
+        streaming.last=nil;streaming.next=0;streaming.busy=false
+    end
     local function requestSpectateArea(p)
-        if unloaded or player:GetAttribute("BossFight")~=nil or not workspace.StreamingEnabled or streaming.busy or streaming.last~=nil or os.clock()<streaming.next then return end
+        if unloaded or target~=p or player:GetAttribute("BossFight")~=nil then return end
         local r=p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-        if not r then return end
-        local at=r.Position
-        if streaming.last and (streaming.last-at).Magnitude<70 and os.clock()<streaming.next+8 then return end
-        streaming.next=os.clock()+3;streaming.busy=true;streaming.last=at
+        observeRoot(r)
+        if not r or not workspace.StreamingEnabled or streaming.busy then return end
+        local at,now=r.Position,os.clock()
+        if now<streaming.next then return end
+        -- Refresh stationary views too. A stream request does not pin the map.
+        if streaming.last and (streaming.last-at).Magnitude<48 and now<streaming.refresh then return end
+        streaming.next=now+.85;streaming.refresh=now+3;streaming.last=at;streaming.busy=true
         local revision=streaming.revision
         task.spawn(function()
-            pcall(function() player:RequestStreamAroundAsync(at,3) end)
+            local ok=pcall(function() player:RequestStreamAroundAsync(at,2) end)
+            if revision~=streaming.revision or unloaded then return end
             streaming.busy=false
-            if revision~=streaming.revision then streaming.next=0 end
+            if not ok then streaming.last=nil;streaming.next=os.clock()+2 end
         end)
     end
     local function localHumanoid()
@@ -5480,7 +5499,7 @@ startup.stage="Initializing visuals"
             end
         end
         if previousZoom then pcall(function() player.CameraMaxZoomDistance=previousZoom end);previousZoom=nil end
-        streaming.revision=streaming.revision+1;streaming.last=nil;streaming.next=0
+        observeRoot(nil)
         target=nil;previousSubject=nil;previousType=nil;activeCamera=nil
         spectateStatus.Text=reason or (spectateEnabled and "Click a player in the leaderboard." or "Spectate: off")
     end
@@ -5518,7 +5537,7 @@ startup.stage="Initializing visuals"
             previousZoom=player.CameraMaxZoomDistance
             pcall(function() player.CameraMaxZoomDistance=math.max(previousZoom,100) end)
         end
-        streaming.revision=streaming.revision+1;streaming.last=nil;streaming.next=0
+        observeRoot(nil)
         target=p;activeCamera=camera
         requestSpectateArea(p)
         camera.CameraType=Enum.CameraType.Custom;camera.CameraSubject=h
@@ -5620,7 +5639,7 @@ startup.stage="Initializing visuals"
     end
     -- Distant labels use existing client position data, never force model streaming.
     local farEntries={}
-    local nextFarUpdate=0
+    local nextFarUpdate,farRevision=0,-1
     local farRange={Mob=rangeMax,NPC=rangeMax}
     local farLimit={Mob=48,NPC=32}
     local function removeFar(key)
@@ -5642,8 +5661,11 @@ startup.stage="Initializing visuals"
     local function escapeRichText(value)
         return (tostring(value):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
     end
+    local function espEnabled(category,key)
+        return settings[category].on or (target~=nil and (category=="Mob" or (category=="Player" and key==target)))
+    end
     local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
-        local st=settings[category];if not st.on or not model or not model.Parent then return end
+        local st=settings[category];if not espEnabled(category,key) or not model or not model.Parent then return end
         local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
         if not part then return end
         local distance=(part.Position-origin).Magnitude
@@ -5673,7 +5695,7 @@ startup.stage="Initializing visuals"
             end
         end
         e.bill.Adornee=part
-        local distanceText=st.studs and ("\n"..math.floor(distance+.5).." studs") or ""
+        local distanceText=st.studs and key~=target and ("\n"..math.floor(distance+.5).." studs") or ""
         local healthText=""
         local hasHealth=type(health)=="number" and health==health and health>=0 and health<math.huge
         local hasMax=type(maxHealth)=="number" and maxHealth>0 and maxHealth<math.huge
@@ -5719,10 +5741,11 @@ startup.stage="Initializing visuals"
         -- Remove duplicate or disabled markers immediately, even between distant refreshes.
         for key,e in pairs(farEntries) do
             local outside=(e.anchor.Position-Vector3.new(0,3,0)-origin).Magnitude>settings[e.category].maxDistance
-            if not settings[e.category].on or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) or outside then
+            if not espEnabled(e.category,key) or entries[key] or (e.category=="NPC" and nearNPCs[e.id]) or (e.category=="Mob" and (not key.Parent or key:GetAttribute("Dead")==true)) or outside then
                 removeFar(key)
             end
         end
+        if farRevision~=streaming.revision then clearFar();farRevision=streaming.revision end
         if now<nextFarUpdate then return end
         nextFarUpdate=now+.45
         local candidates={Mob={},NPC={}}
@@ -5733,11 +5756,11 @@ startup.stage="Initializing visuals"
             if distance>limit or distance~=distance then return end
             table.insert(candidates[category],{key=key,id=id,position=position,title=title,distance=distance})
         end
-        if settings.Mob.on then
+        if espEnabled("Mob") then
             for _,handle in ipairs(mobState.handles()) do
                 if handle.Parent and handle:IsA("CFrameValue") and handle:GetAttribute("Dead")~=true and not entries[handle] then
                     local id=handle:GetAttribute("MobId");local d=data[id]
-                    if type(id)=="string" then add(handle,"Mob",id,handle.Value.Position,(d and d.name) or id) end
+                    if type(id)=="string" then add(handle,"Mob",id,mobState.cframeOf(handle).Position,(d and d.name) or id) end
                 end
             end
         end
@@ -5793,13 +5816,14 @@ startup.stage="Initializing visuals"
         local now=os.clock();if now<nextUpdate then return end;nextUpdate=now+.15
         if pauseBossVisuals() then return end
         updateSpectate()
-        local c=player.Character;local root=c and c:FindFirstChild("HumanoidRootPart");if not root then espCleanup();return end
+        local root=target and streaming.root or (not target and player.Character and player.Character:FindFirstChild("HumanoidRootPart"))
+        if not root then espCleanup();return end
         local origin=root.Position;local seen={};local nearNPCs={}
-        if settings.Player.on then
+        if settings.Player.on or target then
             for _,p in ipairs(Players:GetPlayers()) do if p~=player and p.Character then
                 local h=p.Character:FindFirstChildOfClass("Humanoid")
                 local ally=isAlly(p)
-                if (not settings.Player.alliesOnly or ally) and (not h or h.Health>0) and not (playerNames and playerNames.unlisted(p)) then
+                if (p==target or (settings.Player.on and (not settings.Player.alliesOnly or ally))) and (not h or h.Health>0) and not (playerNames and playerNames.unlisted(p)) then
                     local level=p:GetAttribute("Level") or p.Character:GetAttribute("Level")
                     local display=p.DisplayName
                     local username=nil
@@ -5814,7 +5838,7 @@ startup.stage="Initializing visuals"
                 end
             end end
         end
-        if settings.Mob.on then
+        if espEnabled("Mob") then
             for _,handle in ipairs(mobState.handles()) do if handle.Parent and handle:GetAttribute("Dead")~=true then
                 local m=mobState.resolve(handle);local id=handle:GetAttribute("MobId");local d=data[id]
                 local title=(d and d.name) or tostring(id or (m and m.Name) or "Mob")
@@ -5826,7 +5850,7 @@ startup.stage="Initializing visuals"
                 draw(handle,m,"Mob",title,origin,seen,nil,nil,health,maxHealth)
             end end
         end
-        if settings.NPC.on or settings.Mob.on then
+        if settings.NPC.on or espEnabled("Mob") then
             local function addNPC(n)
                 if not n:IsA("Model") or not n:IsDescendantOf(workspace) or seen[n] then return end
                 if Players:GetPlayerFromCharacter(n) then return end
@@ -5836,8 +5860,8 @@ startup.stage="Initializing visuals"
                 local kind=n:GetAttribute("Fighter")
                 local d=npcData and type(id)=="string" and npcData[id]
                 local isFighter=kind~=nil
-                local category=isFighter and settings.Mob.on and "Mob" or "NPC"
-                if not settings[category].on then return end
+                local category=isFighter and espEnabled("Mob") and "Mob" or "NPC"
+                if not espEnabled(category,n) then return end
                 if not isFighter and (type(id)~="string" or id=="") then return end
                 local fd=isFighter and fighterData and fighterData.Kinds and fighterData.Kinds[kind]
                 local title=n:GetAttribute("DisplayName")
@@ -7029,10 +7053,10 @@ end)()
 startup.ready=true
 startup.stage="Ready"
 panel.Visible=true
-print("[Rin Hub V6.93] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.94] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.93 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.94 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7053,7 +7077,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.93] Starting...")
+print("[Rin Hub V6.94] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
