@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.07 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.08 | Combat and Gathering | authorized testing use only
+-- V7.08: Searchable Mob ESP selection, saved per profile.
 -- V7.07: Nerius Sword Lunge native Parry contributions and stable dash-contact prediction.
 -- V7.06: Preserve live Mob ESP in every boss arena; pause unrelated overlays only.
 -- V7.05: Ensnare target-specific server-timed vine dodge.
@@ -158,7 +159,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.07",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.08",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -6149,6 +6150,32 @@ startup.stage="Initializing visuals"
     end
     function filter.discover()
         local changed=resetFloor()
+        if category=="Mob" then
+            local function register(id,name,group)
+                if type(id)~="string" or id=="" or filter.known[id] then return end
+                filter.known[id]=name or id
+                filter.groups[id]=group
+                changed=true
+            end
+            for id,d in pairs(data) do
+                if type(d)=="table" and type(d.name)=="string" and (d.attacks or d.maxHealth) then
+                    register(id,d.name,d.miniboss and "Minibosses" or d.boss and "Bosses" or "Mobs")
+                end
+            end
+            for _,h in ipairs(mobState.handles()) do
+                register(h:GetAttribute("MobId"),h:GetAttribute("DisplayName"),h:GetAttribute("Miniboss") and "Minibosses" or h:GetAttribute("Boss") and "Bosses" or "Mobs")
+            end
+            local function fighter(n)
+                local kind=n:GetAttribute("Fighter")
+                if kind==nil or mobState.handleOf(n) then return end
+                local d=fighterData and fighterData.Kinds and fighterData.Kinds[kind]
+                register("fighter:"..tostring(kind),(d and d.name) or tostring(kind),"Fighters")
+            end
+            for _,n in ipairs(cs:GetTagged("NPC")) do fighter(n) end
+            local folder=workspace:FindFirstChild("Fighters")
+            if folder then for _,n in ipairs(folder:GetChildren()) do fighter(n) end end
+            return changed
+        end
         if not resourceData then return changed end
         -- Only nodes in the active floor's Workspace count; ignore stored templates.
         for _,node in ipairs(cs:GetTagged("GatherNode")) do
@@ -6188,7 +6215,13 @@ startup.stage="Initializing visuals"
         end
         table.clear(filter.rows)
         local ids={}
-        for id in pairs(filter.known) do ids[#ids+1]=id end
+        local query=filter.search and filter.search.Text:lower() or ""
+        for id,name in pairs(filter.known) do
+            if (not filter.group or filter.groups[id]==filter.group) and
+                (query=="" or name:lower():find(query,1,true) or id:lower():find(query,1,true)) then
+                ids[#ids+1]=id
+            end
+        end
         table.sort(ids,function(a,b)
             if filter.known[a]==filter.known[b] then return a<b end
             return filter.known[a]<filter.known[b]
@@ -6212,8 +6245,9 @@ startup.stage="Initializing visuals"
             local empty=label(filter.list,emptyText,10,8,420,44,11,false,COLORS.dim)
             empty.ZIndex=32
         end
-        filter.list.CanvasSize=UDim2.fromOffset(0,math.max(150,#ids*34+12))
-        filter.list.CanvasPosition=Vector2.new(0,math.min(scroll.Y,math.max(0,#ids*34+12-150)))
+        local height=filter.height or 150
+        filter.list.CanvasSize=UDim2.fromOffset(0,math.max(height,#ids*34+12))
+        filter.list.CanvasPosition=Vector2.new(0,math.min(scroll.Y,math.max(0,#ids*34+12-height)))
         filter.paint()
     end
     connect(filter.all.Activated,function() filter.default=true;table.clear(filter.overrides);filter.paint() end)
@@ -6231,7 +6265,39 @@ startup.stage="Initializing visuals"
     local ore=makeResourceFilter("Ore","Mining","ORE TYPES","No ore types discovered yet. Explore the floor.")
     local ingredients=makeResourceFilter("Plant","Alchemy","INGREDIENTS","No ingredients discovered yet. Explore the floor.")
     local trees=makeResourceFilter("Tree","Lumbering","TREE TYPES","No tree types discovered yet. Explore the floor.")
-    local resourceFilters={Ore=ore,Plant=ingredients,Tree=trees}
+    local mobs=makeResourceFilter("Mob",nil,"MOB TYPES","No matches. Try another category or name.")
+    mobs.groups={}
+    mobs.panel.Position=UDim2.fromOffset(12,302)
+    mobs.panel.Size=UDim2.fromOffset(450,194)
+    mobs.height=120
+    mobs.list.Position=UDim2.fromOffset(0,70)
+    mobs.list.Size=UDim2.fromOffset(450,mobs.height)
+    mobs.search=new("TextBox",mobs.panel,{Position=UDim2.fromOffset(0,34),Size=UDim2.fromOffset(296,30),BackgroundColor3=COLORS.row,BorderSizePixel=0,Text="",PlaceholderText="Search mobs...",PlaceholderColor3=COLORS.dim,TextColor3=COLORS.text,Font=Enum.Font.Gotham,TextSize=12,ClearTextOnFocus=false})
+    round(mobs.search,7)
+    mobs.groupButton=smallButton(mobs.panel,"All types  ›",304,34,146,30)
+    mobs.categories={"All types","Bosses","Minibosses","Mobs","Fighters"}
+    mobs.index=1
+    function mobs.refresh()
+        mobs.list.CanvasPosition=Vector2.new(0,0)
+        mobs.rebuild()
+    end
+    connect(mobs.search:GetPropertyChangedSignal("Text"),mobs.refresh)
+    connect(mobs.groupButton.Activated,function()
+        mobs.index=mobs.index%#mobs.categories+1
+        mobs.group=mobs.index>1 and mobs.categories[mobs.index] or nil
+        mobs.groupButton.Text=mobs.categories[mobs.index].."  ›"
+        mobs.refresh()
+    end)
+    function mobs.accepts(key)
+        local h=mobState.handleOf(key) or key
+        local id=h:GetAttribute("MobId")
+        if not id then
+            local kind=key:GetAttribute("Fighter")
+            if kind~=nil then id="fighter:"..tostring(kind) end
+        end
+        return mobs.enabled(id)
+    end
+    local resourceFilters={Ore=ore,Plant=ingredients,Tree=trees,Mob=mobs}
     for _,child in ipairs(pop:GetDescendants()) do if child:IsA("GuiObject") then child.ZIndex=31 end end
     local function paintRange()
         local function paintOne(st,caption,fill,knob)
@@ -6274,7 +6340,7 @@ startup.stage="Initializing visuals"
             filter.panel.Visible=open==category
             if open==category then filter.paint() end
         end
-        pop.Size=UDim2.fromOffset(474,resourceFilters[open] and 454 or (healthOptions and 308 or 260))
+        pop.Size=UDim2.fromOffset(474,open=="Mob" and 506 or resourceFilters[open] and 454 or (healthOptions and 308 or 260))
         size.Text="Text size: "..st.size
     end
     local alliesOnlyBtn=switch(page,"Allies Only",6,130,474,"Only show friends, party and guild members",46)
@@ -6282,7 +6348,7 @@ startup.stage="Initializing visuals"
     for i,name in ipairs(categories) do
         local y=76+(i-1)*54+(i>1 and 54 or 0)+(i>3 and 64 or 0)
         local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeDefault,alliesOnly=false};settings[name]=st
-        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Name and HP" or nil
+        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
@@ -6730,6 +6796,7 @@ startup.stage="Initializing visuals"
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
         local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
             result.esp[name]={on=st.on,studs=st.studs,outline=st.outline,palette=st.palette,size=st.size,hp=st.hp,percent=st.percent,maxDistance=st.maxDistance,alliesOnly=name=="Player" and st.alliesOnly or nil}
@@ -6773,6 +6840,7 @@ startup.stage="Initializing visuals"
         restoreFilter(ore,profile.oreFilter)
         restoreFilter(ingredients,profile.ingredientFilter)
         restoreFilter(trees,profile.treeFilter)
+        restoreFilter(mobs,profile.mobFilter or {default=true})
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
@@ -6826,6 +6894,7 @@ startup.stage="Initializing visuals"
         -- Boss instances still use the normal replicated MobState handles.
         -- Keep the enemy overlays and preserve the user's Mob toggle and style.
         if bossVisualsActive and category~="Mob" then return false end
+        if category=="Mob" and key and not mobs.accepts(key) then return false end
         return settings[category].on or (target~=nil and (category=="Mob" or (category=="Player" and key==target)))
     end
     local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
@@ -6923,7 +6992,7 @@ startup.stage="Initializing visuals"
         end
         if espEnabled("Mob") then
             for _,handle in ipairs(mobState.handles()) do
-                if handle.Parent and handle:IsA("CFrameValue") and handle:GetAttribute("Dead")~=true and not entries[handle] then
+                if handle.Parent and handle:IsA("CFrameValue") and handle:GetAttribute("Dead")~=true and not entries[handle] and mobs.accepts(handle) then
                     local id=handle:GetAttribute("MobId");local d=data[id]
                     if type(id)=="string" then add(handle,"Mob",id,mobState.cframeOf(handle).Position,(d and d.name) or id) end
                 end
@@ -7012,7 +7081,7 @@ startup.stage="Initializing visuals"
                 if not n:IsA("Model") or not n:IsDescendantOf(workspace) or seen[n] then return end
                 if Players:GetPlayerFromCharacter(n) then return end
                 local handle=mobState.handleOf(n)
-                if handle and seen[handle] then return end
+                if handle and (seen[handle] or not mobs.accepts(handle)) then return end
                 local id=n:GetAttribute("NPCId")
                 local kind=n:GetAttribute("Fighter")
                 local d=npcData and type(id)=="string" and npcData[id]
@@ -8205,10 +8274,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.07] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.08] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.07 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.08 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8229,7 +8298,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.07] Starting...")
+print("[Rin Hub V7.08] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
