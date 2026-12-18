@@ -1,3 +1,4 @@
+-- ORONA V96.1: close swing fallback for Parrying Dagger.
 -- ORONA V96.0: add optional native Masked chainsaw camera preference.
 -- ORONA V95.9: replace legacy dagger automation with native owned-game swing/lunge assist.
 -- ORONA V95.5: temporary local injury/downed cat meow with opt-out.
@@ -3856,10 +3857,7 @@ function H.nearestGunTorso(cam)
     return closest
 end
 
--- ===== V95.9: NATIVE DAGGER ASSIST =====
--- Requires the owned game's NativeCombatAssist and StudioParryBridge.
--- Both normal swings and lunges use the same targeted pre-impact cue.
--- No synthetic input, guessed attack windows, or changes to native cooldowns.
+-- ===== V96.1: DAGGER ASSIST =====
 H.parry={
     active=false, seen={}, diagnostics={status='Disabled',swings=0,attempts=0,results=0,lastResult='None'},
     pingSampleAt=-math.huge
@@ -3896,7 +3894,7 @@ function H.parry.onCue(killer,id,kind)
     if kind~='Swing' and kind~='Lunge' then return end
     if typeof(killer)~='Instance' or not killer:IsA('Player') or killer==Me or id==nil then return end
     if not Me.Character or H.isKiller(Me) or H.parry.killerCharacter(Me.Character) then return end
-    if q.folder~=Me.Character:FindFirstChild('KittyNativeCombatAssist') then return end
+    if q.folder~=Me.Character:FindFirstChild('KittyNativeCombatAssist') or not q.nativeBridge() then return end
     local now=os.clock()
     for key,t in pairs(q.seen) do if now-t>20 then q.seen[key]=nil end end
     local key=tostring(killer.UserId)..':'..tostring(id)
@@ -3905,7 +3903,7 @@ function H.parry.onCue(killer,id,kind)
     q.diagnostics.swings+=1
     q.diagnostics.lastTrack=kind..' / '..killer.Name
     local bridge=H.parry.nativeBridge()
-    if not bridge then H.parry.status('Equip dagger with native controller bridge');return end
+    if not bridge then return end
     q.diagnostics.attempts+=1
     local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
     if not q.active then return end
@@ -3915,9 +3913,131 @@ function H.parry.onCue(killer,id,kind)
         H.parry.status('Native parry unavailable: '..tostring(ok and reason or accepted))
     end
 end
+-- Watch actual attack starts, never idle/hold tracks or an already-playing swing.
+do
+    local q=H.parry
+    local attacks={attack=true,attack2=true,attackfr=true,attacktony=true,
+        attackcobra=true,attackalex=true,attackalexdone=true}
+    local watchers={}
+    local nextScan,lastPress=0,-math.huge
+    local release
+    local function finishPress()
+        if release then
+            local up=release
+            release=nil
+            pcall(up)
+        end
+    end
+    function q.resetFallback()
+        for p,w in pairs(watchers) do w.connection:Disconnect();watchers[p]=nil end
+        finishPress()
+        nextScan,lastPress=0,-math.huge
+        q.watched=0
+    end
+    local function itemPress()
+        local bind=Me:GetAttribute('kb_item')
+        if type(bind)~='string' or bind=='' then bind='MouseButton2' end
+        local send
+        if bind=='MouseButton2' or bind=='MouseButton1' then
+            local button=bind=='MouseButton2' and 1 or 0
+            if UIS:IsMouseButtonPressed(Enum.UserInputType[bind]) then return false,'Item already held' end
+            local pos=UIS:GetMouseLocation()
+            send=function(down)
+                return game:GetService('VirtualInputManager'):SendMouseButtonEvent(pos.X,pos.Y,button,down,game,0)
+            end
+        else
+            local ok,key=pcall(function() return Enum.KeyCode[bind] end)
+            if not ok or not key or key==Enum.KeyCode.Unknown then return false,'Unsupported item key' end
+            if UIS:IsKeyDown(key) then return false,'Item already held' end
+            send=function(down)
+                return game:GetService('VirtualInputManager'):SendKeyEvent(down,key,false,game)
+            end
+        end
+        local ok,result=pcall(send,true)
+        if not ok or result==false then return false,'Item input unavailable: '..bind end
+        local up=function() send(false) end
+        release=up
+        task.delay(.045,function() if release==up then finishPress() end end)
+        return true,bind..' sent; awaiting game result'
+    end
+    local function started(p,char,track)
+        if not q.active or not S.AutoParry or unloaded or p.Character~=char then return end
+        local mine=Me.Character
+        if not mine or H.isKiller(Me) or q.killerCharacter(mine) then return end
+        if q.event and q.folder==mine:FindFirstChild('KittyNativeCombatAssist') and q.nativeBridge() then return end
+        if not (H.isKiller(p) or q.killerCharacter(char)) then return end
+        local anim=track.Animation
+        local name=anim and anim.Name or ''
+        local id=anim and anim.AnimationId:match('%d+')
+        if not (attacks[name:lower()] or attacks[track.Name:lower()] or id=='113691709436161') then
+            if track.Priority.Value>=Enum.AnimationPriority.Action.Value and track.Priority~=Enum.AnimationPriority.Core then
+                q.diagnostics.lastUnknown=name..' / '..tostring(id or '?')
+            end
+            return
+        end
+        local root=char:FindFirstChild('HumanoidRootPart')
+        local target=mine:FindFirstChild('HumanoidRootPart')
+        if not root or not target then return end
+        local diff=target.Position-root.Position
+        local dist=diff.Magnitude
+        if dist>10 or math.abs(diff.Y)>5 or root.CFrame.LookVector:Dot(diff)<0 then return end
+        local now=os.clock()
+        if now-lastPress<.25 or release then return end
+        q.diagnostics.swings+=1
+        q.diagnostics.lastTrack=p.Name..' / '..name..' / '..string.format('%.1f studs',dist)
+        if not robloxHasFocus or menuOpen or UIS:GetFocusedTextBox() or game:GetService('GuiService').MenuIsOpen then
+            q.status('Paused: close menu or chat and focus game');return
+        end
+        local tool=mine:FindFirstChildOfClass('Tool')
+        if not tool or not tool.Name:lower():find('dagger',1,true) then q.status('Equip the Parrying Dagger');return end
+        local hum=mine:FindFirstChildOfClass('Humanoid')
+        if not hum or hum.Health<hum.MaxHealth*.5 or Me:GetAttribute('IsDead') or mine:GetAttribute('IsHooked')
+            or mine:GetAttribute('Trapped') or mine:GetAttribute('IsCarried') then q.status('Dagger unavailable: health or state');return end
+        lastPress=now
+        q.diagnostics.attempts+=1
+        local bridge=q.nativeBridge()
+        if bridge then
+            local ok,accepted,reason=pcall(function() return bridge:Invoke() end)
+            if q.active then q.status(ok and accepted and 'Swing: native parry requested' or tostring(reason or 'Native parry unavailable')) end
+            return
+        end
+        local sent,status=itemPress()
+        q.status(status)
+    end
+    function q.watchSwings()
+        local now=os.clock()
+        if now<nextScan then return end
+        nextScan=now+.15
+        for p,w in pairs(watchers) do
+            if not p.Parent or p.Character~=w.char or not w.animator:IsDescendantOf(w.char) then
+                w.connection:Disconnect();watchers[p]=nil
+            end
+        end
+        local count=0
+        for _,p in ipairs(Players:GetPlayers()) do
+            local char=p.Character
+            if p~=Me and char and (H.isKiller(p) or q.killerCharacter(char)) then
+                if not watchers[p] then
+                    local hum=char:FindFirstChildOfClass('Humanoid')
+                    local animator=hum and hum:FindFirstChildOfClass('Animator')
+                    if animator then
+                        local w={char=char,animator=animator}
+                        watchers[p]=w
+                        w.connection=animator.AnimationPlayed:Connect(function(track)
+                            if watchers[p]==w then started(p,char,track) end
+                        end)
+                    end
+                end
+                if watchers[p] then count=count+1 end
+            end
+        end
+        q.watched=count
+    end
+end
 function H.parry.step()
     local q=H.parry
     if not q.active or unloaded then return end
+    q.watchSwings()
     local char=Me.Character
     local folder=char and char:FindFirstChild('KittyNativeCombatAssist')
     local event=folder and folder:FindFirstChild('IncomingLunge')
@@ -3930,9 +4050,9 @@ function H.parry.step()
             q.cue=event.Event:Connect(function(killer,id,kind)
                 if q.event==event then H.parry.onCue(killer,id,kind) end
             end)
-            H.parry.status('Ready for native swing or lunge cue')
+            H.parry.status(q.nativeBridge() and 'Native swing/lunge ready' or 'Watching for close swings')
         else
-            H.parry.status('Waiting for owned-game combat cue')
+            H.parry.status('Watching for close swings')
         end
     end
 end
@@ -3942,9 +4062,10 @@ function H.parry.setEnabled(value)
     if q.heartbeat then q.heartbeat:Disconnect();q.heartbeat=nil end
     if q.cue then q.cue:Disconnect();q.cue=nil end
     if q.resultConnection then q.resultConnection:Disconnect();q.resultConnection=nil end
+    q.resetFallback()
     q.folder=nil;q.event=nil;table.clear(q.seen)
     if not q.active then H.parry.status('Disabled');return end
-    H.parry.status('Waiting for owned-game combat cue')
+    H.parry.status('Watching for close swings')
     local remotes=game:GetService('ReplicatedStorage'):FindFirstChild('Remotes')
     local items=remotes and remotes:FindFirstChild('Items')
     local dagger=items and items:FindFirstChild('Parrying Dagger')
@@ -3960,7 +4081,7 @@ function H.parry.setEnabled(value)
     q.heartbeat=RS.Heartbeat:Connect(H.parry.step)
     H.parry.step()
 end
--- ===== END V95.9 NATIVE DAGGER ASSIST =====
+-- ===== END V96.1 DAGGER ASSIST =====
 
 -- Native combat cues from the game's installed controller integration.
 H.combatAssist={folder=nil,cue=nil,held=false,crouchRequest=nil,seen={},status='Disabled',character=nil,watchers={},darkTracks={},watchAt=0}
@@ -14664,7 +14785,7 @@ function H.installDashboard()
     end)
     d.refreshColors()
     toggleCard('Combat','AutoCrouch','Abyss Walker Auto Crouch','Dark Severance (RMB) only; requires native attack cue.')
-    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Native swing/lunge cues in the owned game; uses normal dagger action.')
+    toggleCard('Combat','AutoParry','Auto Parry (Need Dagger)','Equip dagger and close menu. Watches nearby attacks and uses your item key.')
     toggleCard('Combat','ChainsawFreeLook','Chainsaw Free Look','Camera preference for Masked in your own game; requires native controller support.')
     toggleCard('Combat','AutoGen','Auto Skill Check','Existing skill-check control.')
     controlCard('Combat','Network latency','Display only; no input timing adjustment.',refs.ping,67)
@@ -14917,7 +15038,7 @@ function H.installDashboard()
             b.BackgroundColor3=d.palette[key==name and 'selected' or 'raised']
             b.Text=(key==name and '✓ ' or '')..key
         end
-        themeBadge.Text='V96.0 / '..(next(d.custom) and 'CUSTOM' or name:upper())
+        themeBadge.Text='V96.1 / '..(next(d.custom) and 'CUSTOM' or name:upper())
         for key,entry in pairs(d.nav) do
             local selected=search.Text=='' and key==d.tab
             entry.button.BackgroundColor3=d.palette[selected and 'selected' or 'nav']
@@ -15011,7 +15132,7 @@ function H.installDashboard()
         diagResult.Text='Last game result: '..pd.lastResult
         local bridge=H.parry.nativeBridge()
         local folder=H.combatAssist.folder
-        diagNative.Text='Dagger bridge: '..(bridge and 'ready' or 'missing')..' | Combat cues: '..(folder and 'ready' or 'missing')..' | M1: '..tostring(folder and folder:GetAttribute('LastM1Phase') or 'none')
+        diagNative.Text='Killer animators: '..tostring(H.parry.watched or 0)..' | Defense: '..(bridge and H.parry.event and 'native cue' or 'close swing')
         diagTrack.Text='Last swing: '..(pd.lastTrack or 'None')
         diagUnknown.Text='Unclassified action: '..(pd.lastUnknown or 'None')
         diagCrouch.Text=H.combatAssist.status
@@ -15042,7 +15163,7 @@ setMenu(true)
 -- V41 uses state / structure fallbacks for custom-prompt maps. These
 -- avoid V40's all-empty ESP, though unusable decorations with indistinguishable
 -- names/models still cannot be identified perfectly without game metadata.
-print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V96.0 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V96.0 / LEGACY UI LOADED ♡')
+print(H.dashboard and H.dashboard.ready and '♡ Kitty Hub X V96.1 / OBSIDIAN LOADED ♡' or '♡ Kitty Hub X V96.1 / LEGACY UI LOADED ♡')
 print('ALL TOGGLES DISABLED BY DEFAULT')
 print('RIGHT SHIFT = MENU  |  RIGHT CTRL = STREAMER  |  PROFILES TAB = CONFIGS')
 if H.config and H.config.tryAutoload then task.defer(H.config.tryAutoload) end
