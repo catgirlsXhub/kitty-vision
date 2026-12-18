@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.05 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.06 | Combat and Gathering | authorized testing use only
+-- V7.06: Preserve live Mob ESP in every boss arena; pause unrelated overlays only.
 -- V7.05: Ensnare target-specific server-timed vine dodge.
 -- V7.04: confirmed native tap guard release between Tempest Frenzy hits.
 -- V7.03: first Tempest hop-spin and sprout platform defense.
@@ -156,7 +157,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.05",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.06",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -6759,7 +6760,11 @@ startup.stage="Initializing visuals"
     local function escapeRichText(value)
         return (tostring(value):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;"))
     end
+    local bossVisualsActive=false
     local function espEnabled(category,key)
+        -- Boss instances still use the normal replicated MobState handles.
+        -- Keep the enemy overlays and preserve the user's Mob toggle and style.
+        if bossVisualsActive and category~="Mob" then return false end
         return settings[category].on or (target~=nil and (category=="Mob" or (category=="Player" and key==target)))
     end
     local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
@@ -6863,7 +6868,7 @@ startup.stage="Initializing visuals"
                 end
             end
         end
-        if settings.NPC.on and villagerState and type(villagerState.positions)=="table" and npcData then
+        if espEnabled("NPC") and villagerState and type(villagerState.positions)=="table" and npcData then
             for id,pos in pairs(villagerState.positions) do
                 local d=npcData[id]
                 if not nearNPCs[id] and type(d)=="table" and d.id==id and type(d.name)=="string" then
@@ -6896,29 +6901,21 @@ startup.stage="Initializing visuals"
         for key in pairs(farEntries) do if not kept[key] then removeFar(key) end end
     end
     local nextUpdate=0
-    local bossVisualsPaused=false
-    local function pauseBossVisuals()
-        if player:GetAttribute("BossFight")~=nil then
-            if not bossVisualsPaused then
-                bossVisualsPaused=true
-                if target then stopSpectate("Boss encounter: camera restored.") end
-                espCleanup()
-                warn("[Rin Hub] Boss encounter: optional ESP, preview graphics and spectate streaming paused.")
-            end
-            return true
-        end
-        bossVisualsPaused=false
-        return false
-    end
-    -- Keep the pause check in the existing throttled visual loop only.
+    -- Keep the existing throttled ESP loop running in boss instances.
+    -- Clear stale positional markers on encounter transitions; live mob rigs
+    -- are reconciled below, including newly spawned adds and phase changes.
     connect(Run.Heartbeat,function()
         local now=os.clock();if now<nextUpdate then return end;nextUpdate=now+.15
-        if pauseBossVisuals() then return end
+        local inBoss=player:GetAttribute("BossFight")~=nil
+        if inBoss~=bossVisualsActive then
+            bossVisualsActive=inBoss
+            clearFar()
+        end
         updateSpectate()
         local root=target and streaming.root or (not target and player.Character and player.Character:FindFirstChild("HumanoidRootPart"))
         if not root then espCleanup();return end
         local origin=root.Position;local seen={};local nearNPCs={}
-        if settings.Player.on or target then
+        if espEnabled("Player") or target then
             for _,p in ipairs(Players:GetPlayers()) do if p~=player and p.Character then
                 local h=p.Character:FindFirstChildOfClass("Humanoid")
                 local ally=isAlly(p)
@@ -6949,7 +6946,7 @@ startup.stage="Initializing visuals"
                 draw(handle,m,"Mob",title,origin,seen,nil,nil,health,maxHealth)
             end end
         end
-        if settings.NPC.on or espEnabled("Mob") then
+        if espEnabled("NPC") or espEnabled("Mob") then
             local function addNPC(n)
                 if not n:IsA("Model") or not n:IsDescendantOf(workspace) or seen[n] then return end
                 if Players:GetPlayerFromCharacter(n) then return end
@@ -6978,12 +6975,12 @@ startup.stage="Initializing visuals"
             for _,n in ipairs(cs:GetTagged("NPC")) do addNPC(n) end
             local fighters=workspace:FindFirstChild("Fighters")
             if fighters then for _,n in ipairs(fighters:GetChildren()) do if n:GetAttribute("Fighter")~=nil then addNPC(n) end end end
-            if settings.NPC.on then
+            if espEnabled("NPC") then
                 local villagers=workspace:FindFirstChild("ClientVillagers")
                 if villagers then for _,n in ipairs(villagers:GetChildren()) do addNPC(n) end end
             end
         end
-        if resourceData and (settings.Ore.on or settings.Tree.on or settings.Plant.on) then
+        if resourceData and (espEnabled("Ore") or espEnabled("Tree") or espEnabled("Plant")) then
             for _,n in ipairs(cs:GetTagged("GatherNode")) do if n:IsDescendantOf(workspace) and n:GetAttribute("Depleted")~=true then
                 local id=n:GetAttribute("Node");local d=type(id)=="string" and resourceData.node(id)
                 local cat=d and ({Mining="Ore",Lumbering="Tree",Alchemy="Plant"})[d.skill]
@@ -8147,10 +8144,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.05] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.06] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.05 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.06 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8171,7 +8168,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.05] Starting...")
+print("[Rin Hub V7.06] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
