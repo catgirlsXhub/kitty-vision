@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.96 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.97 | Combat and Gathering | authorized testing use only
+-- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
 -- V6.96: Redesign Life Skills, Experimental and Config.
 -- V6.95: Spectator animation priority and combat cues, Aurora interface.
 -- V6.94: Refresh streamed spectate areas and center ESP on the watched player.
@@ -148,7 +149,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V6.96",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V6.97",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3085,6 +3086,7 @@ local function clearFor(handle,keepUnresolvedSequence)
     local function same(e)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
+        if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+.015 then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
         return true
     end
@@ -3425,13 +3427,31 @@ local neriusGuide={rings={},alertUntil=0,priority=0}
         elseif os.clock()>g.alertUntil then card.Visible=false;g.priority=0 end
     end)
 end)(neriusGuide)
+-- The opening hit is live at spin start, even before the first velocity sample.
+-- Keep the original repeat gate unless the controller explicitly rejects the tap.
+function sprintState.whirlOpening(e,at)
+    return e.special=="whirl" and at~=nil and at<=e.impact+.055
+end
+function sprintState.whirlRetry(e,now)
+    if not e.openingRetry then return false end
+    if now>e.impact+.015 then
+        e.openingRetry=nil;e.retryAfter=nil
+        return false
+    end
+    return true
+end
 local function indolentContact(entry,root,t)
-    if t>entry.impact+entry.duration+.035 or t<(entry.nextTry or -math.huge) then return nil end
+    if t>entry.impact+entry.duration+.035 then return nil end
+    if t<(entry.nextTry or -math.huge) and not sprintState.whirlRetry(entry,t) then return nil end
     local shape,cf,size=geometry(entry,true)
     if not shape then return nil end
     local from=math.max(t,entry.impact)
     local untilTime=math.min(t+.65,entry.impact+entry.duration)
     if from>untilTime then return nil end
+    -- Inside at the end of the windup: use the actual opening deadline.
+    -- Avoid losing a close-range hit to transient jump/knockback velocity.
+    if entry.special=="whirl" and t<=entry.impact and entry.impact-t<=.25
+        and inside(shape,cf,size,root) then return entry.impact end
     local velocity=Vector3.zero
     if type(mobState.velocityOf)=="function" then
         local ok,v=pcall(mobState.velocityOf,entry.handle)
@@ -3943,6 +3963,8 @@ connect(event.OnClientEvent,function(kind,...)
                     if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker then
                         local deadline=e.impact
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
+                        -- An older hit from this mob cannot consume a future Whirl.
+                        if e.special=="whirl" and (not e.attempt or receivedAt<deadline-.035) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
                             if e.swingCount and e.swingCount>1 then
@@ -3960,6 +3982,9 @@ connect(event.OnClientEvent,function(kind,...)
                 end
                 if best then
                     best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
+                    if best.special=="whirl" then
+                        best.dispatched=nil;best.openingRetry=nil;best.retryAfter=nil
+                    end
                     if fighting and best.lobFlight and sprintState.fightDefenseNote then
                         local root=getRoot()
                         sprintState.fightDefenseNote(string.format("Lob %s: %s; facing=%s; timing=%+.3fs",tostring(best.name),tostring(hit.result),tostring(root and facingForParry(best,root)),os.clock()-best.impact))
@@ -4054,13 +4079,27 @@ connect(Run.Heartbeat,function(dt)
                 if accepted==false then
                     if a.action=="parry" then lastParry=a.old else lastDodge=a.old end
                     e.attempt=nil
-                    e.retryAfter=now+.025
+                    if e.special=="whirl" then
+                        -- Only one retry, before contact, and never on an unknown state.
+                        if not e.retriedOpening and now<e.impact then
+                            e.retriedOpening=true;e.openingRetry=true;e.retryAfter=now
+                        else
+                            e.retryAfter=nil
+                        end
+                    else
+                        e.retryAfter=now+.025
+                    end
                     if fighting and sprintState.fightDefenseRejected then sprintState.fightDefenseRejected(e) end
                     if fighting and sprintState.fightDefenseNote then sprintState.fightDefenseNote("Native rejected "..a.action.." for "..tostring(e.name)) end
                     if not fighting then print("[Rin Parry] Controller did not accept "..a.action.." / "..tostring(e.name)) end
                 else
                     -- Unknown controller layouts are not blindly spammed.
-                    e.dispatched=a.action;e.attempt=nil
+                    if e.special=="whirl" then
+                        e.responded=true;e.retryAfter=nil
+                    else
+                        e.dispatched=a.action
+                    end
+                    e.attempt=nil
                 end
             end
             local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
@@ -4070,7 +4109,12 @@ connect(Run.Heartbeat,function(dt)
                 if (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
-                if e.ringProjectile then
+                if action=="parry" and sprintState.whirlOpening(e,at) then
+                    -- Give the first contact a small frame cushion within the parry window.
+                    -- Absolute server start times already had one network leg removed above.
+                    local window=tonumber(cfg.Block.parryWindow) or .2
+                    lead=lead+math.min(.030,window*.15)
+                elseif e.ringProjectile then
                     -- Flight uses receipt-relative time, so retain RTT compensation.
                     e.ringContactAt=at
                 elseif e.charge and action=="parry" and not e.neriusLunge and not e.special then
@@ -4134,7 +4178,8 @@ connect(Run.Heartbeat,function(dt)
     local key=chosenAction=="parry" and parryKey or dodgeKey
     if tap(key) then
         if chosen.ringProjectile then chosen.ringDispatchedAt=chosenAt end
-        if not chosen.special then
+        local opening=chosenAction=="parry" and sprintState.whirlOpening(chosen,chosenAt)
+        if not chosen.special or opening then
             local before
             if chosenAction=="parry" then before=native.parryAt else before=native.dodgeStarted end
             chosen.attempt={at=now,action=chosenAction,before=before,started=native.parryStarted,old=last}
@@ -4142,6 +4187,7 @@ connect(Run.Heartbeat,function(dt)
             if not fighting then print(string.format("[Rin Parry] %s requested / %s / %.3fs before impact",chosenAction,tostring(chosen.name),chosenAt-now)) end
         else chosen.responded=true end
         if chosen.special=="whirl" then
+            chosen.openingRetry=nil;chosen.retryAfter=nil
             chosen.nextTry=now+math.max(.25,tonumber(chosen.attack.whirl.again) or .6)
         elseif chosenIndex and chosen.special and not fighting then table.remove(pending,chosenIndex) end
         lastAction=now
@@ -7299,10 +7345,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V6.96] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.97] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.96 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.97 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7323,7 +7369,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.96] Starting...")
+print("[Rin Hub V6.97] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
