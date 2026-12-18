@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.98 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.99 | Combat and Gathering | authorized testing use only
+-- V6.99: Predict Indolent Whirl from fresh positions and verify moving contacts.
 -- V6.98: Nerius pursuing branches, Trample sequence and both slam shockwaves.
 -- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
 -- V6.96: Redesign Life Skills, Experimental and Config.
@@ -150,7 +151,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V6.98",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V6.99",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3097,7 +3098,7 @@ local function clearFor(handle,keepUnresolvedSequence)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
         if e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
-        if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+.015 then return false end
+        if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+e.duration then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
         return true
     end
@@ -3539,44 +3540,100 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         elseif os.clock()>g.alertUntil then card.Visible=false;g.priority=0 end
     end)
 end)(neriusGuide)
--- The opening hit is live at spin start, even before the first velocity sample.
--- Keep the original repeat gate unless the controller explicitly rejects the tap.
-function sprintState.whirlOpening(e,at)
-    return e.special=="whirl" and at~=nil and at<=e.impact+.055
-end
-function sprintState.whirlRetry(e,now)
-    if not e.openingRetry then return false end
-    if now>e.impact+.015 then
-        e.openingRetry=nil;e.retryAfter=nil
-        return false
+-- Whirl uses current handle samples. MobState.velocityOf follows the rendered
+-- pose 160 ms behind them, which can still point away after a deflection.
+function sprintState.sampleWhirl(e,now)
+    if e.sampleFrame==now or not (e.handle and e.handle.Parent) then return end
+    e.sampleFrame=now
+    local pose=rawPose(e.handle)
+    if not pose then return end
+    local p=pose.Position
+    local last=e.samplePos
+    if last then
+        local d=Vector3.new(p.X-last.X,0,p.Z-last.Z)
+        if d.Magnitude<.015 then return end
+        local dt=now-e.sampleAt
+        local speed=e.attack.whirl.speed
+        if dt>0 and d.Magnitude<=speed*math.min(dt,.2)+5 then
+            -- First movement after a pause can be a single partial update.
+            local rate=dt>.13 and speed or math.clamp(d.Magnitude/dt,speed*.65,speed)
+            e.spinVelocity=d.Unit*rate
+        else
+            e.spinVelocity=nil
+        end
     end
-    return true
+    e.sampleAt=now;e.samplePos=p
+end
+function sprintState.spinContact(e,root,now)
+    local w=e.attack.whirl
+    local endAt=e.impact+e.duration
+    if now>endAt or now+.65<e.impact then return nil end
+    local retry=e.retryUntil and now<=e.retryUntil
+    if not retry then
+        e.retryUntil=nil;e.retryAfter=nil
+        if now<(e.nextTry or -math.huge) then return nil end
+    end
+    sprintState.sampleWhirl(e,now)
+    if not e.samplePos then return nil end
+    local d=root.Position-e.samplePos
+    local _,base=geometry(e,true)
+    if base then
+        if math.abs(root.Position.Y-base.Position.Y)>w.top*.5+root.Size.Y*.5 then return nil end
+    elseif math.abs(d.Y)>w.top then return nil end
+    local rel=Vector3.new(d.X,0,d.Z)
+    local pv=root.AssemblyLinearVelocity
+    pv=Vector3.new(pv.X,0,pv.Z)
+    if pv.Magnitude>90 then pv=Vector3.zero end
+    local start=math.max(e.impact,now)
+    local delay=start-now
+    local radius=w.radius+math.clamp(root.Size.X*.25,.25,.75)
+    local age=now-e.sampleAt
+    local moving=e.spinVelocity and age<=.135 and e.sampleAt>=e.impact-.055
+    local velocity=moving and e.spinVelocity or Vector3.zero
+    if moving then
+        -- Extrapolate the inbound leg once. The scheduler covers outbound latency.
+        local inbound=smoothedPing and now-lastGoodPing<=3 and smoothedPing*.5 or 0
+        rel=rel-velocity*math.min(.14,age+inbound,math.max(0,now-e.impact))
+    end
+    if rel.Magnitude<=radius and delay<=.2 then return start end
+    rel=rel+pv*delay
+    if rel.Magnitude<=radius then return start end
+    if not moving and now<=e.impact+.21 and rel.Magnitude<=radius+w.speed*.28 then
+        -- Just outside the opener: allow for travel from the edge, not a tap
+        -- at the same instant as someone already inside the spin.
+        velocity=rel.Unit*w.speed
+        rel=rel-velocity*math.max(0,now-e.impact)
+        if rel.Magnitude<=radius then return start end
+    end
+    local v=pv-velocity
+    local vv=v:Dot(v)
+    local dot=rel:Dot(v)
+    if vv<.001 or dot>=0 then return nil end
+    local disc=dot*dot-vv*(rel:Dot(rel)-radius*radius)
+    if disc<0 then return nil end
+    local contact=start+(-dot-math.sqrt(disc))/vv
+    if contact<=math.min(now+.65,endAt) then return contact end
+    return nil
+end
+function sprintState.spinLead(e,at,now)
+    local window=math.max(.02,tonumber(cfg.Block.parryWindow) or .2)
+    local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+    -- Keep the tap near the middle of the actual window. Only a provisional
+    -- windup has both network legs outstanding; live motion is extrapolated.
+    local inbound=e.provisional and at and at<=e.impact+.11 and ping*.5 or 0
+    return window*.45+math.min(window*.13,frameTime*.65+jitter*.25)+ping*.5+inbound
 end
 local function indolentContact(entry,root,t)
-    if t>entry.impact+entry.duration+.035 then return nil end
-    if t<(entry.nextTry or -math.huge) and not sprintState.whirlRetry(entry,t) then return nil end
+    if entry.special=="whirl" then return sprintState.spinContact(entry,root,t) end
+    if t>entry.impact+entry.duration+.035 or t<(entry.nextTry or -math.huge) then return nil end
     local shape,cf,size=geometry(entry,true)
     if not shape then return nil end
     local from=math.max(t,entry.impact)
     local untilTime=math.min(t+.65,entry.impact+entry.duration)
     if from>untilTime then return nil end
-    -- Inside at the end of the windup: use the actual opening deadline.
-    -- Avoid losing a close-range hit to transient jump/knockback velocity.
-    if entry.special=="whirl" and t<=entry.impact and entry.impact-t<=.25
-        and inside(shape,cf,size,root) then return entry.impact end
-    local velocity=Vector3.zero
-    if type(mobState.velocityOf)=="function" then
-        local ok,v=pcall(mobState.velocityOf,entry.handle)
-        if ok and typeof(v)=="Vector3" then velocity=Vector3.new(v.X,0,v.Z) end
-    end
-    if entry.special=="roll" then
-        local pose=flatPose(rawPose(entry.handle))
-        if not pose then return nil end
-        -- Roll dust and footprint extend to the mob's right.
-        velocity=pose.LookVector*entry.attack.roll.speed
-    elseif velocity.Magnitude>entry.attack.whirl.speed*1.5 then
-        velocity=velocity.Unit*entry.attack.whirl.speed
-    end
+    local pose=flatPose(rawPose(entry.handle))
+    if not pose then return nil end
+    local velocity=pose.LookVector*entry.attack.roll.speed
     local pv=root.AssemblyLinearVelocity
     if pv.Magnitude>90 then pv=Vector3.zero end
     local function hits(when)
@@ -4080,7 +4137,10 @@ connect(event.OnClientEvent,function(kind,...)
                         local deadline=e.impact
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
                         -- An older hit from this mob cannot consume a future Whirl.
-                        if e.special=="whirl" and (not e.attempt or receivedAt<deadline-.035) then deadline=nil end
+                        if e.special=="whirl" then
+                            deadline=e.attempt and e.attempt.contact
+                            if deadline and receivedAt<deadline-.035 then deadline=nil end
+                        end
                         -- Feedback from the slam itself must not consume its traveling wave.
                         if (e.growth or (e.pulseRing and not e.pulseRing.pulse)) and not (e.attempt or e.dispatched) then deadline=nil end
                         if deadline and not e.responded then
@@ -4101,7 +4161,7 @@ connect(event.OnClientEvent,function(kind,...)
                 if best then
                     best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
                     if best.special=="whirl" then
-                        best.dispatched=nil;best.openingRetry=nil;best.retryAfter=nil
+                        best.dispatched=nil;best.retryUntil=nil;best.retryAfter=nil
                     end
                     if fighting and best.lobFlight and sprintState.fightDefenseNote then
                         local root=getRoot()
@@ -4134,6 +4194,7 @@ connect(Run.Heartbeat,function(dt)
     updatePing(now,dt)
     local root=getRoot()
     local function lockCharge(e)
+        if e.special=="whirl" then sprintState.sampleWhirl(e,now);return end
         if e.lobFlight and not e.lobOrigin and now>=e.launchAt and e.handle and e.handle.Parent then
             local pose=rawPose(e.handle)
             if pose then e.lobOrigin=pose.Position end
@@ -4198,11 +4259,11 @@ connect(Run.Heartbeat,function(dt)
                     if a.action=="parry" then lastParry=a.old else lastDodge=a.old end
                     e.attempt=nil
                     if e.special=="whirl" then
-                        -- Only one retry, before contact, and never on an unknown state.
-                        if not e.retriedOpening and now<e.impact then
-                            e.retriedOpening=true;e.openingRetry=true;e.retryAfter=now
+                        -- One retry for this crossing only, if the game rejected the tap.
+                        if not a.retry and a.contact and now<a.contact then
+                            e.retryUntil=a.contact;e.retryAfter=now
                         else
-                            e.retryAfter=nil
+                            e.retryUntil=nil;e.retryAfter=nil
                         end
                     else
                         e.retryAfter=now+.025
@@ -4227,11 +4288,8 @@ connect(Run.Heartbeat,function(dt)
                 if (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
-                if action=="parry" and sprintState.whirlOpening(e,at) then
-                    -- Give the first contact a small frame cushion within the parry window.
-                    -- Absolute server start times already had one network leg removed above.
-                    local window=tonumber(cfg.Block.parryWindow) or .2
-                    lead=lead+math.min(.030,window*.15)
+                if action=="parry" and e.special=="whirl" then
+                    lead=sprintState.spinLead(e,at,now)
                 elseif e.ringProjectile then
                     -- Flight uses receipt-relative time, so retain RTT compensation.
                     e.ringContactAt=at
@@ -4296,16 +4354,21 @@ connect(Run.Heartbeat,function(dt)
     local key=chosenAction=="parry" and parryKey or dodgeKey
     if tap(key) then
         if chosen.ringProjectile then chosen.ringDispatchedAt=chosenAt end
-        local opening=chosenAction=="parry" and sprintState.whirlOpening(chosen,chosenAt)
-        if not chosen.special or opening then
+        local spin=chosenAction=="parry" and chosen.special=="whirl"
+        if not chosen.special or spin then
             local before
             if chosenAction=="parry" then before=native.parryAt else before=native.dodgeStarted end
             chosen.attempt={at=now,action=chosenAction,before=before,started=native.parryStarted,old=last}
+            if spin then
+                chosen.responded=false
+                chosen.attempt.contact=chosenAt
+                chosen.attempt.retry=chosen.retryUntil~=nil
+            end
             if fighting and sprintState.fightDefenseSent then sprintState.fightDefenseSent(now,chosenAt,chosenAction,chosen) end
             if not fighting then print(string.format("[Rin Parry] %s requested / %s / %.3fs before impact",chosenAction,tostring(chosen.name),chosenAt-now)) end
         else chosen.responded=true end
         if chosen.special=="whirl" then
-            chosen.openingRetry=nil;chosen.retryAfter=nil
+            chosen.retryUntil=nil;chosen.retryAfter=nil
             chosen.nextTry=now+math.max(.25,tonumber(chosen.attack.whirl.again) or .6)
         elseif chosenIndex and chosen.special and not fighting then table.remove(pending,chosenIndex) end
         lastAction=now
@@ -7463,10 +7526,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V6.98] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.99] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.98 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.99 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7487,7 +7550,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.98] Starting...")
+print("[Rin Hub V6.99] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
