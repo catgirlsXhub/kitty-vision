@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.99 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.00 | Combat and Gathering | authorized testing use only
+-- V7.00: Nerius Phase 2 sword waves, delayed spin band and lunge.
 -- V6.99: Predict Indolent Whirl from fresh positions and verify moving contacts.
 -- V6.98: Nerius pursuing branches, Trample sequence and both slam shockwaves.
 -- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
@@ -151,7 +152,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V6.99",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.00",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2698,7 +2699,7 @@ function sprintState.leapContact(e,root,now)
     return nil
 end
 local function geometry(e, useRaw)
-    if e.growth or e.pulseRing then return nil end -- native FX already show these
+    if (e.phaseTwo and not e.neriusLunge) or e.growth or e.pulseRing then return nil end -- native FX already show these
     if e.trampleEstimate then
         local pose=flatPose(rawPose(e.handle))
         if not pose then return nil end
@@ -2820,6 +2821,7 @@ function sprintState.markLob(e)
 end
 function sprintState.parrySource(e)
     if not e then return nil end
+    if e.neriusLunge and not e.neriusLunge.estimate then return e.neriusLunge.pose.Position end
     if e.lobFlight and e.lobOrigin then return e.lobOrigin end
     local pose=e.handle and e.handle.Parent and rawPose(e.handle)
     return pose and pose.Position or nil
@@ -2832,7 +2834,7 @@ local function facingForParry(e,root)
     if not e.handle or not e.handle.Parent then return false end
     local pose=rawPose(e.handle)
     if not pose then return false end
-    local point=(fighting and sprintState.parrySource(e)) or pose.Position
+    local point=((fighting or e.neriusLunge) and sprintState.parrySource(e)) or pose.Position
     local delta=point-root.Position
     local forward=root.CFrame.LookVector
     local to=Vector3.new(delta.X,0,delta.Z)
@@ -2844,7 +2846,57 @@ local function facingForParry(e,root)
     if to.Magnitude<.001 or look.Magnitude<.001 then return false end
     return look.Unit:Dot(to.Unit)>=math.cos(math.rad(75))
 end
+-- Phase two has three different clocks: traveling arcs, an expanding sword
+-- swing followed by a fixed band, and a moving blade along a short dash.
+function sprintState.phaseContact(e,root,now)
+    local p=e.phaseTwo
+    local cf=p.pose
+    if p.estimate and p.kind~="wave" and not p.fixed then cf=flatPose(rawPose(e.handle)) or cf end
+    if not cf then return nil end
+    local delay=e.impact-now
+    local v=root.AssemblyLinearVelocity
+    v=Vector3.new(v.X,0,v.Z)
+    if v.Magnitude>90 then v=Vector3.zero end
+    local function offset(dt)
+        return cf:PointToObjectSpace(root.Position+v*math.clamp(dt,0,.35))
+    end
+    if e.neriusLunge then
+        local l=e.neriusLunge
+        local r=math.clamp(root.Size.X*.5,.5,1.5)
+        local dt=delay
+        for i=1,3 do
+            local q=offset(dt)
+            dt=delay+math.clamp((-q.Z-l.front-r)/l.length,0,1)*e.duration
+        end
+        local q=offset(dt)
+        local depth=-q.Z
+        if math.abs(q.X)>l.width*.5+r or math.abs(q.Y)>l.top+root.Size.Y or depth< -l.back-r or depth>l.length+l.reach+r then return nil end
+        local exit=delay+math.clamp((depth+l.back+r)/l.length,0,1)*e.duration
+        if exit<-.015 then return nil end
+        -- Keep a late dash notification actionable while the blade overlaps.
+        return now+math.max(0,dt)
+    end
+    local dt=delay
+    if p.kind=="wave" then
+        for i=1,3 do
+            local q=offset(dt)
+            local dist=math.sqrt(q.X*q.X+q.Z*q.Z)
+            dt=delay+math.max(0,dist-p.from-p.margin)/p.speed
+        end
+    end
+    local q=offset(dt)
+    local dist=math.sqrt(q.X*q.X+q.Z*q.Z)
+    if math.abs(q.Y)>p.top or dt<-.04 then return nil end
+    if p.kind=="wave" then
+        if dist>p.reach+p.margin or dist+p.margin<p.from then return nil end
+        if -q.Z<dist*p.cos-p.margin then return nil end
+    elseif p.kind=="band" then
+        if math.abs(dist-p.radius)>p.band+1 then return nil end
+    elseif dist>p.radius+1 then return nil end
+    return now+math.max(0,dt)
+end
 local function threatened(e,root,action)
+    if e.phaseTwo then return sprintState.phaseContact(e,root,os.clock())~=nil end
     if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
     if e.growth then return not e.cancelled and e.reachable and e.character==player.Character end
     if e.pulseRing then
@@ -2865,12 +2917,6 @@ local function threatened(e,root,action)
         if e.contact then return e.contact(e,root,os.clock())~=nil end
         -- Snore is a ground-centered radial blast, not a frontal swing.
         return inside(shape,cf,size,root)
-    end
-    if e.neriusLunge then
-        local v=e.neriusLunge
-        local q=v.pose:PointToObjectSpace(root.Position)
-        local r=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.45,1.5)
-        return -q.Z>=-v.back-r and -q.Z<=v.length+v.front+r and math.abs(q.X)<=v.width/2+r and math.abs(q.Y)<=v.top+root.Size.Y
     end
     if not e.center and not e.charge then
         local origin=flatPose(rawPose(e.handle))
@@ -2921,21 +2967,11 @@ end
 -- Charge timing is based on estimated first contact along the dash, not
 -- simply the windup end. Refresh against the player's current position.
 local function chargeContact(e,root,now)
+    if e.phaseTwo then return sprintState.phaseContact(e,root,now) end
     if e.illfangLeap then return sprintState.leapContact(e,root,now) end
     if e.ringProjectile then return sprintState.ringContact(e,root,now) end
     if e.special and e.contact then return e.contact(e,root,now) end
     if not threatened(e,root) then return nil end
-    if e.neriusLunge then
-        local v=e.neriusLunge
-        local forward=-v.pose:PointToObjectSpace(root.Position).Z
-        local r=math.clamp(root.Size.Z*.5,.5,1.5)
-        -- First possible contact of the announced dash and blade footprint.
-        -- Client geometry is an estimate; server contact may differ.
-        local entry=math.clamp((forward-v.front-r)/v.length,0,1)*e.duration
-        local exit=math.clamp((forward+v.back+r)/v.length,0,1)*e.duration
-        if now>e.impact+exit+.035 then return nil end
-        return e.impact+entry
-    end
     local origin=e.chargeOrigin or flatPose(rawPose(e.handle))
     if not origin then return nil end
     local speed=positive(e.attack.speed)
@@ -3097,6 +3133,7 @@ local function clearFor(handle,keepUnresolvedSequence)
     local function same(e)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
+        if e.phaseTwo and (keepUnresolvedSequence or (not e.phaseTwo.estimate and e.phaseTwo.kind=="wave")) then return false end
         if e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
         if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+e.duration then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
@@ -3264,8 +3301,8 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         SwordTempest={"PARRY THE SEQUENCE","Consecutive strikes; dodge fallback"},
         HeartbeatPulse={"PARRY EACH PULSE","Three expanding rings; dodge fallback"},
         TwoHandSlam={"SLAM THEN SHOCKWAVE","Watch the impact and the ring"},
-        SwordWhirl={"WATCH THE WAVES","Reposition around the poison waves"},
-        SwordSpin={"SPIN THEN DETONATION","Move away from the follow-up band"},
+        SwordWhirl={"SWORD WHIRL","Tracking each incoming wave"},
+        SwordSpin={"SPIN THEN DETONATION","The outer ring hits separately"},
         Ensnare={"DODGE / KEEP MOVING","Vines cannot be parried"},
         HeartwoodGrowth={"TRACKING ROOT","Parry on contact if targeted"},
         Trample={"THREE STOMPS","Alternating feet / separate impacts"},
@@ -3364,10 +3401,90 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
         end
         return false
     end
+    -- Merge windup estimates with the corresponding server-timed FX. Keep
+    -- each wave independent even when several are in flight simultaneously.
+    function g.phase(handle,a,mob,p,at)
+        if not a or not mob or at~=at or at>os.clock()+8 then return end
+        local action,need=classification(a,a.deathblow and "deathblow" or a.tell,true,true)
+        if action~="parry" then
+            if need then g.alert("DEATHBLOW - MANUAL",string.format("Parry %d / %d",capacity(),need),1.5,3) end
+            return
+        end
+        local length=p.kind=="wave" and (p.reach-p.from)/p.speed or (p.duration or 0)
+        if at+length<os.clock()-.06 then return end
+        local best,gap=nil,math.huge
+        for _,old in ipairs(previews) do
+            local prev=old.phaseTwo
+            if prev and prev.kind==p.kind and old.handle==handle then
+                local diff=math.abs(old.impact-at)
+                local tolerance=(prev.estimate or p.estimate) and (p.kind=="wave" and .22 or .55) or .035
+                if diff<tolerance and diff<gap then best=old;gap=diff end
+            end
+        end
+        if best and (best.attempt or best.dispatched or best.responded) then return end
+        if best and p.estimate and (not p.fixed or not best.phaseTwo.estimate or best.phaseTwo.fixed) then return end
+        local e=best or {handle=handle,attack=a,bossData=mob,action=action,need=need,deathblowBoss=true,
+            name=a.id,charge=true,chargeStarted=true}
+        e.phaseTwo=p;e.timestamped=not p.estimate;e.impact=at;e.duration=length
+        if p.kind=="wave" then e.swingCount=a.hits;e.swingInterval=a.interval end
+        if p.kind=="dash" then
+            e.neriusLunge=p;e.chargeOrigin=p.pose
+        else
+            e.center=p.pose.Position;e.bossCircle=true;e.radius=p.radius or p.reach
+            if p.kind=="band" then e.name="SwordSpin detonation" end
+        end
+        if not best then queue(e) end
+    end
+    function g.dash(handle,a,mob,cf,length,at,duration,estimate)
+        local l=a.lunge
+        if not cf or not l or not positive(length) or not positive(duration) or duration>2 then return end
+        g.phase(handle,a,mob,{kind="dash",pose=cf,length=length,duration=duration,estimate=estimate,
+            front=l.blade,reach=l.reach or l.blade,back=l.back,width=l.width,top=l.top},at)
+    end
+    function g.spin(handle,a,mob,cf,at,finish,fixed)
+        if not cf or not a.detonate then return end
+        local d=a.detonate
+        g.phase(handle,a,mob,{kind="spin",pose=cf,radius=a.radius,top=22,estimate=true,fixed=fixed},at)
+        g.phase(handle,a,mob,{kind="band",pose=cf,radius=d.radius,band=d.band,top=d.height+5,estimate=true,fixed=fixed},finish or at+d.after)
+    end
+    function g.wave(handle,a,mob,cf,w,at,reach,estimate)
+        if not cf or not w or not (positive(w.speed) and positive(w.arc) and positive(w.from) and positive(reach)) or reach<=w.from then return end
+        g.phase(handle,a,mob,{kind="wave",pose=cf,from=w.from,speed=w.speed,reach=reach,top=w.top or 22,
+            cos=math.cos(math.rad(w.arc*.5)),margin=w.margin or 3,estimate=estimate},at)
+    end
+    function g.phaseTell(handle,a,mob,at)
+        local cf=flatPose(rawPose(handle))
+        if not cf then return end
+        if a.id=="SwordLunge" and a.lunge then
+            g.dash(handle,a,mob,cf,a.lunge.travel,at,a.lunge.dash,true)
+        elseif a.id=="SwordSpin" then
+            g.spin(handle,a,mob,cf,at,nil,false)
+        elseif a.id=="SwordWhirl" and a.wave then
+            -- A wave can already be in range when its launch packet arrives.
+            for i,turn in ipairs(a.turns) do
+                local angle=math.rad(turn)
+                local pose=cf*CFrame.Angles(0,angle,0)
+                g.wave(handle,a,mob,pose,a.wave,at+(i-1)*a.interval,a.wave.reach,true)
+            end
+        end
+    end
     function g.event(kind,...)
         local handle=...
         if not isNerius(handle) then return end
-        if kind=="GrowthStart" or kind=="GrowthEnd" then
+        if kind=="PoisonWave" then
+            local _,pose,_,w,_,starts,reach=...
+            if typeof(pose)~="CFrame" or type(starts)~="number" or type(w)~="table" then return end
+            local a,mob=attackOf(handle,"SwordWhirl")
+            if a then g.wave(handle,a,mob,flatPose(pose),w,os.clock()+starts-workspace:GetServerTimeNow(),reach,false) end
+        elseif kind=="SpinCharge" then
+            local _,center,starts,finish=...
+            if typeof(center)~="Vector3" or type(starts)~="number" or type(finish)~="number" or finish<starts then return end
+            local a,mob=attackOf(handle,"SwordSpin")
+            if a and a.detonate then
+                local d=a.detonate
+                g.phase(handle,a,mob,{kind="band",pose=CFrame.new(center),radius=d.radius,band=d.band,top=d.height+5},os.clock()+finish-workspace:GetServerTimeNow())
+            end
+        elseif kind=="GrowthStart" or kind=="GrowthEnd" then
             growthEvent(kind,...)
         elseif kind=="VineSpin" then
             -- Match the exported FX event: handle, center, initial angle,
@@ -3389,7 +3506,7 @@ local neriusGuide={branches={},rings={},alertUntil=0,priority=0}
             end
             if #g.rings>=32 then table.remove(g.rings,1) end
             table.insert(g.rings,{handle=handle,center=center,starts=starts,speed=speed,reach=reach,band=band,pulse=style=="pulse"})
-        elseif kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+        elseif kind=="BrandVeins" or kind=="RotTide" or kind=="RootSweep" then
             g.alert("WATCH THE GROUND","Moving hazard - use manual movement",2.5,2)
         elseif kind=="NeriusLifeRing" then
             g.alert("WATCH THE LIFE RINGS","Follow safe gaps; do not blindly parry",2.5,2)
@@ -3720,22 +3837,17 @@ connect(event.OnClientEvent,function(kind,...)
         end
         queue(e)
         return
-    elseif kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
+    elseif kind=="SpinCharge" or kind=="GrowthStart" or kind=="GrowthEnd" or kind=="VineSpin" or kind=="VineSpinEnd" or kind=="NeriusRing" or kind=="NeriusLifeRing" or kind=="BrandVeins" or kind=="PoisonWave" or kind=="RotTide" or kind=="RootSweep" then
         neriusGuide.event(kind,...)
     elseif kind=="LungeDash" then
         local handle,from,to,serverStart,duration=...
         if not neriusGuide.isNerius(handle) or typeof(from)~="Vector3" or typeof(to)~="Vector3" or type(serverStart)~="number" or not positive(duration) then return end
         local a,mob=attackOf(handle,"SwordLunge")
         if not a or a.kind~="lunge" or not a.lunge then return end
-        local action,need=classification(a,"deathblow",nil,true)
         local d=Vector3.new(to.X-from.X,0,to.Z-from.Z)
         if d.Magnitude<.1 or duration>2 then return end
-        if action~="parry" or weaponAway() then neriusGuide.alert("DEATHBLOW - MANUAL",string.format("Parry %d / %d; check weapon",capacity(),need or 210),1.5,3);return end
         local start=os.clock()+serverStart-workspace:GetServerTimeNow()
-        if start+duration<os.clock()-.035 or start>os.clock()+5 then return end
-        for _,e in ipairs(pending) do if e.neriusLunge and e.handle==handle and math.abs(e.impact-start)<.05 then return end end
-        queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=true,tell="deathblow",name="SwordLunge",impact=start,duration=duration,charge=true,chargeStarted=true,chargeOrigin=CFrame.lookAt(from,from+d.Unit),bossData=mob,neriusLunge={pose=CFrame.lookAt(from,from+d.Unit),length=d.Magnitude,front=positive(a.lunge.blade) or 0,back=tonumber(a.lunge.back) or 0,width=positive(a.lunge.width) or 10,top=positive(a.lunge.top) or 12}})
-        neriusGuide.alert("FACE BOSS / PARRY","SwordLunge - timing estimated from dash",1.5,2)
+        neriusGuide.dash(handle,a,mob,CFrame.lookAt(from,from+d.Unit),d.Magnitude,start,duration,false)
     elseif kind=="ClashStart" then
         local attacker,target,duration,_,pinned,rings=...
         if (attacker==player.Character or target==player.Character) and not pinned and type(rings)=="table" and type(rings.arcs)=="table" then
@@ -3832,6 +3944,10 @@ connect(event.OnClientEvent,function(kind,...)
                     table.insert(pending,e)
                 end
             end
+        end
+        if mob and mob.id=="NeriusTheEvilTreant" and a and (id=="SwordWhirl" or id=="SwordSpin" or id=="SwordLunge") then
+            neriusGuide.phaseTell(handle,a,mob,os.clock()+math.max(0,windup+(tonumber(hold) or 0)))
+            return
         end
         if mob and mob.id=="NeriusTheEvilTreant" and a and id=="Trample" then
             neriusGuide.trample(handle,a,mob,os.clock()+math.max(0,windup+(tonumber(hold) or 0)))
@@ -3933,7 +4049,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bosses may launch an independent area warning and start another
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
-                if e.ringProjectile or e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
+                if e.phaseTwo or e.ringProjectile or e.growth or (e.pulseRing and not e.pulseRing.pulse) then return false end
                 if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
@@ -4029,6 +4145,10 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bind anonymous warnings to the attack that actually classified
             -- them so the next telegraph cannot change their defense rules.
             if a and id==nil then id=recent.id end
+        end
+        if mob and mob.id=="NeriusTheEvilTreant" and a and a.id=="SwordSpin" and a.detonate then
+            neriusGuide.spin(handle,a,mob,CFrame.new(center),receivedAt+math.max(0,duration),nil,true)
+            return
         end
         if a and (a.feint or a.id=="BlightBrand" or a.id=="HeartbeatPulse" or a.id=="SwordLunge" and a.kind=="lunge") then return end
         if a and a.id=="SwordTempest" then
@@ -4135,6 +4255,7 @@ connect(event.OnClientEvent,function(kind,...)
                 for _,e in ipairs(pending) do
                     if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker then
                         local deadline=e.impact
+                        if e.phaseTwo then deadline=(e.attempt or e.dispatched) and e.phaseSentAt or nil end
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
                         -- An older hit from this mob cannot consume a future Whirl.
                         if e.special=="whirl" then
@@ -4285,7 +4406,11 @@ connect(Run.Heartbeat,function(dt)
             if action then
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
                 local lead=leadFor(action,e.center~=nil or e.natoRadial)
-                if (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
+                if e.phaseTwo then
+                    local window=tonumber(action=="parry" and cfg.Block.parryWindow or cfg.Dodge.perfectWindow) or .2
+                    local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+                    lead=window*.44+math.min(frameTime,window*.13)+ping*(e.timestamped and .5 or 1)
+                elseif (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
                 if action=="parry" and e.special=="whirl" then
@@ -4295,7 +4420,7 @@ connect(Run.Heartbeat,function(dt)
                     e.ringContactAt=at
                 elseif e.charge and action=="parry" and not e.neriusLunge and not e.special then
                     lead=lead+math.min(.035,(tonumber(cfg.Block.parryWindow) or .2)*.175)
-                elseif not e.center and action=="parry" then
+                elseif not e.phaseTwo and not e.center and action=="parry" then
                     -- Small early cushion for melee only; the tested charge lead is unchanged.
                     lead=lead+math.min(.015,(tonumber(cfg.Block.parryWindow) or .2)*.075)
                 end
@@ -4353,6 +4478,7 @@ connect(Run.Heartbeat,function(dt)
     for i=#pending,1,-1 do if pending[i]==chosen then chosenIndex=i;break end end
     local key=chosenAction=="parry" and parryKey or dodgeKey
     if tap(key) then
+        if chosen.phaseTwo then chosen.phaseSentAt=chosenAt end
         if chosen.ringProjectile then chosen.ringDispatchedAt=chosenAt end
         local spin=chosenAction=="parry" and chosen.special=="whirl"
         if not chosen.special or spin then
@@ -7526,10 +7652,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V6.99] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.00] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.99 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.00 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7550,7 +7676,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.99] Starting...")
+print("[Rin Hub V7.00] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
