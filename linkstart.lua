@@ -3,8 +3,9 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.01 | Combat and Gathering | authorized testing use only
--- V7.01: armed pulse safe zone, inward healing rings, Tempest clip-synchronized followups.
+-- Rin Hub V7.02 | Combat and Gathering | authorized testing use only
+-- V7.02: Tempest finale independent clip/area tracking and radial defense.
+-- V7.01: armed pulses, inward healing rings, clip-synchronized followups.
 -- V6.99: Predict Indolent Whirl from fresh positions and verify moving contacts.
 -- V6.98: Nerius pursuing branches, Trample sequence and both slam shockwaves.
 -- V6.97: Verify the Indolent Treant Whirl opener separately from repeat contacts.
@@ -152,7 +153,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.01",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.02",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2730,10 +2731,12 @@ local function geometry(e, useRaw)
         return "cylinder",CFrame.new(pos),Vector3.new(r.radius*2,r.top,r.radius*2)
     end
     if e.skewer or e.tempestRadial then
-        local pose=flatPose(rawPose(e.handle))
+        local raw=rawPose(e.handle)
+        local pose=e.tempestFinale and raw and CFrame.new(raw.Position) or flatPose(raw)
         if not pose then return nil end
-        local height=e.attack.top or 14
+        local height=e.tempestHeight or e.attack.top or 14
         local base=bossStrikePose(e,pose,height)
+        if not base and e.tempestFinale then base=pose*CFrame.new(0,height*.5-(tonumber(e.bossData.hipHeight) or 9)-1,0) end
         if not base then return nil end
         return "cylinder",base,Vector3.new(e.radius*2,height,e.radius*2)
     end
@@ -3206,7 +3209,7 @@ local function effectiveAction(e,away,root)
         if (nerius or indolent) and not e.need and not e.neriusLunge and e.attack and (not e.attack.noAutoParry or e.attack.id=="SwordTempest") and not e.attack.noAutoDodge and sprintState.combatFocus() and autoDodge and not e.charge then
             local native=feintState.defense(os.clock())
             local ready=nerius and feintState.readyAt("parry",native) or lastParry+(tonumber(cfg.Block.parryCooldown) or 1.2)
-            local area=e.center~=nil
+            local area=e.center~=nil or e.tempestFinale
             local parryLead=leadFor("parry",area)
             local dodgeLead=leadFor("dodge",area)
             local now=os.clock()
@@ -3214,7 +3217,14 @@ local function effectiveAction(e,away,root)
             local parryUnavailable=not autoParry or (root and not facingForParry(e,root))
             -- Select the fallback early enough for the native feint/recovery path.
             -- Keep a currently viable parry as the preferred response.
-            if dodgeReady<=e.impact-dodgeLead+.035 and (parryUnavailable or ready>e.impact-parryLead*.5) then
+            local lastParryOpportunity=e.impact-parryLead*.5
+            if e.tempestFinale then
+                -- The final slash comes just over a second after Frenzy; keep
+                -- parry selected if the real cooldown clears before impact.
+                local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+                lastParryOpportunity=e.impact-math.max(.015,ping*.5)
+            end
+            if dodgeReady<=e.impact-dodgeLead+.035 and (parryUnavailable or ready>lastParryOpportunity) then
                 if now>=e.impact-dodgeLead-math.max(.14,frameTime*2)-cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) then return "dodge" end
             end
         end
@@ -3224,8 +3234,8 @@ local function effectiveAction(e,away,root)
             and not away and not e.need and not e.neriusLunge and not (e.attack and e.attack.noAutoDodge) then
             local now=os.clock()
             local dt=e.impact-now
-            local parryLead=leadFor("parry",e.center~=nil)
-            local dodgeLead=leadFor("dodge",e.center~=nil)
+            local parryLead=leadFor("parry",e.center~=nil or e.tempestFinale)
+            local dodgeLead=leadFor("dodge",e.center~=nil or e.tempestFinale)
             local native=feintState.defense(now)
             local parryReady=feintState.readyAt("parry",native)
             local dodgeReady=feintState.readyAt("dodge",native)
@@ -3279,6 +3289,7 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
     local lifeCurve=loadModule(shared,"LifeRings")
     local function reset()
         if g.tempest then for _,e in ipairs(g.tempest.entries) do e.cancelled=true end;g.tempest=nil end
+        if g.finale then g.finale.cancelled=true;g.finale=nil end
         for _,r in ipairs(g.lifeRings) do if r.entry then r.entry.cancelled=true end end
         for _,r in ipairs(g.rings) do if r.entry then r.entry.cancelled=true end end
         table.clear(g.lifeRings)
@@ -3551,11 +3562,19 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         local t=g.tempest
         return sameTempestHandle(t,handle) and os.clock()<=t.start+13
     end
-    function g.cancelTempest(handle)
+    function g.finaleActive(handle)
+        local e=g.finale
+        return sameTempestHandle(e,handle) and not e.cancelled and os.clock()<=e.impact+.35
+    end
+    function g.cancelTempest(handle,keepFinal)
         local t=g.tempest
-        if not sameTempestHandle(t,handle) then return end
-        for _,e in ipairs(t.entries) do e.cancelled=true end
-        g.tempest=nil
+        local e=g.finale
+        local keep=keepFinal and g.finaleActive(handle) and (e.finaleCue or 0)>0
+        if sameTempestHandle(t,handle) then
+            for _,v in ipairs(t.entries) do if v~=e or not keep then v.cancelled=true end end
+            g.tempest=nil
+        end
+        if sameTempestHandle(e,handle) and not keep then e.cancelled=true;g.finale=nil end
     end
     function g.tempestSubstep(handle,id)
         if not g.tempestActive(handle) then return false end
@@ -3572,10 +3591,15 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
                 radius=radius,tempestRadial=radius~=nil,sequenceStart=start,tempestEstimate=true,tempestSequence=true,
                 step=step,blow=blow,swingIndex=#t.entries+1,swingCount=13,swingInterval=.35}
             t.entries[#t.entries+1]=e
+            if step and t.steps[step].clip=="TempestFinale" then
+                e.tempestFinale=true;e.tempestHeight=a.tempest.spin.top;e.bossCircle=true;e.finaleCue=0
+                g.finale=e
+            end
             -- If the explicit circle arrived first, preserve its server warning.
             for _,old in ipairs(previews) do
                 if radius and old.handle==handle and old.center and old.name==a.id and math.abs(old.impact-e.impact)<.25 then
                     e.center=old.center;e.groundY=old.groundY;e.follow=old.follow;e.radius=old.radius;e.impact=old.impact;e.tempestEstimate=false;e.tempestRadial=false
+                    if e.tempestFinale then e.finaleCue=3 end
                     old.cancelled=true;break
                 end
             end
@@ -3595,7 +3619,85 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
             e.swingInterval=math.max(.15,math.min(prev,next))
         end
     end
+    -- The final slash can occur after the estimated sequence has drifted or
+    -- been cleared. Its own native clip has impact 0.9s, independently of
+    -- the initial Tempest windup. Never require the earlier step to survive.
+    local function finaleData(handle)
+        local a,mob=attackOf(handle,"SwordTempest")
+        if not a or not a.tempest or not a.tempest.spin then return end
+        for _,step in ipairs(a.tempest.steps or {}) do
+            if step.clip=="TempestFinale" then
+                for _,blow in ipairs(step.blows or {}) do
+                    if blow.spin and positive(blow.t) then return a,mob,step,blow end
+                end
+            end
+        end
+    end
+    function g.armFinale(handle,at,source,area)
+        if not isNerius(handle) or type(at)~="number" or at<os.clock()-.035 or at>os.clock()+4 then return false end
+        local a,mob,step,blow=finaleData(handle)
+        if not a then return false end
+        local e=g.finale
+        if not sameTempestHandle(e,handle) or e.cancelled then e=nil end
+        if e and (e.finaleCue or 0)>source then return true end
+        if e and (e.finaleCue or 0)==source and source>=2 and math.abs(e.impact-at)<.20 then return true end
+        if e and (e.attempt or e.dispatched or e.responded) then
+            -- A genuinely later animation cue can replace a premature estimate;
+            -- never re-tap for a duplicate or shift an already confirmed parry.
+            if source<2 or (e.finaleCue or 0)>=source or e.responded or at-e.impact<.24 then return true end
+            e.attempt=nil;e.dispatched=nil;e.retryAfter=nil
+        end
+        if not e then
+            local attack=table.clone(a);attack.noAutoParry=false;attack.kind="melee"
+            e={handle=handle,attack=attack,bossData=mob,bossCircle=true,action="parry",name="SwordTempest",
+                tempestFinale=true,tempestSequence=true,tempestRadial=true,tempestHeight=a.tempest.spin.top,
+                radius=a.tempest.spin.radius,swingCount=13,swingIndex=13,swingInterval=.35,blow=blow}
+            g.finale=e
+        end
+        e.impact=at;e.finaleCue=source;e.tempestEstimate=source<2;e.cancelled=false
+        if area then
+            e.center=area.center;e.radius=area.radius;e.groundY=area.groundY;e.follow=area.follow;e.tempestRadial=false
+        end
+        if not table.find(pending,e) and canQueue(e) then queue(e) end
+        return true
+    end
+    function g.finaleClip(handle,options)
+        if not isNerius(handle) then return end
+        local _,_,step,blow=finaleData(handle)
+        if not step then return end
+        options=type(options)=="table" and options or {}
+        if options.loop then return end
+        if options.after then
+            -- Deferred clips start at the end of the prior animation; retain
+            -- the frenzy-rebased deadline rather than treating receipt as start.
+            local e=g.finale
+            if g.finaleActive(handle) then g.armFinale(handle,e.impact,1) end
+            return
+        end
+        local target=(step.from or 0)+blow.t
+        local dt=target-(tonumber(options.from) or 0)
+        local knots=options.knots
+        if type(knots)=="table" and #knots>0 then
+            local prev=knots[1]
+            if type(prev)=="table" and type(prev.real)=="number" and type(prev.clip)=="number" then
+                dt=prev.real+math.max(0,target-prev.clip)
+                for i=2,#knots do
+                    local k=knots[i]
+                    if type(k)~="table" or type(k.real)~="number" or type(k.clip)~="number" then break end
+                    if target<=k.clip and k.clip>prev.clip then
+                        dt=prev.real+math.clamp((target-prev.clip)/(k.clip-prev.clip),0,1)*(k.real-prev.real);break
+                    end
+                    prev=k;dt=prev.real+target-prev.clip
+                end
+            end
+        end
+        if dt<-.035 or dt>3 then return end
+        if g.armFinale(handle,os.clock()+math.max(0,dt),2) then
+            g.alert("TEMPEST / FINAL SLASH","Parry the final spinning AoE",math.max(.35,dt+.35),3)
+        end
+    end
     function g.tempestClip(handle,clip,options)
+        if clip=="TempestFinale" then g.finaleClip(handle,options);return end
         if not g.tempestActive(handle) or type(clip)~="string" then return end
         options=type(options)=="table" and options or {}
         if options.after or options.loop then return end
@@ -3609,6 +3711,12 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         if not index then return end
         t.seen[index]=true
         local step=t.steps[index]
+        if clip=="SwordFrenzy" then
+            -- Rebase the final estimate to the last real animation start, even
+            -- if the initial telegraph clock drifted across the three leaps.
+            local _,_,final,blow=finaleData(handle)
+            if final then g.armFinale(handle,now+final.at-step.at+blow.t,1) end
+        end
         for _,e in ipairs(t.entries) do
             if e.step==index and e.tempestEstimate and not (e.cancelled or e.attempt or e.dispatched or e.responded) then
                 local target=(step.from or 0)+e.blow.t
@@ -3633,6 +3741,10 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         end
     end
     function g.tempestArea(entry)
+        local finale=g.finale
+        if entry.name=="TempestFinale" or (g.finaleActive(entry.handle) and math.abs(entry.radius-finale.radius)<5 and math.abs(entry.impact-finale.impact)<.55) then
+            return g.armFinale(entry.handle,entry.impact,3,entry)
+        end
         if not g.tempestActive(entry.handle) then return false end
         local best,gap
         for _,e in ipairs(g.tempest.entries) do
@@ -3794,7 +3906,8 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
         local now=workspace:GetServerTimeNow()
         trackGrowth(root,now)
         g.trackLife(root,now)
-        if g.tempest and (not isNerius(g.tempest.handle) or os.clock()>g.tempest.start+13) then g.cancelTempest(g.tempest.handle) end
+        if g.tempest and (not isNerius(g.tempest.handle) or os.clock()>g.tempest.start+13) then g.cancelTempest(g.tempest.handle,true) end
+        if g.finale and (not isNerius(g.finale.handle) or os.clock()>g.finale.impact+.5) then g.finale.cancelled=true;g.finale=nil end
         local nextAt,nextPulse=nil,false
         for i=#g.rings,1,-1 do
             local r=g.rings[i]
@@ -4119,8 +4232,11 @@ connect(event.OnClientEvent,function(kind,...)
         local isBoss=nato or mob and mob.boss~=nil or handle:GetAttribute("Boss")==true or (model and model:GetAttribute("Boss")==true)
         local key=mobState.handleOf(handle) or handle
         if model then key=mobState.handleOf(model) or key end
+        if id=="TempestFinale" and neriusGuide.isNerius(handle) then
+            neriusGuide.armFinale(handle,os.clock()+math.max(0,windup+(tonumber(hold) or 0)),2);return
+        end
         if neriusGuide.tempestSubstep(handle,id) then return end
-        if id~="SwordTempest" and type(id)=="string" and neriusGuide.tempestActive(handle) then neriusGuide.cancelTempest(handle) end
+        if id~="SwordTempest" and type(id)=="string" and neriusGuide.tempestActive(handle) then neriusGuide.cancelTempest(handle,true) end
         lastTell[key]={attack=a,tell=tell,id=id,expires=os.clock()+math.max(4,windup+(tonumber(hold) or 0)+2)}
         -- An explicit AoE warning may have arrived before this telegraph.
         -- Keep matching live area entries and resolve their classification now.
@@ -4217,7 +4333,7 @@ connect(event.OnClientEvent,function(kind,...)
         end
         if not a or (a.kind~="melee" and a.kind~="charge") then
             -- Drop stale melee windups, while retaining explicit area warnings.
-            local function oldMelee(e) return not e.ringProjectile and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
+            local function oldMelee(e) return not e.ringProjectile and not e.tempestFinale and not e.center and not (e.special and e.name==id) and not (e.neriusLunge and id=="SwordLunge") and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) end
             for i=#pending,1,-1 do if oldMelee(pending[i]) then table.remove(pending,i) end end
             for i=#previews,1,-1 do if oldMelee(previews[i]) then removePreview(i) end end
             return
@@ -4226,7 +4342,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- Bosses may launch an independent area warning and start another
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
-                if e.phaseTwo or e.ringProjectile or e.growth or e.lifeRing or e.pulseRing then return false end
+                if e.phaseTwo or e.ringProjectile or e.growth or e.lifeRing or e.pulseRing or e.tempestFinale then return false end
                 if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
@@ -4382,7 +4498,7 @@ connect(event.OnClientEvent,function(kind,...)
                 if ok then entry.groundY=y end
             end
             if entry.bossCircle and id=="Trample" and neriusGuide.matchStomp(entry) then return end
-            if entry.bossCircle and id=="SwordTempest" and neriusGuide.tempestArea(entry) then return end
+            if entry.bossCircle and (id=="SwordTempest" or id=="TempestFinale") and neriusGuide.tempestArea(entry) then return end
             -- Ignore retransmissions of the same warning, but retain distinct hits.
             for _,old in ipairs(previews) do
                 if (old.bossCircle or old.mobData==mob) and old.handle==handle and old.name==id and old.center and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.045 and math.abs(old.radius-radius)<.1 then return end
@@ -4397,7 +4513,7 @@ connect(event.OnClientEvent,function(kind,...)
         -- Explicit Cancel, Feint and NPCSkid still clear the interrupted attack.
         local involvesLocal=ambiguous and character~=nil and (handle==character or other==character)
         if typeof(handle)=="Instance" then
-            local keep=(involvesLocal and handle~=character) or ((ambiguous or kind=="NPCSkid") and neriusGuide.tempestActive(handle))
+            local keep=(involvesLocal and handle~=character) or ((ambiguous or kind=="NPCSkid") and (neriusGuide.tempestActive(handle) or neriusGuide.finaleActive(handle)))
             if not keep then neriusGuide.cancelTempest(handle) end
             clearFor(handle,keep)
             if not keep then
@@ -4405,7 +4521,7 @@ connect(event.OnClientEvent,function(kind,...)
             end
         end
         if ambiguous and typeof(other)=="Instance" then
-            local keep=(involvesLocal and other~=character) or (ambiguous and neriusGuide.tempestActive(other))
+            local keep=(involvesLocal and other~=character) or (ambiguous and (neriusGuide.tempestActive(other) or neriusGuide.finaleActive(other)))
             if not keep then neriusGuide.cancelTempest(other) end
             clearFor(other,keep)
             if not keep then
@@ -4437,7 +4553,7 @@ connect(event.OnClientEvent,function(kind,...)
                             if deadline and receivedAt<deadline-.035 then deadline=nil end
                         end
                         -- Feedback from the slam itself must not consume its traveling wave.
-                        if (e.growth or e.lifeRing or e.pulseRing) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if (e.growth or e.lifeRing or e.pulseRing or e.tempestFinale) and not (e.attempt or e.dispatched) then deadline=nil end
                         if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
@@ -4580,7 +4696,7 @@ connect(Run.Heartbeat,function(dt)
             local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
             if action then
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
-                local lead=leadFor(action,e.center~=nil or e.natoRadial)
+                local lead=leadFor(action,e.center~=nil or e.natoRadial or e.tempestFinale)
                 if e.phaseTwo then
                     local window=tonumber(action=="parry" and cfg.Block.parryWindow or cfg.Dodge.perfectWindow) or .2
                     local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
@@ -4595,7 +4711,7 @@ connect(Run.Heartbeat,function(dt)
                     e.ringContactAt=at
                 elseif e.charge and action=="parry" and not e.neriusLunge and not e.special then
                     lead=lead+math.min(.035,(tonumber(cfg.Block.parryWindow) or .2)*.175)
-                elseif not e.phaseTwo and not e.center and action=="parry" then
+                elseif not e.phaseTwo and not e.center and not e.tempestFinale and action=="parry" then
                     -- Small early cushion for melee only; the tested charge lead is unchanged.
                     lead=lead+math.min(.015,(tonumber(cfg.Block.parryWindow) or .2)*.075)
                 end
@@ -7827,10 +7943,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.01] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.02] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.01 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.02 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7851,7 +7967,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.01] Starting...")
+print("[Rin Hub V7.02] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
