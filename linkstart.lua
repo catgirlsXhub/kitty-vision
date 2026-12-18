@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V6.95 | Combat and Gathering | authorized testing use only
+-- Rin Hub V6.96 | Combat and Gathering | authorized testing use only
+-- V6.96: Redesign Life Skills, Experimental and Config.
 -- V6.95: Spectator animation priority and combat cues, Aurora interface.
 -- V6.94: Refresh streamed spectate areas and center ESP on the watched player.
 -- V6.93: Keep the Floor 3 guide active through stairs and the summit teleport.
@@ -147,7 +148,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V6.95",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V6.96",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -369,29 +370,6 @@ local hitboxBtn=switch(combat,"Show hitboxes",260,84,224)
 local ignorePlayersBtn=switch(combat,"Ignore players",260,148,224)
 local ignoreAlliesBtn=switch(combat,"Ignore allies",260,212,224)
 local clashBtn=switch(combat,"Auto clash",260,276,224)
-label(life,"Life Skills",0,0,480,28,19,true)
-heading(life,"GATHERING",0,40,480)
-local fishBtn=switch(life,"Auto fish",0,70,480,"Equip a fishing rod first")
-line(life,0,115,480,1)
-local gatherBtn=switch(life,"Auto skill check",0,128,480,"Trees, ores and plants")
-label(config,"Config",0,0,480,28,19,true)
-heading(config,"KEYBINDS",0,40,480)
-label(config,"Menu",0,72,260,30,12,true)
-local menuKeyPill=smallButton(config,"Right Shift",354,72,126,30)
-menuKeyPill.Active=false;menuKeyPill.AutoButtonColor=false
-label(config,"Open the three-dot menu next to Auto Parry or Auto Dodge.",0,115,480,20,11,false,COLORS.dim)
-local resetBinds=smallButton(config,"Reset defense keybinds",0,152,200,32)
-line(panel,201,610,543,1)
-do
-    local keycap=new("Frame",panel,{Position=UDim2.fromOffset(224,623),Size=UDim2.fromOffset(94,25),BackgroundColor3=COLORS.surface,BorderSizePixel=0})
-    round(keycap,6);stroke(keycap)
-    label(keycap,"Right Shift",0,0,94,25,10,true,COLORS.text,Enum.TextXAlignment.Center)
-    label(panel,"Hide menu",328,621,130,28,11,false,COLORS.dim)
-end
-local unloadBtn=smallButton(panel,"Unload",614,620,108,32)
-unloadBtn.TextColor3=COLORS.red
-unloadBtn.BackgroundColor3=Color3.fromRGB(49,30,40)
-unloadBtn:FindFirstChildOfClass("UIStroke").Color=Color3.fromRGB(111,66,79)
 local function paintSwitch(b,on,holdKey)
     local v=switches[b];if not v then return end
     v.text.Text=v.name..(holdKey and ("  ["..holdKey.."]") or "")
@@ -422,10 +400,127 @@ local function paintSwitch(b,on,holdKey)
         v.trackTween:Play();v.knobTween:Play()
     end
 end
+-- Roomier controls on the three shorter pages. Each page fits without scrolling.
+do
+    local mint,lavender,blue=COLORS.white,Color3.fromRGB(202,181,255),Color3.fromRGB(148,201,255)
+    local function pen(parent,color)
+        return function(x,y,w,h,angle,tint)
+            local f=line(parent,x,y,w,h)
+            f.AnchorPoint=Vector2.new(.5,.5);f.BackgroundColor3=tint or color
+            f.Rotation=angle or 0;round(f,math.min(w,h)/2)
+            return f
+        end
+    end
+    local function icon(parent,kind,tint)
+        local tile=new("Frame",parent,{Position=UDim2.new(0,14,.5,-20),Size=UDim2.fromOffset(40,40),BackgroundColor3=tint,BackgroundTransparency=.89,BorderSizePixel=0})
+        round(tile,12);stroke(tile,tint).Transparency=.76
+        local p=pen(tile,tint)
+        if kind=="fish" then
+            p(18,20,16,10);p(28,18,9,3,-40);p(28,22,9,3,40);p(15,19,3,3,0,COLORS.black)
+            p(16,28,11,2);p(25,28,4,2)
+        elseif kind=="skill" then
+            local ring=p(20,20,22,22);ring.BackgroundTransparency=1;stroke(ring,tint).Thickness=2
+            p(17,21,7,3,45);p(23,19,11,3,-47)
+        elseif kind=="leaf" then
+            p(20,22,2,19);p(15,19,12,6,40);p(25,15,13,6,-40);p(25,24,11,5,-40)
+        elseif kind=="travel" then
+            for _,x in ipairs({15,23}) do p(x,16,13,3,45);p(x,24,13,3,-45) end
+        else
+            p(12,27,7,7);p(28,13,7,7);p(12,22,2,9);p(20,19,18,2);p(28,16,2,7)
+        end
+    end
+    function aurora.card(page,y,h)
+        local card=new("Frame",page,{Position=UDim2.fromOffset(4,y),Size=UDim2.fromOffset(476,h),BorderSizePixel=0,BackgroundColor3=COLORS.row})
+        round(card,16);stroke(card,COLORS.rowStroke)
+        new("UIGradient",card,{Rotation=32,Color=ColorSequence.new(Color3.new(1,1,1),Color3.fromRGB(173,175,211))})
+        return card
+    end
+    function aurora.control(page,y,name,desc,kind)
+        local b=switch(page,name,4,y,476,desc,66)
+        local v=switches[b]
+        v.accent.Visible=false;v.state.Visible=false
+        v.track.Position=UDim2.fromOffset(418,22)
+        v.text.Position=UDim2.fromOffset(68,12);v.text.Size=UDim2.fromOffset(338,21);v.text.Font=Enum.Font.GothamBold
+        v.description.Position=UDim2.fromOffset(68,35);v.description.Size=UDim2.fromOffset(338,18);v.description.TextSize=13
+        icon(b,kind,({fish=blue,skill=lavender,leaf=mint,travel=mint,guide=blue})[kind])
+        if kind=="fish" then
+            local key=label(b,"F6",162,13,30,19,10,true,blue,Enum.TextXAlignment.Center)
+            key.BackgroundTransparency=.86;key.BackgroundColor3=blue;round(key,5)
+        end
+        paintSwitch(b,false)
+        return b
+    end
+    function aurora.destination(page)
+        local b=smallButton(page,"Labyrinth entrance",4,49,476,109)
+        b.TextTransparency=1;b.BackgroundColor3=Color3.new(1,1,1)
+        b:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(0,16)
+        local wash=b:FindFirstChildOfClass("UIGradient")
+        wash.Rotation=15;wash.Color=ColorSequence.new(Color3.fromRGB(21,51,69),Color3.fromRGB(54,43,94))
+        label(b,"DESTINATION",19,13,240,17,10,true,mint)
+        local title=label(b,b.Text,18,33,311,32,22,true,COLORS.text)
+        title.TextWrapped=false;title.TextTruncate=Enum.TextTruncate.AtEnd
+        label(b,"Click to change destination",19,72,260,20,12,false,COLORS.dim)
+        b:GetPropertyChangedSignal("Text"):Connect(function() title.Text=b.Text end)
+        -- A dotted route leading to a summit flag.
+        local p=pen(b,lavender)
+        for i=0,19 do
+            local t=i/19
+            p(323+t*108,79-39*t-11*math.sin(t*6.28),3,3,0,i<10 and blue or mint)
+        end
+        for _,v in ipairs({{323,79,blue},{431,40,mint}}) do
+            local dot=p(v[1],v[2],9,9,0,v[3]);stroke(dot,v[3]).Transparency=.5
+        end
+        p(431,29,2,22,0,mint);p(439,22,15,8,0,mint)
+        for _,xy in ipairs({{342,29},{380,83},{409,20},{449,67}}) do
+            p(xy[1],xy[2],2,8);p(xy[1],xy[2],7,2)
+        end
+        return b
+    end
+end
+label(life,"Life Skills",0,0,480,28,19,true)
+life.CanvasSize=UDim2.fromOffset(0,504)
+local fishBtn=aurora.control(life,49,"Auto fish","Equip a fishing rod near water","fish")
+aurora.gatherSection=new("Frame",life,{Position=UDim2.fromOffset(4,130),Size=UDim2.fromOffset(476,36),BackgroundTransparency=1})
+heading(aurora.gatherSection,"GATHERING",0,5,476)
+local gatherBtn=aurora.control(life,172,"Auto skill check","Complete checks for trees, ores and plants","skill")
+label(config,"Config",0,0,480,28,19,true)
+config.CanvasSize=UDim2.fromOffset(0,504)
+aurora.keys=aurora.card(config,276,222)
+local resetBinds
+do
+    local card=aurora.keys
+    label(card,"KEYBINDS",18,13,180,22,11,true,COLORS.white)
+    resetBinds=smallButton(card,"Reset defense keys",301,10,157,30)
+    resetBinds.TextSize=12;resetBinds.TextColor3=Color3.fromRGB(255,191,196)
+    aurora.bindingLabels={}
+    for i,item in ipairs({{"Menu","menu"},{"Auto Parry","parry"},{"Auto Dodge","dodge"}}) do
+        local y=47+(i-1)*42
+        line(card,18,y,440,1).BackgroundTransparency=.52
+        label(card,item[1],18,y+1,165,40,13,true)
+        local key=label(card,i==1 and "Right Shift" or "Unbound",234,y+7,224,28,12,true,COLORS.dim,Enum.TextXAlignment.Right)
+        key.TextWrapped=false;key.TextTruncate=Enum.TextTruncate.AtEnd
+        aurora.bindingLabels[item[2]]=key
+    end
+    label(card,"Change defense keys in Combat using the three-dot menus.",18,178,440,28,12,false,COLORS.dim)
+end
+line(panel,201,610,543,1)
+do
+    local keycap=new("Frame",panel,{Position=UDim2.fromOffset(224,623),Size=UDim2.fromOffset(94,25),BackgroundColor3=COLORS.surface,BorderSizePixel=0})
+    round(keycap,6);stroke(keycap)
+    label(keycap,"Right Shift",0,0,94,25,10,true,COLORS.text,Enum.TextXAlignment.Center)
+    label(panel,"Hide menu",328,621,130,28,11,false,COLORS.dim)
+end
+local unloadBtn=smallButton(panel,"Unload",614,620,108,32)
+unloadBtn.TextColor3=COLORS.red
+unloadBtn.BackgroundColor3=Color3.fromRGB(49,30,40)
+unloadBtn:FindFirstChildOfClass("UIStroke").Color=Color3.fromRGB(111,66,79)
 local binds={parry={key=nil,mode="Toggle",held=false,button=parryBind,modeButton=parryMode,clear=parryClear},dodge={key=nil,mode="Toggle",held=false,button=dodgeBind,modeButton=dodgeMode,clear=dodgeClear}}
 local capture=nil
 local function paintBindings()
     for which,b in pairs(binds) do
+        local readout=aurora.bindingLabels[which]
+        readout.Text=b.key and (b.key.Name.."   /   "..b.mode) or "Unbound"
+        readout.TextColor3=b.key and COLORS.white or COLORS.dim
         b.button.Text=capture==which and "Press a key..." or ("Key: "..(b.key and b.key.Name or "Unbound"))
         b.modeButton.Text=b.mode
         b.button.BackgroundColor3=capture==which and COLORS.active or COLORS.surface
@@ -524,14 +619,17 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    heading(experimental,"NAVIGATION",0,40,480)
-    label(experimental,"Destination",0,69,160,28,12,true)
-    local destination=smallButton(experimental,"Labyrinth entrance",258,69,222,28)
-    local auto=switch(experimental,"Auto travel",0,109,480,"Sprint along the computed route")
-    local guide=switch(experimental,"Route indicator",0,155,480,"Highlighted path and direction arrow")
-    line(experimental,0,200,480,1)
-    local status=label(experimental,"Choose a destination to begin.",0,207,480,45,11,false,COLORS.dim)
-    local cancel=smallButton(experimental,"Cancel route",0,262,140,29)
+    experimental.CanvasSize=UDim2.fromOffset(0,504)
+    local destination=aurora.destination(experimental)
+    heading(experimental,"NAVIGATION",4,177,476)
+    local auto=aurora.control(experimental,217,"Auto travel","Sprint along the planned route","travel")
+    local guide=aurora.control(experimental,295,"Route indicator","Show the path and direction arrow","guide")
+    local routeCard=aurora.card(experimental,379,119)
+    local mode=label(routeCard,"ROUTE STATUS",18,14,275,20,11,true,COLORS.white)
+    local status=label(routeCard,"Turn on a travel option to start.",18,42,292,60,13,false,COLORS.text)
+    status.TextYAlignment=Enum.TextYAlignment.Top
+    local cancel=smallButton(routeCard,"Cancel route",325,40,133,39)
+    cancel.TextColor3=Color3.fromRGB(255,191,196)
     local entries={
         [126607615038559]={floor=1,at=Vector3.new(0,47,-1538)},
         [79696697291467]={floor=2,at=Vector3.new(124,-0.3,2151.3)},
@@ -641,7 +739,12 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         end)
     end
     local function setStatus(s) if not unloaded and status.Parent then status.Text=s end end
-    local function paint() paintSwitch(auto,walk);paintSwitch(guide,show);destination.Text=boss and "Boss room / next door" or (insideThird and "Auto: next door" or "Labyrinth entrance") end
+    local function paint()
+        paintSwitch(auto,walk);paintSwitch(guide,show)
+        destination.Text=boss and "Boss room / next door" or (insideThird and "Next door" or "Labyrinth entrance")
+        mode.Text=walk and (show and "TRAVEL + GUIDE" or "AUTO TRAVEL") or (show and "GUIDE ONLY" or "ROUTE STATUS")
+        cancel.TextColor3=(walk or show) and COLORS.red or COLORS.dim
+    end
     local function characterParts()
         local c=player.Character
         local h=c and c:FindFirstChildOfClass("Humanoid")
@@ -1306,6 +1409,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end)
     connect(guide.Activated,function()
         show=not show;failed=0;paint();lastVisual=0
+        if not show and not walk then setStatus("Route indicator off.") end
         if game.PlaceId==95274786237968 then goal=nil;invalidate();stopMovement() end
         if not show then clearVisuals();if not walk then invalidate() end else nextPlan=0 end
     end)
@@ -4202,6 +4306,11 @@ local function connect(signal, callback)
     connections[#connections+1] = connection
     return connection
 end
+connect(status:GetPropertyChangedSignal("Text"),function()
+    local t=status.Text
+    if t=="Disabled" or t:find("F6 toggle",1,true) then t="Equip a fishing rod near water" end
+    switches[button].description.Text=t
+end)
 local sendInput, inputName
 local directInput = false
 local windowFocused = true
@@ -4520,8 +4629,8 @@ end)
 local function toggleFishing()
     if enabled then stop(); return end
     tryControllerInput()
-    if not sendInput then warn("[Rin Hub] No mouse input API in this environment.");return end
-    if not rodReady() then warn("[Rin Hub] Equip your fishing rod first.");return end
+    if not sendInput then status.Text="Fishing input unavailable.";warn("[Rin Hub] No mouse input API in this environment.");return end
+    if not rodReady() then status.Text="Equip your fishing rod first.";warn("[Rin Hub] Equip your fishing rod first.");return end
     local reel,_,_,_,charge,_,bite=ui()
     if not reel then status.Text="Waiting for original fishing UI."; return end
     enabled=true; paintSwitch(button,true)
@@ -4714,11 +4823,16 @@ startup.stage="Initializing gathering"
     local PFS=game:GetService("PathfindingService")
     local resources=loadModule(shared,"LifeSkillData")
     local inventory=loadModule(ps,"InventoryState")
-    local autoResourceBtn=switch(life,"Auto gather",0,177,480,"Visit selected resource types")
-    local choose=smallButton(life,"Select resources",0,218,480,34,true)
-    local info=label(life,"Select one or more resources.",0,257,480,38,11,false,COLORS.dim)
-    local dropdown=new("ScrollingFrame",life,{Position=UDim2.fromOffset(4,300),Size=UDim2.fromOffset(480,170),CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,BorderSizePixel=0,ScrollBarThickness=3,Visible=false})
-    round(dropdown,10);stroke(dropdown,COLORS.accentStroke)
+    local autoResourceBtn=aurora.control(life,250,"Auto gather","Visit the resources you select","leaf")
+    local choose=smallButton(life,"Select resources",4,329,476,48,true)
+    choose:FindFirstChildOfClass("TextLabel").TextSize=14
+    local summary=aurora.card(life,392,106)
+    local caption=label(summary,"RESOURCES",18,12,440,21,11,true,COLORS.white)
+    local info=label(summary,"Select the resources you want to gather.",18,37,440,57,13,false,COLORS.text)
+    info.TextTruncate=Enum.TextTruncate.AtEnd
+    info.TextYAlignment=Enum.TextYAlignment.Top
+    local dropdown=new("ScrollingFrame",life,{Position=UDim2.fromOffset(4,49),Size=UDim2.fromOffset(476,189),CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,BorderSizePixel=0,ScrollBarThickness=3,Visible=false,ScrollingDirection=Enum.ScrollingDirection.Y})
+    round(dropdown,12);stroke(dropdown,COLORS.accentStroke)
     dropdown.ScrollBarImageColor3=COLORS.white
     local selected,known,rows={},{},{}
     local node,points,index,path,blocked=nil,nil,1,nil,nil
@@ -4748,7 +4862,16 @@ startup.stage="Initializing gathering"
     local function paintResource()
         paintSwitch(autoResourceBtn,autoResourceActive)
         local n=0;for _,v in pairs(selected) do if v then n=n+1 end end
-        choose.Text=n==0 and "Select resources" or (tostring(n).." resource types selected")
+        caption.Text=autoResourceActive and "GATHERING STATUS" or "RESOURCES"
+        choose.Text=dropdown.Visible and ("Done   ·   "..n.." selected") or (n==0 and "Select resources" or (n==1 and "1 resource selected" or n.." resources selected"))
+        if not autoResourceActive then
+            local names={}
+            for id,v in pairs(selected) do if v and known[id] then table.insert(names,known[id].name) end end
+            table.sort(names)
+            local extra=math.max(0,#names-3)
+            info.Text=n==0 and "Select the resources you want to gather." or
+                (table.concat(names,", ",1,math.min(3,#names))..(extra>0 and ("  +"..extra.." more") or ""))
+        end
     end
     local function kindOf(n)
         if not resources or not n:IsA("Model") then return nil end
@@ -4786,8 +4909,10 @@ startup.stage="Initializing gathering"
                 selected[id]=not selected[id];paintResource();paintRow()
             end)
         end
-        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(170,#ids*36+12))
-        if #ids==0 then say("No resource nodes loaded yet. Move into the floor.") end
+        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(189,#ids*36+12))
+        if #ids==0 then
+            rows[1]=label(dropdown,"Move closer to a resource to add it here.",14,60,448,60,13,false,COLORS.dim,Enum.TextXAlignment.Center)
+        end
     end
     local function scan()
         for _,n in ipairs(CollectionService:GetTagged("GatherNode")) do addKnown(n) end
@@ -4798,9 +4923,15 @@ startup.stage="Initializing gathering"
         if fresh and dropdown.Visible then rebuild() end
     end)
     local function openDropdown(open)
-        dropdown.Visible=open;choose.Chevron.Arrow.Rotation=open and 180 or 0;life.CanvasSize=UDim2.fromOffset(0,open and 480 or 304)
-        if open then scan();rebuild();life.CanvasPosition=Vector2.new(0,math.max(0,480-life.AbsoluteWindowSize.Y)) end
+        dropdown.Visible=open
+        fishBtn.Visible=not open;gatherBtn.Visible=not open;aurora.gatherSection.Visible=not open
+        aurora.ease(choose.Chevron.Arrow,{Rotation=open and 180 or 0})
+        if open then scan();rebuild() end
+        paintResource()
     end
+    connect(life:GetPropertyChangedSignal("Visible"),function()
+        if not life.Visible and dropdown.Visible then openDropdown(false) end
+    end)
     connect(choose.Activated,function() openDropdown(not dropdown.Visible) end)
     local function releaseMovement()
         restoreWall();stopGatherSprint()
@@ -7005,46 +7136,34 @@ startup.stage="Loading profiles"
             end
         end
     end
-    config.CanvasSize=UDim2.fromOffset(0,366)
-    -- Put profiles first; keep existing menu-key controls below.
-    for _,child in ipairs(config:GetChildren()) do
-        if child:IsA("GuiObject") and child.Position.Y.Offset>=40 then
-            local pos=child.Position;child.Position=UDim2.new(pos.X.Scale,pos.X.Offset,pos.Y.Scale,pos.Y.Offset+178)
-        end
-    end
-    config.CanvasSize=UDim2.fromOffset(0,380)
-    heading(config,"PROFILES",0,40,480)
-    local name=new("TextBox",config,{Position=UDim2.fromOffset(4,72),Size=UDim2.fromOffset(328,32),Text="",PlaceholderText="Config name",ClearTextOnFocus=false,TextColor3=COLORS.text,PlaceholderColor3=COLORS.dim,BackgroundColor3=COLORS.surface,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
-    round(name,9);stroke(name,COLORS.accentStroke);new("UIPadding",name,{PaddingLeft=UDim.new(0,10)})
-    local browse=smallButton(config,"Saved configs",342,72,138,32,true)
-    browse:FindFirstChildOfClass("TextLabel").TextSize=11
-    local save=smallButton(config,"Save",0,115,110,30)
+    local profileCard=aurora.card(config,49,211)
+    label(profileCard,"PROFILES",18,10,160,23,11,true,COLORS.white)
+    local storage=label(profileCard,"",200,10,258,23,11,false,COLORS.dim,Enum.TextXAlignment.Right)
+    local name=new("TextBox",profileCard,{Position=UDim2.fromOffset(18,44),Size=UDim2.fromOffset(267,41),Text="",PlaceholderText="Profile name",ClearTextOnFocus=false,TextColor3=COLORS.text,PlaceholderColor3=COLORS.dim,BackgroundColor3=COLORS.black,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left})
+    round(name,10);local edge=stroke(name,COLORS.stroke)
+    new("UIPadding",name,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
+    connect(name.Focused,function() aurora.ease(edge,{Color=COLORS.white}) end)
+    connect(name.FocusLost,function() aurora.ease(edge,{Color=COLORS.stroke}) end)
+    local browse=smallButton(profileCard,"Saved profiles",297,44,161,41,true)
+    local save=smallButton(profileCard,"Save",18,98,105,40)
     save.BackgroundColor3=COLORS.white;save.TextColor3=COLORS.black
-    local load=smallButton(config,"Load",120,115,110,30)
-    local auto=smallButton(config,"Set autoload",240,115,240,30)
-    local note=label(config,"",0,151,480,41,11,false,COLORS.dim)
+    local load=smallButton(profileCard,"Load",134,98,105,40)
+    local auto=smallButton(profileCard,"Set autoload",250,98,208,40)
+    line(profileCard,18,152,440,1).BackgroundTransparency=.5
+    local note=label(profileCard,"",18,158,440,47,12,false,COLORS.dim)
+    note.TextTruncate=Enum.TextTruncate.AtEnd
     local function status(t) note.Text=t end
-    -- Expand in the page rather than covering Save/Load or the keybind controls.
-    local shifted={}
-    for _,child in ipairs(config:GetChildren()) do
-        if child:IsA("GuiObject") and child.Position.Y.Offset>=115 then
-            shifted[child]=child.Position
-        end
-    end
     local dropdown=new("ScrollingFrame",config,{
-        Position=UDim2.fromOffset(4,110),Size=UDim2.fromOffset(480,148),
-        CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,
-        BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=COLORS.dim,
+        Position=UDim2.fromOffset(4,276),Size=UDim2.fromOffset(476,222),
+        CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.row,
+        BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=COLORS.white,
         ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false,Active=true})
-    round(dropdown,10);stroke(dropdown,COLORS.accentStroke)
+    round(dropdown,14);stroke(dropdown,COLORS.accentStroke)
     local open=false
     local function setOpen(value)
-        open=value;dropdown.Visible=value
-        browse.Chevron.Arrow.Rotation=value and 180 or 0
-        for child,pos in pairs(shifted) do
-            child.Position=UDim2.new(pos.X.Scale,pos.X.Offset,pos.Y.Scale,pos.Y.Offset+(value and 156 or 0))
-        end
-        config.CanvasSize=UDim2.fromOffset(0,380+(value and 156 or 0))
+        open=value;dropdown.Visible=value;aurora.keys.Visible=not value
+        browse.Text=value and "Close profiles" or "Saved profiles"
+        aurora.ease(browse.Chevron.Arrow,{Rotation=value and 180 or 0})
     end
     local function refreshProfiles()
         for _,child in ipairs(dropdown:GetChildren()) do
@@ -7060,19 +7179,19 @@ startup.stage="Loading profiles"
             return al<bl
         end)
         dropdown.CanvasPosition=Vector2.new(0,0)
-        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(148,#keys*30+10))
+        dropdown.CanvasSize=UDim2.fromOffset(0,math.max(222,#keys*42+16))
         if #keys==0 then
-            label(dropdown,"No saved configs. Enter a name and click Save.",10,6,450,32,11,false,COLORS.dim)
+            label(dropdown,"Enter a profile name and click Save to add it here.",12,77,452,68,13,false,COLORS.dim,Enum.TextXAlignment.Center)
             return
         end
         for i,k in ipairs(keys) do
             local suffix=(k==store.autoload and "  [Autoload]" or "")
-            local row=smallButton(dropdown,k..suffix,6,5+(i-1)*30,462,26)
+            local row=smallButton(dropdown,k..suffix,9,8+(i-1)*42,454,36)
             row.TextXAlignment=Enum.TextXAlignment.Left
             new("UIPadding",row,{PaddingLeft=UDim.new(0,20),PaddingRight=UDim.new(0,6)})
             row.BackgroundColor3=k==name.Text and COLORS.active or COLORS.surface
             row.TextColor3=k==name.Text and COLORS.white or COLORS.text
-            local selectedMark=new("Frame",row,{Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(3,16),BackgroundColor3=COLORS.white,BorderSizePixel=0,Visible=k==name.Text})
+            local selectedMark=new("Frame",row,{Position=UDim2.fromOffset(5,10),Size=UDim2.fromOffset(3,16),BackgroundColor3=COLORS.white,BorderSizePixel=0,Visible=k==name.Text})
             round(selectedMark,2)
             -- The row's connection is disposed when the row is destroyed.
             row.Activated:Connect(function()
@@ -7085,7 +7204,10 @@ startup.stage="Loading profiles"
         if not config.Visible and open then setOpen(false) end
     end)
     local function updateAuto()
-        auto.Text=store.autoload~="" and ("Clear autoload: "..store.autoload) or "Set autoload"
+        auto.Text=store.autoload~="" and "Clear autoload" or "Set autoload"
+        auto.TextColor3=store.autoload~="" and COLORS.white or COLORS.text
+        storage.TextWrapped=false;storage.TextTruncate=Enum.TextTruncate.AtEnd
+        storage.Text=store.autoload~="" and ("Autoload  ·  "..store.autoload) or (persistent and "Local storage" or "Session only")
     end
     local function validName()
         local n=name.Text:match("^%s*(.-)%s*$") or ""
@@ -7167,7 +7289,7 @@ startup.stage="Loading profiles"
     updateAuto()
     if persistent and store.autoload~="" and apply(store.profiles[store.autoload]) then
         name.Text=store.autoload;status("Autoloaded "..store.autoload)
-    else status(persistent and "Save a named profile or select one from Saved configs." or "File storage unavailable · profiles last this session only.") end
+    else status(persistent and "Enter a name to save, or choose a saved profile to load." or "File storage unavailable · profiles last this session only.") end
 end)()
 
 startup.ready=true
@@ -7177,10 +7299,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V6.95] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V6.96] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V6.95 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V6.96 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -7201,7 +7323,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V6.95] Starting...")
+print("[Rin Hub V6.96] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
