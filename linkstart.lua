@@ -3,8 +3,9 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.03 | Combat and Gathering | authorized testing use only
--- V7.03: first Tempest hop-spin defense and Phase 1 sprout platform height compensation.
+-- Rin Hub V7.04 | Combat and Gathering | authorized testing use only
+-- V7.04: release confirmed native tap guard between Tempest Frenzy hits; cooldown-safe rearm.
+-- V7.03: first Tempest hop-spin and sprout platform defense.
 -- V7.02: Tempest finale independent clip/area tracking and radial defense.
 -- V7.01: armed pulses, inward healing rings, clip-synchronized followups.
 -- V6.99: Predict Indolent Whirl from fresh positions and verify moving contacts.
@@ -154,7 +155,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.03",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.04",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2002,6 +2003,8 @@ function feintState.defense(now)
     if field(b,"LocalPlayer",4)==player and field(b,"CombatConfig",18)==cfg then
         local ready,held,stun=field(b,"u40",16),field(b,"u55",1),field(b,"u32",9)
         if type(ready)=="number" and type(held)=="boolean" then out.parryAt=ready;out.block=held end
+        local tapUntil=field(b,"u58",2)
+        if type(tapUntil)=="number" then out.tapUntil=tapUntil end
         local started,parrying=field(b,"u56",25),field(b,"u57",26)
         if type(started)=="number" and type(parrying)=="boolean" then out.parryStarted=started;out.parrying=parrying end
         if type(stun)=="number" then out.stunAt=stun end
@@ -2034,6 +2037,10 @@ local function discoverCallbacks()
     if block then
         directParryDown=callback(block.MouseButton1Down,"CombatClient",4146)
         directParryUp=callback(block.MouseButton1Up,"CombatClient",4168)
+    end
+    local keyboardUp=callback(UIS.InputEnded,"CombatClient",4120)
+    for _,source in pairs({touch=directParryUp,keyboard=keyboardUp}) do
+        feintState.releaseNative=feintState.find(source,"stopBlock",3103,6,{}) or feintState.releaseNative
     end
     if dodge then directDodge=callback(dodge.Activated,"CombatClient",4175) end
     if attack then
@@ -3164,6 +3171,48 @@ local function tap(key)
     end)
     return true
 end
+-- Native stopBlock(true) leaves a .2 + .25 second tap guard. Frenzy's
+-- .35-second strikes require a separate tap after each confirmed parry.
+-- Use the normal unconditional release routine, never change native cooldowns
+-- or release a physical/player-owned block.
+function feintState.releaseVerifiedGuard()
+    local f=feintState.releaseNative
+    local v=feintState.upvalues(f)
+    if not v or (v.LocalPlayer or v[7])~=player or (v.CombatConfig or v[2])~=cfg then return false end
+    return pcall(f,false)
+end
+function feintState.rapidSent(e,now,at,native)
+    feintState.rapidTap=nil
+    if not e.tempestFrenzy or native.block~=false or native.parryStarted==nil then return end
+    feintState.rapidTap={entry=e,character=player.Character,at=now,impact=at,handle=e.handle,previousStarted=native.parryStarted}
+end
+function feintState.rapidConfirmed(attacker,best,now)
+    local r=feintState.rapidTap
+    if not r or r.character~=player.Character or r.confirmed then return end
+    if (mobState.handleOf(r.handle) or r.handle)~=attacker then return end
+    if best and best~=r.entry then return end
+    if now<r.at or math.abs(now-r.impact)>.17 then return end
+    r.confirmed=true
+end
+function feintState.releaseRapidTap(now,native)
+    local r=feintState.rapidTap
+    if not r then return false end
+    if r.character~=player.Character or player:GetAttribute("BossFight")~="NeriusTheEvilTreant" or now>r.impact+.35 or r.entry.cancelled then
+        feintState.rapidTap=nil;return false
+    end
+    if not r.confirmed or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
+    if native.block==false then feintState.rapidTap=nil;return false end
+    -- u58>0 means the key was released; u58==0 is a real held guard.
+    -- Match the actual native start time to the input we issued.
+    if native.block~=true or type(native.tapUntil)~="number" or native.tapUntil<=now or native.parrying~=true
+        or type(native.parryStarted)~="number" or native.parryStarted<=r.previousStarted
+        or native.parryStarted<r.at-.025 or native.parryStarted>r.impact+.06 then return false end
+    if r.releaseTried then return false end
+    r.releaseTried=true
+    if not feintState.releaseVerifiedGuard() then return false end
+    feintState.rapidTap=nil
+    return true
+end
 local function clearFor(handle,keepUnresolvedSequence)
     local model=mobState.resolve(handle)
     local now=os.clock()
@@ -3251,8 +3300,8 @@ local function effectiveAction(e,away,root)
             -- Select the fallback early enough for the native feint/recovery path.
             -- Keep a currently viable parry as the preferred response.
             local lastParryOpportunity=e.impact-parryLead*.5
-            if e.tempestFinale or e.tempestLowSpin then
-                -- The final slash comes just over a second after Frenzy; keep
+            if e.tempestFinale or e.tempestLowSpin or e.tempestFrenzy then
+                -- During the fast sequence and spins, keep
                 -- parry selected if the real cooldown clears before impact.
                 local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
                 lastParryOpportunity=e.impact-math.max(.015,ping*.5)
@@ -3322,6 +3371,7 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
     local lifeCurve=loadModule(shared,"LifeRings")
     local function reset()
         if g.tempest then for _,e in ipairs(g.tempest.entries) do e.cancelled=true end;g.tempest=nil end
+        feintState.rapidTap=nil
         if g.finale then g.finale.cancelled=true;g.finale=nil end
         if g.lowSpin then g.lowSpin.cancelled=true;g.lowSpin=nil end
         table.clear(sprintState.neriusSprouts)
@@ -3629,6 +3679,7 @@ local neriusGuide={branches={},rings={},lifeRings={},alertUntil=0,priority=0}
                 radius=radius,tempestRadial=radius~=nil,sequenceStart=start,tempestEstimate=true,tempestSequence=true,
                 step=step,blow=blow,swingIndex=#t.entries+1,swingCount=13,swingInterval=.35}
             t.entries[#t.entries+1]=e
+            if step and t.steps[step].clip=="SwordFrenzy" then e.tempestFrenzy=true end
             if step and t.steps[step].clip=="TempestFinale" then
                 e.tempestFinale=true;e.tempestHeight=a.tempest.spin.top;e.bossCircle=true;e.finaleCue=0
                 g.finale=e
@@ -4637,7 +4688,7 @@ connect(event.OnClientEvent,function(kind,...)
                             if deadline and receivedAt<deadline-.035 then deadline=nil end
                         end
                         -- Feedback from the slam itself must not consume its traveling wave.
-                        if (e.growth or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if (e.growth or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin or e.tempestFrenzy) and not (e.attempt or e.dispatched) then deadline=nil end
                         if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
                         if deadline and not e.responded then
                             local d=math.abs(receivedAt-deadline)
@@ -4654,6 +4705,7 @@ connect(event.OnClientEvent,function(kind,...)
                         end
                     end
                 end
+                if hit.result=="parried" then feintState.rapidConfirmed(attacker,best,receivedAt) end
                 if best then
                     best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
                     if best.special=="whirl" then
@@ -4728,6 +4780,7 @@ connect(Run.Heartbeat,function(dt)
     local own=feintState.enabled and not away and feintState.read(now) or nil
     local fighting=sprintState.fightActive and sprintState.fightActive()
     local native=feintState.defense(now)
+    if feintState.releaseRapidTap(now,native) then native=feintState.defense(now) end
     if fighting and sprintState.fightFace then sprintState.fightFace(root,now) end
     if neriusGuide.vineDefense(root,now,away,own) then return end
     local feintCandidate,feintAt
@@ -4843,6 +4896,9 @@ connect(Run.Heartbeat,function(dt)
         sprintState.fightReleaseFacing()
     end
     if chosenAction=="parry" and not facingForParry(chosen,root) then return end
+    -- A second press during a native tap guard converts it to hold, not parry.
+    -- Wait for the confirmed-hit release or natural expiration instead.
+    if chosenAction=="parry" and (chosen.tempestFrenzy or feintState.rapidTap) and native.block==true then return end
     if fighting and sprintState.fightGuarded and sprintState.fightGuarded() then
         if chosenAction=="parry" and native.block==true then return end
         if sprintState.fightReleaseGuard then sprintState.fightReleaseGuard();return end
@@ -4853,6 +4909,7 @@ connect(Run.Heartbeat,function(dt)
     for i=#pending,1,-1 do if pending[i]==chosen then chosenIndex=i;break end end
     local key=chosenAction=="parry" and parryKey or dodgeKey
     if tap(key) then
+        if chosenAction=="parry" then feintState.rapidSent(chosen,now,chosenAt,native) end
         if chosen.phaseTwo then chosen.phaseSentAt=chosenAt end
         if chosen.ringProjectile then chosen.ringDispatchedAt=chosenAt end
         local spin=chosenAction=="parry" and chosen.special=="whirl"
@@ -8027,10 +8084,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.03] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.04] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.03 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.04 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8051,7 +8108,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.03] Starting...")
+print("[Rin Hub V7.04] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
