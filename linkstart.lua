@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.10 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.11 | Combat and Gathering | authorized testing use only
+-- V7.11: Christmas Present ESP for Floor 35 sleigh drops.
 -- V7.10: Floor 35 elf hats above SantaHat mobs.
 -- V7.09: Auto Tame follows the native feeding window.
 -- V7.08: Searchable Mob ESP selection, saved per profile.
@@ -161,7 +162,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.10",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.11",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -6115,11 +6116,11 @@ startup.stage="Initializing visuals"
     local playerNames=loadModule(shared,"PlayerNames")
     local settings,rows,entries={},{},{}
     local tweenService=game:GetService("TweenService")
-    local categories={"Player","NPC","Mob","Ore","Tree","Plant"}
+    local categories={"Player","NPC","Mob","Ore","Tree","Plant","Present"}
     local palette={Color3.fromRGB(230,88,88),Color3.fromRGB(236,208,84),Color3.fromRGB(91,209,126),Color3.fromRGB(239,154,76),Color3.fromRGB(179,126,229),Color3.fromRGB(181,134,91),Color3.fromRGB(255,120,190),Color3.fromRGB(235,235,235)}
     local colorNames={"Red","Yellow","Green","Orange","Purple","Brown","Pink","White"}
     local allyColor=palette[3]
-    local defaults={1,8,4,2,3,5}
+    local defaults={1,8,4,2,3,5,2}
     label(page,"Visuals",6,4,474,32,19,true)
     heading(page,"ENTITY OVERLAYS",6,44,474)
     local open=nil
@@ -6412,8 +6413,8 @@ startup.stage="Initializing visuals"
     paintSwitch(alliesOnlyBtn,false)
     for i,name in ipairs(categories) do
         local y=76+(i-1)*54+(i>1 and 54 or 0)+(i>3 and 64 or 0)
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=rangeDefault,alliesOnly=false};settings[name]=st
-        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or nil
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=name=="Present" and rangeMax or rangeDefault,alliesOnly=false};settings[name]=st
+        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or name=="Present" and "Floor 35 · Christmas sleigh drops" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
@@ -6483,12 +6484,12 @@ startup.stage="Initializing visuals"
     connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
-    heading(page,"CAMERA",6,528,474)
-    page.CanvasSize=UDim2.fromOffset(0,920)
-    heading(page,"ENVIRONMENT",6,654,474)
-    local nightBtn=switch(page,"Night Mode",6,684,474,"Local night sky and darker lighting",46)
+    heading(page,"CAMERA",6,582,474)
+    page.CanvasSize=UDim2.fromOffset(0,974)
+    heading(page,"ENVIRONMENT",6,708,474)
+    local nightBtn=switch(page,"Night Mode",6,738,474,"Local night sky and darker lighting",46)
     local playerList={hidden=false,target=nil,property=nil,saved=nil,watch=nil,nextScan=0}
-    playerList.button=switch(page,"Hide Player List",6,738,474,"Hide the game's leaderboard on your screen",46)
+    playerList.button=switch(page,"Hide Player List",6,792,474,"Hide the game's leaderboard on your screen",46)
     function playerList.restore()
         if playerList.watch then playerList.watch:Disconnect();playerList.watch=nil end
         local target,property,saved=playerList.target,playerList.property,playerList.saved
@@ -6533,9 +6534,9 @@ startup.stage="Initializing visuals"
         playerList.nextScan=now+.25
         playerList.refresh()
     end)
-    heading(page,"NOTIFICATIONS",6,798,474)
+    heading(page,"NOTIFICATIONS",6,852,474)
     local questMeow={enabled=false,nextScan=0,lastPlay=-math.huge,active={},hooks={}}
-    questMeow.button=switch(page,"Quest Completion Meow",6,828,474,"Play a local cat meow when a quest is completed",46)
+    questMeow.button=switch(page,"Quest Completion Meow",6,882,474,"Play a local cat meow when a quest is completed",46)
     questMeow.sound=new("Sound",game:GetService("SoundService"),{Name="RinQuestMeow",SoundId="rbxassetid://96600830616146",Volume=.65,Looped=false})
     function questMeow.play()
         if not questMeow.enabled or unloaded then return end
@@ -6650,8 +6651,8 @@ startup.stage="Initializing visuals"
     end
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    local spectateBtn=switch(page,"Click to spectate",6,558,474,"Watch a player and nearby mobs; click again to return",46)
-    local spectateStatus=label(page,"Spectate: off",6,610,474,28,11,false,COLORS.dim)
+    local spectateBtn=switch(page,"Click to spectate",6,612,474,"Watch a player and nearby mobs; click again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,664,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
     local previousSubject,previousType,activeCamera=nil,nil,nil
@@ -6944,7 +6945,7 @@ startup.stage="Initializing visuals"
         nextFarUpdate=0
     end
     local function remove(key)
-        local e=entries[key];if e then if e.hpTween then e.hpTween:Cancel() end;e.bill:Destroy();e.highlight:Destroy();if e.bar then e.bar:Destroy() end;entries[key]=nil end
+        local e=entries[key];if e then if e.hpTween then e.hpTween:Cancel() end;e.bill:Destroy();e.highlight:Destroy();if e.presentAnchor then e.presentAnchor:Destroy() end;if e.bar then e.bar:Destroy() end;entries[key]=nil end
     end
     espCleanup=function()
         clearFar()
@@ -6996,8 +6997,27 @@ startup.stage="Initializing visuals"
         end
         return marked and 50 or 0
     end
-    local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
-        local st=settings[category];if not espEnabled(category,key) or not model or not model.Parent then return end
+    local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth,presentPos)
+        local st=settings[category];if not espEnabled(category,key) or (not presentPos and (not model or not model.Parent)) then return end
+        if presentPos then
+            local e=entries[key]
+            if e and e.model~=model then remove(key);e=nil end
+            if not e then
+                local anchor=new("Attachment",workspace.Terrain,{Name="RinSleighMarker",Position=presentPos})
+                local bill=new("BillboardGui",gui,{Adornee=anchor,AlwaysOnTop=true,StudsOffsetWorldSpace=Vector3.new(0,3,0),LightInfluence=0})
+                local txt=new("TextLabel",bill,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextStrokeTransparency=.15})
+                local hi=new("Highlight",gui,{Enabled=false,Adornee=model,FillTransparency=.8,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
+                e={model=model,presentAnchor=anchor,bill=bill,text=txt,highlight=hi,category=category};entries[key]=e
+            end
+            e.presentAnchor.Position=presentPos
+            e.bill.Size=UDim2.fromOffset(math.max(260,st.size*16),2*(st.size+8))
+            e.text.Text=title..(st.studs and ("\n"..math.floor((presentPos-origin).Magnitude+.5).." studs") or "")
+            e.text.TextSize=st.size;e.text.TextColor3=st.color
+            e.highlight.Enabled=st.outline and model~=nil
+            e.highlight.FillColor=st.color;e.highlight.OutlineColor=st.color
+            seen[key]=true
+            return
+        end
         local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
         if not part then return end
         local distance=(part.Position-origin).Magnitude
@@ -7071,6 +7091,100 @@ startup.stage="Initializing visuals"
         local pad=streaming.elfHat(e,key,contentHeight)
         e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,contentHeight+pad))
         e.text.TextColor3=color;e.text.TextSize=st.size;e.highlight.OutlineColor=color;e.highlight.Enabled=st.outline
+    end
+    -- The sleigh folder can replicate before the corresponding pickup streams in.
+    do
+        local candidates={}
+        local watching=false
+        local function giftName(s)
+            s=s:lower()
+            return not s:find("mimic",1,true) and (s:find("present",1,true) or s:find("gift",1,true))
+        end
+        local function track(v)
+            if v:IsA("ProximityPrompt") then candidates[v]=true
+            elseif v:IsA("Model") or v:IsA("BasePart") or v:IsA("Attachment") then
+                local n=v.Name:lower()
+                if giftName(n) and (n=="present" or n:find("sleigh") or n:find("xmas") or n:find("drop") or n:find("christmas") or n:find("santa")) then
+                    candidates[v]=true
+                end
+            end
+        end
+        local function position(v)
+            if v:IsA("Attachment") then return v.WorldPosition end
+            if v:IsA("BasePart") then return v.Position end
+            if v:IsA("Model") and v:FindFirstChildWhichIsA("BasePart",true) then return v:GetPivot().Position end
+            if v:IsA("CFrameValue") then return v.Value.Position end
+            if v:IsA("Vector3Value") then return v.Value end
+            for _,k in ipairs({"Position","Pos","DropPosition","LandingPosition","CFrame"}) do
+                local p=v:GetAttribute(k)
+                if typeof(p)=="Vector3" then return p end
+                if typeof(p)=="CFrame" then return p.Position end
+            end
+        end
+        local function available(v)
+            return not (v:GetAttribute("Claimed") or v:GetAttribute("Collected") or v:GetAttribute("Opened") or v:GetAttribute("Taken") or v:GetAttribute("Active")==false)
+        end
+        local function pickup(v)
+            local prompt=v:IsA("ProximityPrompt") and v or v:FindFirstChildWhichIsA("ProximityPrompt",true)
+            if prompt and not prompt.Enabled then return end
+            local obj=prompt and prompt.Parent or v
+            if not obj or obj==workspace.Terrain then return end
+            local named=prompt and giftName(prompt.ObjectText.." "..prompt.ActionText.." "..prompt.Name)
+            local current=obj
+            for _=1,5 do
+                if not current or current==workspace or current==workspace.Terrain then break end
+                local n=current.Name:lower()
+                if n:find("mimic") or n:find("seller") or n:find("shop") or current:GetAttribute("MobId") or not available(current) then return end
+                if giftName(n) then named=true end
+                current=current.Parent
+            end
+            if not named then return end
+            local model=obj:IsA("Attachment") and obj.Parent or obj
+            if model==workspace.Terrain then model=nil end
+            return position(obj),model
+        end
+        local function statePosition(v,folder)
+            if v:IsA("Folder") and not giftName(v.Name) and not v.Name:lower():find("drop") then return end
+            local node=v
+            while node and node~=folder do
+                local n=node.Name:lower()
+                if not available(node) or n:find("mimic") or n=="sleigh" or n=="santa" or n=="route" or n=="path" then return end
+                if node~=v and node:IsA("Model") then return end
+                node=node.Parent
+            end
+            local name=v.Name:lower()
+            if not giftName(name) and (name:find("sleigh") or name:find("start") or name:find("finish") or name:find("direction") or name:find("velocity")) then return end
+            return position(v)
+        end
+        function streaming.drawPresents(origin,seen)
+            if game.PlaceId~=111863299469979 or not espEnabled("Present") then return end
+            if not watching then
+                watching=true
+                connect(workspace.DescendantAdded,track)
+                connect(workspace.DescendantRemoving,function(v) candidates[v]=nil end)
+                for _,v in ipairs(workspace:GetDescendants()) do track(v) end
+            end
+            local points={}
+            local function add(key,pos,model)
+                if not pos or not ((pos-origin).Magnitude<=settings.Present.maxDistance) then return end
+                for _,other in ipairs(points) do if (pos-other).Magnitude<1.5 then return end end
+                points[#points+1]=pos
+                draw(key,model,"Present","🎁 Christmas Present",origin,seen,nil,nil,nil,nil,pos)
+            end
+            for v in pairs(candidates) do
+                if v.Parent then add(v,pickup(v)) end
+            end
+            local folder=RS:FindFirstChild("XmasSleighState")
+            if folder and available(folder) then
+                for _,v in ipairs(folder:GetDescendants()) do add(v,statePosition(v,folder)) end
+                for k,p in pairs(folder:GetAttributes()) do
+                    if (giftName(k) or k:lower():find("drop")) and not k:lower():find("velocity") then
+                        if typeof(p)=="CFrame" then p=p.Position end
+                        if typeof(p)=="Vector3" then add("Sleigh:"..k,p) end
+                    end
+                end
+            end
+        end
     end
     local function updateFar(origin,nearNPCs,now)
         -- Remove duplicate or disabled markers immediately, even between distant refreshes.
@@ -7223,6 +7337,7 @@ startup.stage="Initializing visuals"
                 if cat and (not filter or filter.enabled(id,d)) then draw(n,n,cat,d.name,origin,seen) end
             end end
         end
+        streaming.drawPresents(origin,seen)
         for key in pairs(entries) do if not seen[key] then remove(key) end end
         updateFar(origin,nearNPCs,now)
     end)
@@ -8379,10 +8494,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.10] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.11] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.10 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.11 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8403,7 +8518,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.10] Starting...")
+print("[Rin Hub V7.11] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
