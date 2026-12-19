@@ -3,7 +3,9 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.08 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.10 | Combat and Gathering | authorized testing use only
+-- V7.10: Floor 35 elf hats above SantaHat mobs.
+-- V7.09: Auto Tame follows the native feeding window.
 -- V7.08: Searchable Mob ESP selection, saved per profile.
 -- V7.07: Nerius Sword Lunge native Parry contributions and stable dash-contact prediction.
 -- V7.06: Preserve live Mob ESP in every boss arena; pause unrelated overlays only.
@@ -159,7 +161,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.08",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.10",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -489,11 +491,13 @@ do
     end
 end
 label(life,"Life Skills",0,0,480,28,19,true)
-life.CanvasSize=UDim2.fromOffset(0,504)
+life.CanvasSize=UDim2.fromOffset(0,582)
 local fishBtn=aurora.control(life,49,"Auto fish","Equip a fishing rod near water","fish")
-aurora.gatherSection=new("Frame",life,{Position=UDim2.fromOffset(4,130),Size=UDim2.fromOffset(476,36),BackgroundTransparency=1})
+aurora.tame=false
+aurora.tameBtn=aurora.control(life,127,"Auto Tame","Press E in the gold zone while feeding","skill")
+aurora.gatherSection=new("Frame",life,{Position=UDim2.fromOffset(4,208),Size=UDim2.fromOffset(476,36),BackgroundTransparency=1})
 heading(aurora.gatherSection,"GATHERING",0,5,476)
-local gatherBtn=aurora.control(life,172,"Auto skill check","Complete checks for trees, ores and plants","skill")
+local gatherBtn=aurora.control(life,250,"Auto skill check","Complete checks for trees, ores and plants","skill")
 label(config,"Config",0,0,480,28,19,true)
 config.CanvasSize=UDim2.fromOffset(0,504)
 aurora.keys=aurora.card(config,276,222)
@@ -2474,6 +2478,67 @@ connect(UIS.InputBegan,function(input,processed)
         print("[Rin Clash] Mouse InputBegan; gameProcessed="..tostring(processed))
     end
 end)
+-- Auto Tame: follow the same server clock as the native FEED marker.
+do
+    local actions=game:GetService("ContextActionService")
+    local key=(cfg and cfg.Keys and cfg.Keys.Interact) or Enum.KeyCode.E
+    local feed,lastHandle,lastStart
+    local event=remotes and remotes:FindFirstChild("FamiliarEvent")
+    local function attach(remote)
+        if not remote or remote.Name~="FamiliarEvent" or not remote:IsA("RemoteEvent") then return end
+        event=remote
+        connect(remote.OnClientEvent,function(kind,handle,start,duration,centre,width)
+            if remote~=event then return end
+            if kind=="FeedResult" or kind=="TameOver" then
+                if feed and feed.handle==handle then feed=nil end
+                return
+            end
+            if kind~="Feed" or not aurora.tame or typeof(handle)~="Instance" then return end
+            if handle==lastHandle and start==lastStart then return end
+            feed=nil
+            if type(start)~="number" or type(duration)~="number" or type(centre)~="number" or type(width)~="number"
+                or not (duration>0 and duration<math.huge and centre>=0 and centre<=1 and width>0 and width<=1) then return end
+            lastHandle,lastStart=handle,start
+            feed={handle=handle,target=start+duration*centre,finish=start+duration*math.min(1,centre+width/2)}
+        end)
+    end
+    attach(event)
+    if remotes then
+        connect(remotes.ChildAdded,attach)
+        connect(remotes.ChildRemoved,function(child) if child==event then event=nil;feed=nil end end)
+    end
+    function aurora.setTame(enabled)
+        aurora.tame=enabled and sendKey~=nil and remotes~=nil
+        if not aurora.tame then feed=nil end
+        if enabled and not aurora.tame then message("Auto Tame needs keyboard input and game remotes.") end
+        paintSwitch(aurora.tameBtn,aurora.tame)
+    end
+    connect(aurora.tameBtn.Activated,function() aurora.setTame(not aurora.tame) end)
+    connect(player.CharacterRemoving,function() feed=nil end)
+    connect(UIS.InputBegan,function(input)
+        if feed and not UIS:GetFocusedTextBox() and (input.KeyCode==key or input.KeyCode==Enum.KeyCode.ButtonA) then feed=nil end
+    end)
+    connect(Run.Heartbeat,function()
+        local f=feed
+        if not f then return end
+        local now=workspace:GetServerTimeNow()
+        if not f.handle.Parent or now>=f.finish then feed=nil;return end
+        if not (now>=f.target) or not focus or UIS:GetFocusedTextBox() then return end
+        feed=nil
+        if activeKeys[key] or UIS:IsKeyDown(key) then return end
+        local bound=actions:GetBoundActionInfo("TameFeed")
+        if not bound or not next(bound) then return end
+        activeKeys[key]=true
+        if not pcall(sendKey,key,true) then
+            activeKeys[key]=nil
+            message("Auto Tame could not press the interact key.")
+            return
+        end
+        task.delay(.045,function()
+            if activeKeys[key] then pcall(sendKey,key,false);activeKeys[key]=nil end
+        end)
+    end)
+end
 connect(gatherBtn.Activated,function() discoverCallbacks();if not autoGather and not directGather and not sendKey then message("Gather input unavailable in this environment.");return end;autoGather=autoResourceActive or not autoGather;refresh() end)
 connect(player:GetAttributeChangedSignal("Trait"),refresh)
 connect(UIS.WindowFocusReleased,function() focus=false;clashMouse.release();capture=nil;for which in pairs(binds) do releaseHold(which) end;paintBindings();releaseKeys();if not backgroundParry and not (sprintState.fightActive and sprintState.fightActive()) then table.clear(pending) end end)
@@ -5734,15 +5799,15 @@ startup.stage="Initializing gathering"
     local PFS=game:GetService("PathfindingService")
     local resources=loadModule(shared,"LifeSkillData")
     local inventory=loadModule(ps,"InventoryState")
-    local autoResourceBtn=aurora.control(life,250,"Auto gather","Visit the resources you select","leaf")
-    local choose=smallButton(life,"Select resources",4,329,476,48,true)
+    local autoResourceBtn=aurora.control(life,328,"Auto gather","Visit the resources you select","leaf")
+    local choose=smallButton(life,"Select resources",4,407,476,48,true)
     choose:FindFirstChildOfClass("TextLabel").TextSize=14
-    local summary=aurora.card(life,392,106)
+    local summary=aurora.card(life,470,106)
     local caption=label(summary,"RESOURCES",18,12,440,21,11,true,COLORS.white)
     local info=label(summary,"Select the resources you want to gather.",18,37,440,57,13,false,COLORS.text)
     info.TextTruncate=Enum.TextTruncate.AtEnd
     info.TextYAlignment=Enum.TextYAlignment.Top
-    local dropdown=new("ScrollingFrame",life,{Position=UDim2.fromOffset(4,49),Size=UDim2.fromOffset(476,189),CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,BorderSizePixel=0,ScrollBarThickness=3,Visible=false,ScrollingDirection=Enum.ScrollingDirection.Y})
+    local dropdown=new("ScrollingFrame",life,{Position=UDim2.fromOffset(4,49),Size=UDim2.fromOffset(476,267),CanvasSize=UDim2.fromOffset(0,0),BackgroundColor3=COLORS.surface,BorderSizePixel=0,ScrollBarThickness=3,Visible=false,ScrollingDirection=Enum.ScrollingDirection.Y})
     round(dropdown,12);stroke(dropdown,COLORS.accentStroke)
     dropdown.ScrollBarImageColor3=COLORS.white
     local selected,known,rows={},{},{}
@@ -5835,7 +5900,7 @@ startup.stage="Initializing gathering"
     end)
     local function openDropdown(open)
         dropdown.Visible=open
-        fishBtn.Visible=not open;gatherBtn.Visible=not open;aurora.gatherSection.Visible=not open
+        aurora.tameBtn.Visible=not open;fishBtn.Visible=not open;gatherBtn.Visible=not open;aurora.gatherSection.Visible=not open
         aurora.ease(choose.Chevron.Arrow,{Rotation=open and 180 or 0})
         if open then scan();rebuild() end
         paintResource()
@@ -6897,6 +6962,40 @@ startup.stage="Initializing visuals"
         if category=="Mob" and key and not mobs.accepts(key) then return false end
         return settings[category].on or (target~=nil and (category=="Mob" or (category=="Player" and key==target)))
     end
+    -- Keep the text centered and reserve equal space around it for the hat.
+    function streaming.elfHat(e,key,height)
+        local marked=game.PlaceId==111863299469979 and e.category=="Mob" and key:GetAttribute("SantaHat")==true
+        if marked and not e.hat then
+            local hat=new("Frame",e.bill,{Name="ElfHat",BackgroundTransparency=1,AnchorPoint=Vector2.new(.5,1),Size=UDim2.fromOffset(26,22)})
+            local function patch(x,y,w,h,c,r)
+                local f=new("Frame",hat,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),BorderSizePixel=0,BackgroundColor3=c})
+                if r then round(f,r) end
+                return f
+            end
+            local green=Color3.fromRGB(48,226,132)
+            local pine=Color3.fromRGB(8,88,64)
+            patch(10,1,10,4,pine,2)
+            patch(18,2,5,6,pine,2)
+            patch(8,3,9,5,pine)
+            patch(6,6,12,6,pine)
+            patch(4,10,16,7,pine)
+            patch(12,2,7,2,green)
+            patch(9,4,6,5,green)
+            patch(7,7,9,5,green)
+            patch(5,11,13,5,green)
+            patch(8,9,2,4,Color3.fromRGB(172,255,193))
+            stroke(patch(2,15,20,6,Color3.fromRGB(244,54,79),3),Color3.fromRGB(94,17,43))
+            patch(5,16,12,1,Color3.fromRGB(255,164,157))
+            stroke(patch(19,5,6,6,Color3.fromRGB(255,219,75),3),Color3.fromRGB(134,78,16))
+            patch(20,6,2,2,Color3.fromRGB(255,255,211))
+            e.hat=hat
+        end
+        if e.hat then
+            e.hat.Visible=marked
+            e.hat.Position=UDim2.new(.5,0,.5,-math.ceil(height/2)-2)
+        end
+        return marked and 50 or 0
+    end
     local function draw(key,model,category,title,origin,seen,overrideColor,username,health,maxHealth)
         local st=settings[category];if not espEnabled(category,key) or not model or not model.Parent then return end
         local part=model:IsA("BasePart") and model or model:IsA("Model") and (model.PrimaryPart or model:FindFirstChild("HumanoidRootPart") or model:FindFirstChildWhichIsA("BasePart",true))
@@ -6968,7 +7067,9 @@ startup.stage="Initializing visuals"
         local color=overrideColor or st.color
         if category=="Mob" and (target or e.highlight.FillTransparency~=1) then color=streaming.feedback(key,e,health,color) end
         local _,lineBreaks=e.text.Text:gsub("\n","")
-        e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,(lineBreaks+1)*(st.size+5)))
+        local contentHeight=(lineBreaks+1)*(st.size+5)
+        local pad=streaming.elfHat(e,key,contentHeight)
+        e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,contentHeight+pad))
         e.text.TextColor3=color;e.text.TextSize=st.size;e.highlight.OutlineColor=color;e.highlight.Enabled=st.outline
     end
     local function updateFar(origin,nearNPCs,now)
@@ -7025,7 +7126,10 @@ startup.stage="Initializing visuals"
                 local text=v.title..(st.studs and ("\n"..math.floor(v.distance+.5).." studs") or "")
                 if e.text.Text~=text then e.text.Text=text end
                 if e.text.TextColor3~=st.color then e.text.TextColor3=st.color end
-                if e.text.TextSize~=st.size then e.text.TextSize=st.size;e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(50,2*(st.size+5))) end
+                local height=(st.studs and 2 or 1)*(st.size+5)
+                local pad=streaming.elfHat(e,key,height)
+                e.text.TextSize=st.size
+                e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(50,height+pad))
             end
         end
         for key in pairs(farEntries) do if not kept[key] then removeFar(key) end end
@@ -8198,7 +8302,7 @@ startup.stage="Loading profiles"
     local function snapshot()
         local kb={}
         for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
-        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,gather=autoGather,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
+        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,gather=autoGather,tame=aurora.tame,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
     end
     local function apply(profile)
         if type(profile)~="table" then return false end
@@ -8232,6 +8336,7 @@ startup.stage="Loading profiles"
             local a=type(profile.agility)=="table" and profile.agility or {}
             agilityState.set(a.value or agilityState.value,a.enabled==true)
         end
+        aurora.setTame(profile.tame==true)
         autoGather=autoResourceActive or (profile.gather==true and (directGather~=nil or sendKey~=nil))
         visualProfiles.apply(profile.visuals)
         refresh();return true
@@ -8274,10 +8379,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.08] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.10] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.08 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.10 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8298,7 +8403,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.08] Starting...")
+print("[Rin Hub V7.10] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
