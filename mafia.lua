@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V18.0: Velvet dashboard, role nameplates and lobby-aware startup.
 -- V17.32: experimental Harbinger dwell scoring, repeat attention, and optional role-selection head dip.
 -- V17.31: opt-in experimental discussion head-gaze correlation with explicit Omen targets.
 -- V17.30: resolve remaining Mafia killer labels after a confirmed Bodyguard elimination and Witch identification.
@@ -114,6 +115,7 @@ local function palette(a,b,c,d,e,f,g,h,i)
  return {shell=rgb(a),nav=rgb(b),surface=rgb(c),raised=rgb(d),line=rgb(e),ink=rgb(f),muted=rgb(g),accent=rgb(h),selected=rgb(i)}
 end
 local themes={
+ Velvet=palette('100E18','191622','211C2D','342D43','494055','FFF7FB','C1B5CC','FFB997','493244'),
  Black=palette('000000','050505','090909','141414','383838','FFFFFF','A0A0A0','FFFFFF','252525'),
  Eclipse=palette('18121F','23192D','2D2238','3A2B46','52385E','FFEBF8','C7A7CB','FF7DC0','552D4F'),
  Pearl=palette('FFEEF7','F9DDF0','FFF9FD','F8E5F2','E0AFD3','582B4D','89597E','BE2D78','FFC3E3'),
@@ -129,8 +131,8 @@ local themes={
  Sakura=palette('FFEAF0','F9DCE5','FFF7F9','FBE3EC','E8ADC1','682E46','9A516A','CC4777','F7BBD0'),
  Neon=palette('10121A','191C29','23273A','32384D','4C556A','F2FFF9','A6C5BD','A4FF72','345344'),
 }
-local order={'Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
-local theme='Black';local overrides={};local p=table.clone(themes[theme]);local paints={};local strokes={};local connections={};local borderWidth=1;local zoom=1
+local order={'Velvet','Black','Eclipse','Pearl','Midnight','Amethyst','Emerald','Crimson','Arctic','Sunset','Ocean','Monochrome','Gold','Sakura','Neon'}
+local theme='Velvet';local overrides={};local p=table.clone(themes[theme]);local paints={};local strokes={};local connections={};local borderWidth=1;local zoom=1
 local lifecycle={closed=false,cleanups={},owned=setmetatable({},{__mode='k'})}
 local function onUnload(fn) table.insert(lifecycle.cleanups,fn) end
 local function new(class,props,parent)
@@ -148,10 +150,71 @@ local function round(o,n) new('UICorner',{CornerRadius=UDim.new(0,n)},o) end
 local function outline(o) local s=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=borderWidth},o);paint(s,'Color','line');table.insert(strokes,s) end
 local function frame(parent,pos,size,role,r) local o=new('Frame',{Position=pos,Size=size,BorderSizePixel=0},parent);paint(o,'BackgroundColor3',role);if r then round(o,r) end;return o end
 local function label(parent,t,pos,size,role,sz,bold) local o=new('TextLabel',{Position=pos,Size=size,Text=t,TextSize=sz,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,BackgroundTransparency=1,TextTruncate=Enum.TextTruncate.AtEnd},parent);paint(o,'TextColor3',role);return o end
-local switchStyle={hex='A879FF',refreshers=setmetatable({},{__mode='k'})}
+-- All ornamentation is local, passive, and owned by the dashboard.
+local skin={items={},motion=game:GetService('TweenService')}
+skin.lobby=({[113232329524315]=true,[115196957164468]=true,[97987049363573]=true,[125500200192430]=true})[game.PlaceId]==true
+function skin.fade(o,angle,depth)
+ local low=Color3.new(depth,depth,depth)
+ return new('UIGradient',{Color=ColorSequence.new(Color3.new(1,1,1),low),Rotation=angle},o)
+end
+function skin.line(o,x,y,w,h,role)
+ local f=frame(o,UDim2.fromOffset(x,y),UDim2.fromOffset(w,h),role,math.min(3,math.floor(h/2)))
+ f.Active=false
+ return f
+end
+function skin.hover(o)
+ local rim=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=1},o)
+ paint(rim,'Color','accent')
+ local tween
+ local function set(v)
+  if tween then tween:Cancel() end
+  tween=skin.motion:Create(rim,TweenInfo.new(.13,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),{Transparency=v})
+  tween:Play()
+ end
+ bind(o.MouseEnter,function() set(.33) end)
+ bind(o.MouseLeave,function() set(1) end)
+end
+function skin.brand(nav)
+ local tile=frame(nav,UDim2.fromOffset(12,17),UDim2.fromOffset(38,38),'accent',11)
+ skin.fade(tile,70,.73)
+ -- Cat silhouette with cutout eyes.
+ for _,x in ipairs({9,21}) do
+  local ear=skin.line(tile,x,10,8,10,'shell');ear.Rotation=x==9 and -18 or 18
+ end
+ local face=frame(tile,UDim2.fromOffset(7,13),UDim2.fromOffset(24,17),'shell',9)
+ for _,x in ipairs({6,15}) do skin.line(face,x,6,3,5,'accent') end
+ label(nav,'Kitty Hub X',UDim2.fromOffset(58,15),UDim2.fromOffset(110,23),'ink',16,true)
+ label(nav,'MAFIA   /   18.0',UDim2.fromOffset(59,37),UDim2.fromOffset(109,18),'accent',10,true)
+ skin.line(nav,14,69,142,1,'line')
+ label(nav,'WORKSPACE',UDim2.fromOffset(16,76),UDim2.fromOffset(144,18),'muted',10,true)
+end
+function skin.tab(b,name,i)
+ b.AutoButtonColor=false;b.TextTransparency=1
+ local id=label(b,string.format('%02d',i),UDim2.fromOffset(12,0),UDim2.fromOffset(23,32),'muted',11)
+ id.Font=Enum.Font.Code
+ local text=label(b,name,UDim2.fromOffset(39,0),UDim2.fromOffset(111,32),'ink',13,true)
+ local bar=skin.line(b,1,7,3,18,'accent')
+ skin.items[name]={id=id,text=text,bar=bar,index=i}
+ skin.hover(b)
+end
+function skin.sync(tabs,name)
+ for k,b in pairs(tabs) do
+  local chosen=k==name
+  local item=skin.items[k]
+  b.BackgroundColor3=p[chosen and 'selected' or 'nav']
+  item.id.TextColor3=p[chosen and 'accent' or 'muted']
+  item.text.TextColor3=p[chosen and 'ink' or 'muted']
+  item.bar.Visible=chosen
+ end
+ if skin.page then
+  skin.page.Text=skin.items[name] and string.format('%02d  /  %02d',skin.items[name].index,skin.total) or 'SEARCH'
+ end
+end
+local switchStyle={hex='FFB997',refreshers=setmetatable({},{__mode='k'})}
 local function button(parent,t,pos,size,fn)
  local o=new('TextButton',{Position=pos,Size=size,Text=t,TextSize=12,Font=Enum.Font.GothamBold,BorderSizePixel=0,AutoButtonColor=true},parent)
  paint(o,'BackgroundColor3','raised');paint(o,'TextColor3','ink');round(o,8);bind(o.Activated,fn)
+ if t~='' and not t:match(': ON$') and not t:match(': OFF$') and not t:match('^%d%d    ') and not t:match('^ON%s*/') and not t:match('^OFF%s*/') then skin.hover(o) end
  if t=='' or t:match(': ON$') or t:match(': OFF$') or t:match('^ON%s*/') or t:match('^OFF%s*/') then
   local caption,track,knob,edge,glint,animation,lastState
   local function refreshSwitch()
@@ -171,11 +234,11 @@ local function button(parent,t,pos,size,fn)
     edge=new('UIStroke',{ApplyStrokeMode=Enum.ApplyStrokeMode.Border,Thickness=1,Transparency=.52,Color=rgb('687080')},o)
     glint=new('UIGradient',{Color=ColorSequence.new(rgb('FFFFFF'),rgb('C4C8D8')),Rotation=105},o)
    end
-   caption.Visible=true;track.Visible=true;edge.Enabled=false;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
+   caption.Visible=true;track.Visible=true;edge.Enabled=on;glint.Enabled=true;o.TextTransparency=1;caption.Text=name;caption.Active=false;track.Active=false;knob.Active=false
    local accent=rgb(switchStyle.hex)
-   edge.Color=rgb('667080');edge.Transparency=.72
+   edge.Color=accent;edge.Transparency=.49
    o.AutoButtonColor=not on
-   track.BackgroundColor3=on and accent:Lerp(rgb('171222'),.50) or rgb('383C49');knob.BackgroundColor3=on and accent:Lerp(rgb('FFFFFF'),.35) or rgb('BEC5D3')
+   track.BackgroundColor3=on and accent or rgb('494655');knob.BackgroundColor3=on and ((accent.R*.3+accent.G*.59+accent.B*.11>.55) and rgb('211827') or rgb('FFFFFF')) or rgb('D9D6E1')
    local target=UDim2.fromOffset(on and 22 or 3,3)
    if animation then animation:Cancel();animation=nil end
    if lastState~=nil and lastState~=on then
@@ -192,10 +255,7 @@ local gui=new('ScreenGui',{Name='KittyMafiaDashboard',Enabled=false,ResetOnSpawn
 local root=frame(gui,UDim2.fromScale(.5,.5),UDim2.fromOffset(820,590),'shell',18);root.AnchorPoint=Vector2.new(.5,.5);outline(root);root.ClipsDescendants=true
 local scale=new('UIScale',{Scale=1},root)
 local nav=frame(root,UDim2.fromOffset(10,10),UDim2.new(0,170,1,-20),'nav',14);outline(nav)
-frame(nav,UDim2.fromOffset(12,10),UDim2.fromOffset(146,3),'accent',2)
-label(nav,'Kitty Hub X',UDim2.fromOffset(14,24),UDim2.fromOffset(144,25),'ink',16,true)
-label(nav,'MAFIA V17.32',UDim2.fromOffset(14,48),UDim2.fromOffset(144,20),'accent',11,true)
-label(nav,'WORKSPACE',UDim2.fromOffset(14,81),UDim2.fromOffset(144,20),'muted',10,true)
+skin.brand(nav)
 local defs={{'ESP','Player overlays, Witch Silence and votes'},{'Disguises','Your collection and character previews'},{'Visuals','Visual settings'},{'Movement','Camera and movement controls'},{'Actions','Role shortcuts and player travel'},{'Identity','Optional account name and avatar'},{'Roles','Role encyclopedia and descriptions'},{'Perks','Perk encyclopedia and descriptions'},{'Customize','Color studio'},{'Config','Save, load and auto-load settings'},{'Interface','Menu preferences'}}
 local tabs={};local selected='ESP';local cards={};local configHooks={};local searchUI={}
 local refreshInventoryColors
@@ -208,6 +268,12 @@ local cursorOwner={teleport=false,sync=nil}
 local accountIdentityEnabled=false
 local actionToast
 local top=frame(root,UDim2.fromOffset(194,10),UDim2.new(1,-204,0,74),'surface',14);outline(top);top.Active=true
+skin.fade(top,35,.81)
+skin.line(top,0,21,3,32,'accent')
+skin.total=#defs
+skin.page=label(top,'',UDim2.fromOffset(219,10),UDim2.fromOffset(76,26),'accent',11,true)
+skin.page.TextXAlignment=Enum.TextXAlignment.Right
+skin.page.Font=Enum.Font.Code
 local title=label(top,'ESP',UDim2.fromOffset(15,7),UDim2.new(1,-110,0,32),'ink',24,true)
 local sub=label(top,'Player and medkit overlays',UDim2.fromOffset(16,42),UDim2.new(1,-110,0,20),'muted',12)
 do local closeButton=button(top,'×',UDim2.new(1,-44,0,15),UDim2.fromOffset(30,30),function() gui.Enabled=false end);closeButton.TextSize=20 end
@@ -215,7 +281,14 @@ button(top,'◎',UDim2.new(1,-80,0,15),UDim2.fromOffset(30,30),function() root.P
 local scroll=new('ScrollingFrame',{Position=UDim2.fromOffset(194,96),Size=UDim2.new(1,-204,1,-138),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.None,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4,Active=true},root);paint(scroll,'ScrollBarImageColor3','accent')
 new('UIListLayout',{Padding=UDim.new(0,9),SortOrder=Enum.SortOrder.LayoutOrder},scroll)
 local footer=frame(root,UDim2.new(0,194,1,-34),UDim2.new(1,-204,0,24),'nav',7)
-label(footer,'RIGHT SHIFT  /  MENU',UDim2.fromOffset(9,0),UDim2.new(1,-220,1,0),'muted',10)
+do
+ local cap=frame(footer,UDim2.fromOffset(4,3),UDim2.fromOffset(82,18),'raised',5)
+ label(cap,'RIGHT SHIFT',UDim2.fromOffset(0,0),UDim2.fromScale(1,1),'ink',10,true).TextXAlignment=Enum.TextXAlignment.Center
+ label(footer,'Toggle menu',UDim2.fromOffset(94,0),UDim2.fromOffset(100,24),'muted',11)
+ local kind=skin.lobby and 'Lobby' or game.PlaceId==78424251347077 and 'Tutorial' or 'Match'
+ skin.line(footer,291,9,6,6,'accent')
+ label(footer,kind,UDim2.fromOffset(306,0),UDim2.fromOffset(105,24),'muted',11,true)
+end
 local scaleLabel=label(footer,'100%',UDim2.new(1,-150,0,0),UDim2.fromOffset(50,24),'ink',11,true);scaleLabel.TextXAlignment=Enum.TextXAlignment.Center
 local function fit()
  local camera=workspace.CurrentCamera;if not camera then return end;local v=camera.ViewportSize
@@ -228,7 +301,11 @@ button(footer,'+',UDim2.new(1,-96,0,0),UDim2.fromOffset(26,24),function() zoom=m
 button(footer,'Reset',UDim2.new(1,-66,0,0),UDim2.fromOffset(60,24),function() zoom=1;fit() end)
 local function card(tab,t,desc,height)
  local c=frame(scroll,UDim2.fromOffset(0,0),UDim2.new(1,-8,0,height),'surface',12);outline(c);c.LayoutOrder=#cards+1;table.insert(cards,{tab,c,t or '',desc or ''})
- if t and t~='' then label(c,t,UDim2.fromOffset(12,9),UDim2.new(1,-24,0,23),'ink',16,true) end
+ skin.fade(c,88,.89)
+ if t and t~='' then
+  skin.line(c,12,15,4,12,'accent')
+  label(c,t,UDim2.fromOffset(23,9),UDim2.new(1,-35,0,23),'ink',15,true)
+ end
  if desc and desc~='' then label(c,desc,UDim2.fromOffset(12,34),UDim2.new(1,-24,0,20),'muted',12) end
  return c
 end
@@ -240,13 +317,14 @@ local function selectTab(name,keepPosition)
  if previous=='Disguises' and name~='Disguises' and onDisguisesHidden then onDisguisesHidden() end
  for _,d in ipairs(defs) do if d[1]==name then sub.Text=d[2] end end
  for _,d in ipairs(cards) do local show=d[1]==name;d[2].Visible=show;if show then total+=d[2].Size.Y.Offset;count+=1 end end
- for k,b in pairs(tabs) do b.BackgroundColor3=p[k==name and 'selected' or 'nav'] end
+ skin.sync(tabs,name)
  if name=='Search' and searchUI.frame then total=searchUI.frame.Size.Y.Offset;count=1 end
  scroll.CanvasSize=UDim2.fromOffset(0,total+math.max(0,count-1)*9+16);if not keepPosition then scroll.CanvasPosition=Vector2.zero end
  if name=='Disguises' and not keepPosition and onDisguisesOpened then onDisguisesOpened() end
 end
-for i,d in ipairs(defs) do local name=d[1];local b=button(nav,string.format('%02d    %s',i,name),UDim2.fromOffset(9,101+(i-1)*37),UDim2.fromOffset(152,32),function() selectTab(name) end);tabs[name]=b end
-local badge=label(nav,'BLACK / UI ONLY',UDim2.new(0,14,1,-32),UDim2.fromOffset(142,20),'muted',10,true)
+for i,d in ipairs(defs) do local name=d[1];local b=button(nav,string.format('%02d    %s',i,name),UDim2.fromOffset(9,101+(i-1)*37),UDim2.fromOffset(152,32),function() selectTab(name) end);tabs[name]=b;skin.tab(b,name,i) end
+skin.line(nav,14,520,142,1,'line')
+local badge=label(nav,'VELVET',UDim2.new(0,14,1,-32),UDim2.fromOffset(142,20),'muted',10,true)
 -- Movement controls: independent state, configurable keys, reversible local changes.
 do
  local run=game:GetService('RunService')
@@ -1835,6 +1913,7 @@ refreshInventory=function(force)
 end
 startRoundObserver=function()
  if roundStarting or roundConnected or not alive then return end
+ if skin.lobby then serviceStatus='Waiting for a match';refreshPicker();return end
  roundStarting=true;serviceStatus='Connecting to existing round service';refreshPicker()
  task.spawn(function()
   local ok,err=pcall(function()
@@ -4350,7 +4429,7 @@ local function setupOverlay()
  function appearance.apply(target,m)
   local percent=(target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target])) and appearance.playerSize or appearance.medkitSize
   local scaleFactor=percent/100
-  local width=m.accountRow and (m.accountWidth or 156) or 156
+  local width=math.max(166,m.accountRow and (m.accountWidth or 166) or 166,m.nameWidth or 0)
   local height=m.baseHeight+(m.accountRow and 36 or 0)
   if m.lastHeight~=height or m.lastScale~=percent or m.lastWidth~=width then
    m.panel.Size=UDim2.fromOffset(width,height)
@@ -4373,6 +4452,8 @@ local function setupOverlay()
    m.panel.BackgroundTransparency=opts.boxes and .06 or 1
    m.border.Enabled=opts.boxes;m.accent.Visible=opts.boxes;if m.dot then m.dot.Visible=opts.boxes end;if m.rail then m.rail.Visible=opts.boxes end
    m.name.TextStrokeTransparency=opts.boxes and 1 or .35
+   m.text.BackgroundTransparency=opts.boxes and .89 or 1
+   m.silenceText.BackgroundTransparency=opts.boxes and .84 or 1
    m.text.TextStrokeTransparency=opts.boxes and 1 or .35
    m.silenceText.TextStrokeTransparency=opts.boxes and 1 or .35
    m.voteText.TextStrokeTransparency=opts.boxes and 1 or .35
@@ -4416,10 +4497,17 @@ local function setupOverlay()
    local dot=new('Frame',{Position=UDim2.new(1,-13,0,9),Size=UDim2.fromOffset(6,6),Rotation=45,BackgroundColor3=color,BorderSizePixel=0},panel);round(dot,1)
    local rail=new('Frame',{Position=UDim2.fromOffset(13,0),Size=UDim2.new(1,-26,0,2),BackgroundColor3=color,BorderSizePixel=0},panel);round(rail,2)
    new('UIGradient',{Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(.5,.1),NumberSequenceKeypoint.new(1,1)})},rail)
+   new('UIGradient',{Rotation=90,Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(1,.42)})},accent)
+   new('UIGradient',{Rotation=30,Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(.55,.28),NumberSequenceKeypoint.new(1,.05)})},border)
    local name=new('TextLabel',{Position=UDim2.fromOffset(9,3),Size=UDim2.new(1,-24,0,19),BackgroundTransparency=1,TextSize=13,Font=Enum.Font.GothamBold,TextColor3=rgb('F5F7FF'),TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=Enum.TextXAlignment.Center},panel)
    local role=new('TextLabel',{Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,0),BackgroundTransparency=1,TextSize=11,Font=Enum.Font.GothamBold,TextColor3=color,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local silenceText=new('TextLabel',{Name='SilenceStatus',Position=UDim2.fromOffset(6,23),Size=UDim2.new(1,-12,0,14),BackgroundTransparency=1,Text='',TextSize=10,Font=Enum.Font.GothamBold,TextColor3=rgb('E0B4FF'),TextXAlignment=Enum.TextXAlignment.Center,Visible=false},panel)
    local voteText=new('TextLabel',{Name='VoteObservation',Position=UDim2.fromOffset(8,25),Size=UDim2.new(1,-16,0,0),BackgroundTransparency=1,Text='',TextSize=11,Font=Enum.Font.GothamBold,TextColor3=rgb('F2D878'),TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center,TextYAlignment=Enum.TextYAlignment.Top,Visible=false},panel)
+   round(role,5);round(silenceText,5);role.TextYAlignment=Enum.TextYAlignment.Center
+   role.BackgroundColor3=color
+   silenceText.BackgroundColor3=rgb('BA78FF')
+   new('UIGradient',{Rotation=0,Transparency=NumberSequence.new({
+    NumberSequenceKeypoint.new(0,.9),NumberSequenceKeypoint.new(.5,0),NumberSequenceKeypoint.new(1,.9)})},role)
    m={bill=b,panel=panel,uiScale=uiScale,border=border,accent=accent,dot=dot,rail=rail,gradient=gradient,banner=banner,name=name,text=role,silenceText=silenceText,voteText=voteText,adornee=adornee,anchor=anchor,baseHeight=25};marks[target]=m
   end
   local showAccount=accountIdentityEnabled and target:IsA('Player')
@@ -4428,9 +4516,9 @@ local function setupOverlay()
    local measured=game:GetService('TextService'):GetTextSize(username,11,Enum.Font.GothamMedium,Vector2.new(1000,100)).X
    -- 20px outer inset + 30px avatar/text lead + 8px right inset + 4px text slack.
    m.accountWidth=math.clamp(math.ceil(measured)+62,156,248)
-   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(10,m.baseHeight+6),Size=UDim2.new(1,-20,0,24),BackgroundColor3=rgb('242A37'),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,6)
+   local row=new('Frame',{Name='AccountIdentity',Position=UDim2.fromOffset(10,m.baseHeight+6),Size=UDim2.new(1,-20,0,24),BackgroundColor3=rgb(appearance.getTheme().footer),BackgroundTransparency=.18,BorderSizePixel=0,ClipsDescendants=true},m.panel);round(row,6)
    local image=new('ImageLabel',{Size=UDim2.fromOffset(18,18),Position=UDim2.fromOffset(5,3),BackgroundTransparency=1,Image='rbxthumb://type=AvatarHeadShot&id='..target.UserId..'&w=100&h=100',ScaleType=Enum.ScaleType.Fit},row);round(image,9)
-   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-38,1,0),BackgroundTransparency=1,Text=username,TextColor3=rgb('E2E8F4'),TextSize=11,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd},row)
+   m.accountText=new('TextLabel',{Position=UDim2.fromOffset(30,0),Size=UDim2.new(1,-38,1,0),BackgroundTransparency=1,Text=username,TextColor3=rgb(appearance.getTheme().ink),TextSize=11,Font=Enum.Font.GothamMedium,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd},row)
    m.accountRow=row;m.lastAccountBoxes=nil;m.lastTheme=nil
   elseif not showAccount and m.accountRow then
    m.accountRow:Destroy();m.accountRow=nil;m.accountText=nil;m.accountWidth=nil;m.lastAccountBoxes=nil
@@ -4441,7 +4529,7 @@ local function setupOverlay()
    local height=0
    if detail~='' then
     -- Measure wrapped details only when the label text changes.
-    height=math.max(12,math.ceil(game:GetService('TextService'):GetTextSize(detail,11,Enum.Font.GothamBold,Vector2.new(144,10000)).Y)+2)
+    height=math.max(17,math.ceil(game:GetService('TextService'):GetTextSize(detail,11,Enum.Font.GothamBold,Vector2.new(144,10000)).Y)+5)
    end
    local silenceHeight=silence and 15 or 0
    m.name.Position=UDim2.fromOffset(9,3+headerHeight);m.silenceText.Position=UDim2.fromOffset(6,23+headerHeight);m.dot.Position=UDim2.new(1,-13,0,9+headerHeight)
@@ -4450,8 +4538,12 @@ local function setupOverlay()
    m.name.Text=name;m.text.Text=detail;m.text.Visible=detail~='';m.text.Position=UDim2.fromOffset(6,23+headerHeight+silenceHeight);m.text.Size=UDim2.new(1,-12,0,height)
    local voteHeight=voteLabel and math.max(14,math.ceil(game:GetService('TextService'):GetTextSize(voteLabel,11,Enum.Font.GothamBold,Vector2.new(140,10000)).Y)+3) or 0
    m.voteText.Text=voteLabel or '';m.voteText.Visible=voteLabel~=nil;m.voteText.Position=UDim2.fromOffset(8,25+headerHeight+height+silenceHeight);m.voteText.Size=UDim2.new(1,-16,0,voteHeight)
-   m.baseHeight=25+headerHeight+height+silenceHeight+voteHeight;m.lastHeader=headerHeight
+   m.baseHeight=25+headerHeight+height+silenceHeight+voteHeight+(height>0 and 3 or 0);m.lastHeader=headerHeight
    m.bill.Enabled=text~='';m.lastText=text;m.lastSilence=silence;m.lastVoteLabel=voteLabel
+  end
+  if m.measuredName~=m.name.Text or m.measuredFont~=theme.font then
+   m.measuredName=m.name.Text;m.measuredFont=theme.font
+   m.nameWidth=math.clamp(math.ceil(game:GetService('TextService'):GetTextSize(m.name.Text,13,theme.font,Vector2.new(1600,100)).X)+36,166,248)
   end
   appearance.apply(target,m)
   m.banner.Visible=false
@@ -4505,7 +4597,11 @@ local function setupOverlay()
   if m.lastColor~=color or m.lastTheme~=appearance.theme then
    m.text.TextColor3=color;m.accent.BackgroundColor3=color;m.border.Color=color
    m.dot.BackgroundColor3=color;m.rail.BackgroundColor3=color
-   m.gradient.Color=ColorSequence.new(color:Lerp(rgb(theme.bg),.86),rgb(theme.deep))
+   m.gradient.Color=ColorSequence.new({
+    ColorSequenceKeypoint.new(0,color:Lerp(rgb(theme.bg),.74)),
+    ColorSequenceKeypoint.new(.46,rgb(theme.bg)),
+    ColorSequenceKeypoint.new(1,rgb(theme.deep))})
+   m.text.BackgroundColor3=color
    m.banner.BackgroundColor3=color:Lerp(rgb(theme.bg),.72);m.banner.TextColor3=rgb(theme.ink)
    m.lastColor=color;m.lastTheme=appearance.theme
   end
@@ -5496,7 +5592,7 @@ local function setupOverlay()
 end
 setupOverlay()
 
-local themeCard=card('Customize','Theme gallery','Select a preset. Black is the default.',235)
+local themeCard=card('Customize','Theme gallery','Choose a palette. Velvet is the default.',235)
 local themeButtons={};local refreshPalette
 for i,name in ipairs(order) do local chosen=name;local col=(i-1)%3;local row=math.floor((i-1)/3)
  local b=button(themeCard,name,UDim2.new(col/3,12-col*4,0,60+row*33),UDim2.new(1/3,-16,0,28),function() theme=chosen;overrides={};refreshPalette() end);themeButtons[chosen]=b
@@ -5540,7 +5636,7 @@ local edgeLabel=label(edge,'1 px',UDim2.fromOffset(55,60),UDim2.fromOffset(80,27
 local function edgeUpdate() for i=#strokes,1,-1 do local s=strokes[i];if s.Parent then s.Thickness=borderWidth;s.Enabled=borderWidth>0 else table.remove(strokes,i) end end;edgeLabel.Text=string.format('%g px',borderWidth) end
 button(edge,'−',UDim2.fromOffset(12,60),UDim2.fromOffset(35,27),function() borderWidth=math.max(0,borderWidth-.5);edgeUpdate() end)
 button(edge,'+',UDim2.fromOffset(143,60),UDim2.fromOffset(35,27),function() borderWidth=math.min(4,borderWidth+.5);edgeUpdate() end)
-refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for i=#paints,1,-1 do if not paints[i][1].Parent then table.remove(paints,i) end end;for _,d in ipairs(paints) do d[1][d[2]]=p[d[3]] end;for k,b in pairs(tabs) do b.BackgroundColor3=p[k==selected and 'selected' or 'nav'] end;for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..' / MAFIA';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
+refreshPalette=function() p=table.clone(themes[theme]);for k,v in pairs(overrides) do p[k]=v end;for i=#paints,1,-1 do if not paints[i][1].Parent then table.remove(paints,i) end end;for _,d in ipairs(paints) do d[1][d[2]]=p[d[3]] end;skin.sync(tabs,selected);for k,b in pairs(themeButtons) do b.BackgroundColor3=p[k==theme and 'selected' or 'raised'] end;badge.Text=(next(overrides) and 'CUSTOM' or theme:upper())..'  /  THEME';refreshEditor();if refreshInventoryColors then refreshInventoryColors() end end
 
 -- Configuration profile: local file storage when available, JSON otherwise.
 do
@@ -5627,7 +5723,7 @@ do
  if saved then autoload=saved.autoload==true;updateAuto();if autoload then task.defer(function() if alive then applyProfile(saved) end end) end
  elseif type(writefile)~='function' or type(readfile)~='function' then tell('Local storage unavailable; use JSON import/export.') end
 end
--- Local reference snapshot: roles and perksConfig, 2026-12-07.
+-- All 18 role descriptions checked against the December 19 match export. Perks refresh from native config.
 do
  local encyclopedia=game:GetService('HttpService'):JSONDecode([===[{"Roles":[{"id":"civilian","name":"Civilian","description":"Trust is a death sentence. Unmask the liars and vote out every member of the Mafia to secure a Town victory.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Do not guess out loud without a reason.","Discussion":"Say what you saw and where you saw it.","Night":"You have no power tonight. Stay near other people and watch who walks off alone.","Day":"Look at the body and remember where it was.","Voting":"Vote for the person you have a reason to doubt."}},{"id":"detainer","name":"Detainer","description":"Caged souls tell no lies. Lock a suspect away each night to isolate threats and help the Town purge the Mafia.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Locking up an innocent helps the Mafia.","Discussion":"Press {detain} on your suspect. They spend tonight in your cell.","Night":"If you locked someone up, they are in your cell. Question them. They cannot act or be killed.","Day":"Watch the room. You pick who to lock up in the discussion.","Voting":"Vote for whoever would not explain themselves."}},{"id":"detective","name":"Detective","description":"Shadows leave scars. Scan the footprints of the players to expose their location and guarantee a Town victory.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"If the Mafia learn what you are, you are next.","Discussion":"Say what you found. Do not say that you are the Detective.","Night":"Press {investigate} for night vision. Hold {scan} on fresh footprints to see who made them.","Day":"Your tools only work at night. Remember whose tracks you followed.","Voting":"Vote for the name your scanner gave you."}},{"id":"doctor","name":"Doctor","description":"Defy the grave. Stitch the wounded back together to keep your allies alive and outnumber the Mafia.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"A hurt stranger can be bait.","Discussion":"If you saved someone, think hard before you say so.","Night":"Press {heal} on a downed player to revive them. One revive a night, but cures are unlimited.","Day":"Say nothing about who you saved yet. It marks you both.","Voting":"Vote with the people you know are real."}},{"id":"jester","name":"Jester","description":"Paint a target on your back. Trick the Town into executing you at the voting phase to claim a solo victory from beyond the grave.","category":"Neutral","seasonal":false,"guide":{"objective":"Get the Town to vote you out. That is the whole job.","warning":"Do not get killed at night. That is a loss.","Discussion":"Argue badly on purpose. Make them want you gone.","Night":"Do something odd where people can see you.","Day":"Act guilty. You want them to pick you.","Voting":"Get them to vote you out. That is a win."}},{"id":"mafia","name":"Mafia","description":"Hunt in silence. Blend with the sheep, then extinguish every last Town member until the night belongs entirely to you.","category":"Mafia","seasonal":false,"guide":{"objective":"Kill someone each night until your side has the numbers.","warning":"Kill someone every night.","Discussion":"Give a normal answer. Do not defend your partners too hard.","Night":"Press {shoot} to shoot or {stab} to stab. Press {emp} to cut the lights. If nobody kills for two nights, one of you dies instead.","Day":"Act like everyone else. Look at the body.","Voting":"Vote with the crowd, not against it."}},{"id":"vigilante","name":"Vigilante","description":"Rogue justice. Execute who you believe is Mafia to save the Town, but a mistaken shot will cost your own life.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Only shoot when you are sure.","Discussion":"Press {shoot} to fire once. Everyone sees who fired. Hitting Town or the Jester kills you.","Night":"Your gun only works in the discussion. Tonight, watch who acts suspicious.","Day":"Look for a reason before you use your shot.","Voting":"Voting is safer than shooting. Use it."}},{"id":"witch","name":"Witch","description":"Weave a hex. Silence a player's voice each night to dismantle the Town and ensure you and the Mafia win.","category":"Mafia","seasonal":false,"guide":{"objective":"Kill someone each night until your side has the numbers.","warning":"A silenced player still points fingers.","Discussion":"Blend in. Nobody knows the Witch is here.","Night":"Press {silence} to shut someone up until the next night. Press {emp} to cut the lights.","Day":"Your target cannot speak. Let them look guilty.","Voting":"Vote with the Mafia, but not too obviously."}},{"id":"judge","name":"Judge","description":"The final arbiter. Every ballot is laid bare before you. Break voting ties to force executions and cleanse the Town of the Mafia.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Save your call for a real tie.","Discussion":"Stay quiet about being the Judge until you need to be.","Night":"You have no power tonight. Keep track of who talks to who.","Day":"Watch the room. You may have to settle the vote.","Voting":"You can see every vote as it is cast. If the vote ties, press {verdict} to break it."}},{"id":"suppressor","name":"Suppressor","description":"Cut the strings. Strip a player's right to vote during trials in order to swing the ballots in favour of the Town.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Block the wrong person and you silence your own side.","Discussion":"Press {suppress} to stop one person voting today.","Night":"You have no power tonight. Work out whose vote you want gone.","Day":"Pick the person whose vote you trust least.","Voting":"One blocked vote can change the whole result."}},{"id":"bodyguard","name":"Bodyguard","description":"Bound by blood. Protect your assigned target at all costs; if they die, you perish. Keep them breathing to win with your team, albeit the Mafia or the Town.","category":"Dynamic","seasonal":false,"guide":{"objective":"You win with the player you guard. If they die, you die.","warning":"You die when they die.","Discussion":"Do not say who you are guarding.","Night":"Stay close to the player you guard.","Day":"Keep them alive and keep them calm.","Voting":"Vote to protect them."}},{"id":"phantom","name":"Phantom","description":"Arbiter of the dying. When blood is spilled, reap the soul to grow stronger or spare the body to bind it to you. Survive with two souls or a spared player still breathing.","category":"Neutral","seasonal":true,"guide":{"objective":"Reap two souls, or keep someone you spared alive. And survive.","warning":"Invisibility creeps back slowly. A reaped soul refills it at once.","Discussion":"You can be voted out. Keep suspicion off you and off anyone you spared.","Night":"When blood is spilled, hold {kill} on the body to reap it or press {save} to spare it. {invisible} vanishes, and doors won't stop you. The bar creeps back slowly; a reap refills it.","Day":"Every reap is announced. Act like you were never there.","Voting":"Vote to keep yourself and your Haunted alive."}},{"id":"snowspirit","name":"Snow Spirit","description":"An icy gaze. Numb the abilities of those around you from the shadows. Outlast the frost and survive until the very end to win.","category":"Neutral","seasonal":true,"guide":{"objective":"Freeze the ones who would act, and outlast everyone.","warning":"Freezing lasts one day only.","Discussion":"Let the frozen one struggle to explain.","Night":"Press {freeze} to freeze someone's power for the next day.","Day":"Your target cannot use their ability.","Voting":"Vote to keep yourself alive."}},{"id":"saboteur","name":"Saboteur","description":"Feed the paranoia. Seal doors, closets and lockers to cage them where they stand, and litter the floor with traps. Every door you lock drives the Veil's corruption deeper.","category":"Veil","seasonal":false,"guide":{"objective":"Fill the corruption bar. Kills and staying alive do not win it.","warning":"Every door you lock can be unlocked again.","Discussion":"Blame the locked doors on somebody else.","Night":"Press {lock} on doors to lock them. Every lock fills your bar.","Day":"Your locks stay shut. The Janitor can only undo them at night.","Voting":"Keep the bar climbing. The vote matters less to you."}},{"id":"janitor","name":"Janitor","description":"Clean up the carnage. Wipe away the wreckage left behind by the Saboteur and protect them; survive with the Town to win.","category":"Town","seasonal":false,"guide":{"objective":"Work out who the killers are, then vote them out in the day.","warning":"Cleaning takes time. Do not get caught doing it.","Discussion":"Say where you saw the mess. Do not say that you are the Janitor.","Night":"Press {cleanup} on locked doors, traps and gas to clear them away.","Day":"Your tools only work at night. Remember where the mess is.","Voting":"Vote for whoever was near what you cleaned."}},{"id":"harbinger","name":"Harbinger","description":"Herald of what is coming. Call a player's role aloud before the Town. Call it truly and the sky strikes them down. Call it falsely and it takes you instead.","category":"Veil","seasonal":false,"guide":{"objective":"Fill the corruption bar. Kills and staying alive do not win it.","warning":"Only call a role you are sure of.","Discussion":"Press {guess} to call a player's role. Right kills them, wrong kills you.","Night":"Your omen only works in the discussion. Tonight, work out who is what.","Day":"Listen for someone claiming a role. Get people to say what they are.","Voting":"Keep the bar climbing. The vote matters less to you."}},{"id":"mirage","name":"Mirage","description":"No blade, no poison. Only dread. Haunt the Town night after night and let a rising Terror pull their minds apart while your hands stay clean.","category":"Veil","seasonal":false,"guide":{"objective":"Fill the corruption bar. Kills and staying alive do not win it.","warning":"You cannot kill. Do not get cornered.","Discussion":"Agree with whoever you haunted. It makes them worse.","Night":"Press {haunt} to haunt someone. You never need a weapon.","Day":"Your target sees things. Let them sound mad.","Voting":"Keep the bar climbing. The vote matters less to you."}},{"id":"poisoner","name":"Poisoner","description":"Patience kills slower. Draw a toxin from the Veil's power, detonate it into a lingering gas, and let anyone who stays inside rot. Stepping out slows the rot. It never undoes it.","category":"Veil","seasonal":false,"guide":{"objective":"Fill the corruption bar. Kills and staying alive do not win it.","warning":"Your own gas will kill you too.","Discussion":"Say you were nowhere near the gas.","Night":"Press {use} to drop the potion, then {use} again to set it off.","Day":"Gas keeps working after people walk out of it.","Voting":"Keep the bar climbing. The vote matters less to you."}}],"Perks":[{"name":"Cheap Trick","description":"Stage an attack on yourself to sell your innocence.\n\n    - Once per game, shared between the stab and shot choices.\n    - Uses the Mafia's attack for the night and puts you into the normal wounded state.\n    - A Doctor must save you before you bleed out.\n    - PC: tap the perk key or card to get stabbed; hold for 0.6 seconds to automatically get shot.\n    - Console: tap D-pad Down to get stabbed; hold for 0.6 seconds to automatically get shot.\n    - Mobile: use the separate stab and shot buttons on the left.\n    - Works for Mafia and Witch. Unavailable while detained.","image":"rbxassetid://128726172764892","category":"Mafia","rarity":"Enhanced","vaulted":false,"shortDescription":"Stage an attack on yourself to sell your innocence."},{"name":"The Boogeyman","description":"You slip from one hiding place into another.\n\n    - While hidden in a locker, look at another one and activate to blink into it.\n    - Once per night.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://122565116012829","category":"Mafia","rarity":"Elite","vaulted":false,"shortDescription":"You slip from one hiding place into another."},{"name":"Hardened Vitality","description":"Your body resists collapse against all odds.\n\n    - You survive longer while wounded before dying.\n    - Gives the Doctor more time to save you.","image":"rbxassetid://104313089589843","category":"Town","rarity":"Basic","vaulted":false,"shortDescription":"Your body resists collapse against all odds.","cardText":"A stubborn heart takes its time."},{"name":"Stronger Flashlight","description":"Your light cuts deeper into the dark.\n\n    - Flashlight beam strength increased by 66%.","image":"rbxassetid://100631285673187","category":"Town","rarity":"Basic","vaulted":false,"shortDescription":"Your light cuts deeper into the dark."},{"name":"Paranoia","description":"Your senses sharpen around the fallen.\n\n    - Heartbeats pound when a corpse or wounded player is near.\n    - Helps you locate dead and dying bodies.","image":"rbxassetid://132925575925070","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"Your senses sharpen around the fallen."},{"name":"Adapted Eyesight","description":"Your eyes strain to pierce the dark.\n\n    - Activate at night for a short burst of night vision that even an EMP cannot blind.\n    - Your sight turns blurred and noisy while it lasts.\n    - The Mafia see your eyes glow bright green. Once per night.","image":"rbxassetid://112951184726183","category":"Town","rarity":"Elite","vaulted":false,"shortDescription":"Your eyes strain to pierce the dark."},{"name":"SOS","description":"Your desperate call alerts your saviors.\n\n    - When attacked, a signal appears over your wounded body.\n    - Visible to the Doctor, giving them a chance to save you.","image":"rbxassetid://132025110975121","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"Your desperate call alerts your saviors."},{"name":"Paramedic","description":"Your care keeps allies clinging to life.\n\n    - Aim at a wounded player and activate to stabilize them.\n    - Extends their wounded state by 4 seconds.\n    - Only one Paramedic can stabilize each wounded player.","image":"rbxassetid://93010464314432","category":"Town","rarity":"Basic","vaulted":false,"shortDescription":"Your care keeps allies clinging to life."},{"name":"Reverberate","description":"The walls whisper back everything that moves.\n\n    - After hiding in a locker for 10 seconds, nearby players are slowly revealed through walls.\n    - Reaches 40 studs and lingers on the dead.","image":"rbxassetid://82067217636166","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"The walls whisper back everything that moves."},{"name":"Solitary Thoughts","description":"In perfect isolation, your mind reaches out.\n\n    - After 15 seconds completely alone, you enter Solitude.\n    - In Solitude, every player is slowly revealed through walls.\n    - Ends when anyone comes close or into view.","image":"rbxassetid://94507805686210","category":"Town","rarity":"Elite","vaulted":false,"shortDescription":"In perfect isolation, your mind reaches out."},{"name":"Beneath the Radar","description":"You slip beneath every watchful eye.\n\n    - Attempts to reveal your location to the Mafia are blocked.\n    - You are notified each time an attempt is blocked.","image":"rbxassetid://113090549517367","category":"Town","rarity":"Basic","vaulted":false,"shortDescription":"You slip beneath every watchful eye."},{"name":"Silencer","description":"Your firearm strikes with deadly silence.\n\n    - Gunshots are suppressed, quiet and show no screen flash to others.\n    - Your target stays downed for longer. Does not stack with the victim's Hardened Vitality.\n\n    For witch:\n    - Players you silence can still type, but their messages are silently dropped and never reach anyone.","image":"rbxassetid://93580669119751","category":"Mafia","rarity":"Basic","vaulted":false,"shortDescription":"Your firearm strikes with deadly silence."},{"name":"Deception","description":"Your enemies hear danger where there is none.\n\n    - Activate to play a fake gunshot away from all Mafia, drawing attention elsewhere.\n    - Twice per night per Mafia member.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://78619492284167","category":"Mafia","rarity":"Basic","vaulted":false,"shortDescription":"Your enemies hear danger where there is none."},{"name":"Bloodlust","description":"Your hunger for blood fuels deadly precision.\n\n    - Knife attacks kill instantly, skipping the wounded phase.\n    - Your stabs are louder and unmistakable.\n    - Shared cooldown: once anyone's Bloodlust stab kills instantly, stabs wound normally for the next two nights.\n\n    For witch:\n    - You may silence two different players each night instead of one.","image":"rbxassetid://81464163936517","category":"Mafia","rarity":"Elite","vaulted":false,"shortDescription":"Your hunger for blood fuels deadly precision."},{"name":"Advanced EMP Device","description":"Overclock the syndicate's EMP.\n\n    - Every Mafia member carries an EMP that cuts every flashlight on the map, twice per night, shared across the team.\n    - With this perk equipped, the blackouts you set off last 5 seconds instead of 3.5.\n\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://131701719312543","category":"Mafia","rarity":"Enhanced","vaulted":false,"classic":"Plunge the night into darkness.\n\n    - Activate to disable every flashlight on the map for 5 seconds.\n    - Twice per night, shared across the Mafia.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","shortDescription":"Overclock the syndicate's EMP."},{"name":"Dead Hard","description":"Activatable Perk. You can take a beating.\n\n    - Once per night, tap into your adrenaline bank to avoid damage.\n    - Activate to gain Endurance for the next 0.5 seconds: one hit that would drop you is shrugged off entirely.\n    - Tanking a hit sets off the endurance glow and a burst of speed, as tradition demands.\n    - Yes, this is from the wrong game. No, we are not adding hooks.\n\n    \"I swear he could dodge bullets.\" - Unknown, Notebook","image":"rbxassetid://87017471181854","category":"Town","rarity":"Elite","vaulted":true,"shortDescription":"Activatable Perk. You can take a beating."},{"name":"Hard Edit","description":"Passive. Your shot deserves an audience.\n\n    - Massively boosts your chances of rolling Vigilante.\n    - As the Vigilante, your shot becomes a 15 second edit on everyone's screen. Phonk, speed ramps, whip pans, the works.\n    - The bullet lands on the beat drop. Obviously.\n    - Not the Vigilante? It does nothing. Skill issue.\n\n    \"bro really thought nobody was watching\" - the comments","image":"rbxassetid://103885420338045","category":"Town","rarity":"Elite","vaulted":true,"shortDescription":"Passive. Your shot deserves an audience."},{"name":"Death Marked","description":"Once chosen, your prey has nowhere to hide.\n\n    - Aim at a player and activate to mark them. Once per night.\n    - Marked players stay highlighted to evil players through walls.\n    - Marked players can be shot inside lockers.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://85377680110385","category":"Mafia","rarity":"Enhanced","vaulted":false,"shortDescription":"Once chosen, your prey has nowhere to hide."},{"name":"Quick Draw","description":"Your shots come faster than they expect.\n\n    - Your gun fires almost the instant you draw it.\n    - 1 in 6 chance to misfire. A misfire costs nothing: line up the shot again.\n\n    For witch:\n    - Your silence has unlimited range, but a 1 in 6 chance to fail.","image":"rbxassetid://81279842689306","category":"Mafia","rarity":"Basic","vaulted":false,"shortDescription":"Your shots come faster than they expect."},{"name":"Without a Trace","description":"Your actions leave no evidence behind.\n\n    - Victims' corpses turn pitch black, unidentifiable and impossible to report.\n    - They leave no corpse outline, even to the Detective.\n    - While active, you leave no footprints or handprints.\n\n    For witch:\n    - Activate to wipe ALL footprints and handprints (from every role) within 50 studs. Once per night.","image":"rbxassetid://136453229089706","category":"Mafia","rarity":"Basic","vaulted":false,"shortDescription":"Your actions leave no evidence behind."},{"name":"Identity Fraud","description":"You wear your victims like a mask.\n\n    - Once per match, activate near the corpse of someone you killed.\n    - You take their appearance and name; the body wears your old face.\n\n    For witch:\n    - Activate during the day to permanently become a regular Mafia (you gain the kill kit and lose your silence). Once per match.","image":"rbxassetid://126410490636086","category":"Mafia","rarity":"Elite","vaulted":false,"shortDescription":"You wear your victims like a mask."},{"name":"[REDACTED]","description":"Your identity is struck from the record.\n\n    - Activate at night to hide yourself behind a glitched black box until morning.\n    - Once per night, for every Mafia member who has it.\n\n    For witch:\n    - Players you silence are censored: their head is hidden so they cannot even nod during the discussion. Expires at night.","image":"rbxassetid://113329104670705","category":"Mafia","rarity":"Elite","vaulted":false,"shortDescription":"Your identity is struck from the record."},{"name":"Survivor's Surge","description":"Adrenaline floods your veins.\n\n    - When wounded, you stay upright in a faster hurting walk instead of crawling.\n    - A pulsing red aura marks your struggle to everyone around you.\n    - But your body gives out a few seconds sooner.","image":"rbxassetid://135717947285626","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"Adrenaline floods your veins."},{"name":"All Seeing Eye","description":"The dark hides nothing from your gaze.\n\n    - Once per night, send out a pulse that reveals every player within 200 studs for 12 seconds.\n    - Revealed players can be shot inside lockers.\n\n    For witch:\n    - Works exactly as it does for the Mafia.","image":"rbxassetid://94124941688185","category":"Mafia","rarity":"Enhanced","vaulted":false,"shortDescription":"The dark hides nothing from your gaze."},{"name":"Parting Dread","description":"Your last breath leaves fear behind.\n\n    - When you die, living players within 24 studs rise to at least 65% Terror.\n    - At the table, only your five nearest living neighbors are affected, at 55% Terror.\n    - Your kin in the Veil are spared.\n    - Higher Terror is preserved. A Doctor can calm the fear.\n    - The Terror feeds the Veil's Corruption as usual.","image":"rbxassetid://84221439378931","category":"Veil","rarity":"Basic","vaulted":false,"shortDescription":"Your last breath leaves fear behind."},{"name":"Communion","description":"You are given, so that you may give.\n\n    - Aim at a living member of the Veil and activate to channel your power into them.\n    - Two of your charges become one of theirs. The Veil taxes every gift.\n    - Give as often as you can afford. You cannot channel into yourself.","image":"rbxassetid://89537488942891","category":"Veil","rarity":"Basic","vaulted":false,"shortDescription":"You are given, so that you may give."},{"name":"I, Puppeteer","description":"Their strings were always yours to pull.\n\n    - Activate, then press a player to seize their body for 10 seconds.\n    - You walk as them and wield their light; they can only watch.\n    - Their perks and abilities stay beyond your reach.\n    - Kin revealed when the Veil parts cannot be seized.\n    - They can fight the strings: every mark they time cleanly cuts up to a second off your hold.\n    - Once per night.","image":"rbxassetid://89115093554827","category":"Veil","rarity":"Elite","vaulted":false,"shortDescription":"Their strings were always yours to pull."},{"name":"Pallbearer","description":"No mantle of the Congregation is buried with its bearer.\n\n    - When a Veil member dies or leaves, their role lies unclaimed.\n    - Activate at night to open the list of unclaimed mantles and take one as your own.\n    - Your old role is abandoned forever; there is no switching back.\n    - A mantle whose bearer still lives cannot be claimed.","image":"rbxassetid://120568478447659","category":"Veil","rarity":"Enhanced","vaulted":false,"shortDescription":"No mantle of the Congregation is buried with its bearer.","cardText":"The mask outlives the mourner."},{"name":"Minigun","description":"A perfectly balanced addition to the Congregation's toolkit.\n\n    - Activate to exchange your flashlight for a minigun. Activate again to put it away.\n    - Hold LMB to spin up and fire. Anyone hit dies instantly, with no wounded phase.\n    - Clearly audible across the entire map, which is a fair and proportionate drawback.\n    - The community said the Veil \"might as well have a minigun\". We listened. You're welcome.","image":"rbxassetid://139262800101880","category":"Veil","rarity":"Elite","vaulted":true,"shortDescription":"A perfectly balanced addition to the Congregation's toolkit."},{"name":"Perception","description":"At night, nearby sounds leave a trace.\n\n    - Rings mark where gunshots, stabs and other sounds came from.\n    - Sounds behind you appear at the edge of the screen.\n    - Only sounds within 60 studs leave a mark.\n    - Steady background noise leaves no trace.","image":"rbxassetid://102931477079177","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"At night, nearby sounds leave a trace."},{"name":"Sixth Sense","description":"A psychic echo answers every kill.\n\n    - When you kill a player, their true role is whispered only to the Mafia.\n    - The reveal appears in the syndicate (Mafia) chat, seen by no one else.\n\n    For witch:\n    - Activate on a teammate to grant THEM Sixth Sense for the night (their kills reveal roles to the Mafia).","image":"rbxassetid://115878581414712","category":"Mafia","rarity":"Enhanced","vaulted":false,"shortDescription":"A psychic echo answers every kill."},{"name":"Face Value","description":"Even in death, no secrets remain.\n\n    - On death, a blue flame over your corpse reveals your name and role to all.","image":"rbxassetid://124758019727020","category":"Town","rarity":"Elite","vaulted":false,"shortDescription":"Even in death, no secrets remain."},{"name":"Strange Encounters","description":"A presence lingers just beyond the dark.\n\n    - At night, players you can directly see within 75 studs are scanned and outlined in gold.\n    - At the table, you know who you previously saw.","image":"rbxassetid://129592983718085","category":"Town","rarity":"Enhanced","vaulted":false,"shortDescription":"A presence lingers just beyond the dark."},{"name":"Sinking Ship","description":"If you go down, you do not go down alone.\n\n    - A Doctor who pulls you off the ground dies where they kneel.\n    - You die with them, instantly, before the revive ever lands.\n    - Poison and terror can still be treated safely.","image":"rbxassetid://109478461857693","category":"Veil","rarity":"Enhanced","vaulted":false,"shortDescription":"If you go down, you do not go down alone."},{"name":"Last Rites","description":"Every death in the Congregation is owed back to you.\n\n    - Each Veil member who dies, by any means, grants you a surge of bonus power charges.\n    - On top of the charge every death already feeds the Veil.","image":"rbxassetid://140095347484306","category":"Veil","rarity":"Basic","vaulted":false,"shortDescription":"Every death in the Congregation is owed back to you."},{"name":"No Rest For The Damned","description":"Death cannot dismiss you from the Congregation.\n\n    - When you die, your voice still carries to the Veil, marked [DEAD].\n    - You keep reading the main channel, but you can never speak in it.\n    - You may only spectate your surviving kin.","image":"rbxassetid://129980540151183","category":"Veil","rarity":"Elite","vaulted":false,"shortDescription":"Death cannot dismiss you from the Congregation."}]}]===])
  -- Public perk definitions only; no player inventory reads.
@@ -5768,7 +5864,7 @@ do
   local function show(entry,classic)
    current=entry;usingClassic=classic==true and entry.classic~=nil;manualCopy=false
    heading.Text=entry.name
-   meta.Text=entry.category..(entry.rarity and ('  /  '..entry.rarity) or '')..(entry.vaulted and '  /  VAULTED' or '')..(entry.seasonal and '  /  SEASONAL (disabled in snapshot)' or '')
+   meta.Text=entry.category..(entry.rarity and ('  /  '..entry.rarity) or '')..(entry.vaulted and '  /  VAULTED' or '')..(entry.seasonal and '  /  SEASONAL' or '')
    if cardArt then
     cardArt.Image=entry.cardImage or entry.image or ''
     cardArt.ImageRectOffset=entry.cardOffset or Vector2.zero
@@ -5855,9 +5951,10 @@ end
 
 -- Search is a lightweight index of static feature cards, not a per-frame scan.
 do
- searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search all features...',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
+ searchUI.box=new('TextBox',{Position=UDim2.new(1,-306,0,15),Size=UDim2.fromOffset(216,30),Text='',PlaceholderText='Search settings…',ClearTextOnFocus=false,TextSize=12,Font=Enum.Font.Gotham,BorderSizePixel=0},top)
  round(searchUI.box,7);paint(searchUI.box,'BackgroundColor3','raised');paint(searchUI.box,'TextColor3','ink');paint(searchUI.box,'PlaceholderColor3','muted')
- title.Size=UDim2.new(1,-322,0,32)
+ title.Size=UDim2.fromOffset(200,32)
+ skin.hover(searchUI.box)
  local results=frame(scroll,UDim2.fromOffset(0,0),UDim2.new(1,-8,0,60),'surface',12);outline(results);results.LayoutOrder=0;results.Visible=false;searchUI.frame=results
  local info=label(results,'Search results',UDim2.fromOffset(12,9),UDim2.new(1,-24,0,22),'muted',12,true)
  local index={};local previous='ESP'
@@ -5981,6 +6078,11 @@ do
   prepareCursor() -- capture before any visible modal can release the game camera
   gui.Enabled=true
   syncCursor()
+  if not skin.revealed then
+   skin.revealed=true
+   local stripe=skin.line(top,16,71,1,2,'accent')
+   skin.motion:Create(stripe,TweenInfo.new(.48,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),{Size=UDim2.fromOffset(96,2)}):Play()
+  end
  end
  cursorOwner.sync=syncCursor
  local function onPhase(phase)
@@ -6004,7 +6106,7 @@ do
   syncCursor()
  end
  task.spawn(function()
-  while alive and not phaseConnection do
+  while alive and not skin.lobby and not phaseConnection do
    local ok,c=pcall(function()
     local svc=existingService('gameService')
     if not alive then return nil end
