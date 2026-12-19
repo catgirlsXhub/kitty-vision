@@ -9,7 +9,12 @@ local MarketplaceService = game:GetService("MarketplaceService")
 
 -- Populate with verified IDs from your own experiences.
 local universes = {[10773025436] = "linkstart"} -- Link Start, including its floor places
-local places = {}
+-- Live places shared by the Mafia lobby and match exports.
+local places = {
+    [113232329524315]="mafia", [115196957164468]="mafia",
+    [97987049363573]="mafia", [125500200192430]="mafia",
+    [83705601973004]="mafia", [78424251347077]="mafia",
+}
 local files = {mafia = "mafia.lua", orona = "script.lua", linkstart = "linkstart.lua"}
 
 local function normalize(value)
