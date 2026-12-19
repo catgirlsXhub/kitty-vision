@@ -53,10 +53,19 @@ local function detect()
     local explicit = configuredEdition(ReplicatedStorage:GetAttribute("KittyHubEdition"))
     if explicit then return explicit, "experience configuration" end
 
-    local mafia = path(ReplicatedStorage, "client", "controllers", "roleController", "roles", "witch")
-        and path(ReplicatedStorage, "client", "controllers", "chatController")
-        and path(ReplicatedStorage, "shared", "configurations", "roles")
-        and path(ReplicatedStorage, "shared", "configurations", "messagesConfig")
+    -- Lobby and round clients can replicate different role modules.
+    local controllers = path(ReplicatedStorage, "client", "controllers")
+    local configs = path(ReplicatedStorage, "shared", "configurations")
+    local role = childAny(controllers, "roleController", "RoleController")
+    local roles = childAny(configs, "roles", "Roles")
+    local witch = path(role, "roles", "witch")
+    local blackout = path(ReplicatedStorage, "client", "modules", "empBlackoutBus")
+    local social = childAny(controllers, "chatController", "highlightsController", "nightVisionController")
+    local rules = childAny(configs, "messagesConfig", "perksConfig")
+    local mafia = (role and roles and (social or rules))
+        or ((witch or blackout) and (social or roles or rules))
+        or (roles and rules and social and childAny(controllers, "highlightsController")
+            and childAny(controllers, "chatController"))
 
     local map = childAny(Workspace, "Map", "map")
     local resources = childAny(map, "resources", "Resources")
@@ -68,10 +77,10 @@ local function detect()
         or childAny(map, "Windows", "windows")
     local gates = childAny(map, "ESCAPEGATE", "EscapeGate", "ExitGates")
     local markers = 0
-    if generators then markers += 1 end
-    if pallets then markers += 1 end
-    if windows then markers += 1 end
-    if gates then markers += 1 end
+    if generators then markers = markers + 1 end
+    if pallets then markers = markers + 1 end
+    if windows then markers = markers + 1 end
+    if gates then markers = markers + 1 end
 
     local player = Players.LocalPlayer
     local gui = player and player:FindFirstChild("PlayerGui")
@@ -128,6 +137,12 @@ end
 local labels = {orona = "Violence District", mafia = "Mafia", linkstart = "Link Start"}
 local label = labels[edition]
 print(("[Kitty Hub X] Detected %s edition (%s)."):format(label, reason))
+
+if edition == "mafia" then
+    local deadline = os.clock() + 30
+    while not Players.LocalPlayer and os.clock() < deadline do task.wait(.1) end
+    if not Players.LocalPlayer then warn("[Kitty Hub X] Mafia needs a local player.") return end
+end
 
 local source, lastError
 for attempt = 1, 3 do
