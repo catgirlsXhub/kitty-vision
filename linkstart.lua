@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.22 | Combat and Gathering | authorized testing use only
--- V7.22: PvP tap timing, defensive swing cancellation and rejection recovery.
+-- Rin Hub V7.23 | Combat and Gathering | authorized testing use only
+-- V7.23: Ignore defender facing for player attacks only.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -172,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.22",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.23",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3068,6 +3068,8 @@ end
 -- Directional parry checks the character's horizontal facing, not camera aim.
 -- Ordinary radial AoE circles remain exempt; lobbed AoE is directional in Auto Fight.
 local function facingForParry(e,root)
+    -- PvP still checks the attacker's hitbox in mix.range.
+    if e.other then return true end
     local fighting=sprintState.fightActive and sprintState.fightActive()
     if e.natoRadial or e.tempestRadial or (e.center and not (fighting and e.lobFlight)) then return true end
     if not e.handle or not e.handle.Parent then return false end
@@ -5565,7 +5567,7 @@ connect(Run.Heartbeat,function(dt)
                 local readyAt=feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
                 if e.other and now>=at-lead then
-                    e.skip=not inDanger and "range or facing" or now<readyAt and "cooldown"
+                    e.skip=not inDanger and "outside attack hitbox" or now<readyAt and "cooldown"
                         or native.block and "already blocking" or "input unavailable"
                 end
                 local nerius=e.bossCircle or e.neriusLunge or (e.bossData and (e.bossData.id=="NeriusTheEvilTreant" or e.bossData.id=="TheIndolentTreent"))
@@ -9220,10 +9222,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.22] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.23] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.22 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.23 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9244,7 +9246,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.22] Starting...")
+print("[Rin Hub V7.23] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
