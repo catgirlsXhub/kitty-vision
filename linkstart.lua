@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.16 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.17 | Combat and Gathering | authorized testing use only
+-- V7.17: Recompute Leo dive timing from relative 3D motion and the Drop arc.
 -- V7.16: Leo drop approach timing and weapon readiness.
 -- V7.15: Pin escape beside Combat title.
 -- V7.14: Mistbough Leo drop prediction and optional pin escape.
@@ -167,7 +168,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.16",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.17",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2924,7 +2925,8 @@ function sprintState.markLob(e)
     e.launchAt=e.impact-flight
 end
 function sprintState.leo.inside(e,root)
-    local t=math.clamp(e.impact-os.clock(),0,.25)
+    if e.predicted and e.leoDrop and e.sampleAt and os.clock()-e.sampleAt>.145 then return false end
+    local t=math.clamp(e.impact-os.clock(),0,e.leoDrop and .45 or .25)
     local p=root.Position-e.center
     local v=root.AssemblyLinearVelocity
     local x,z=p.X+v.X*t,p.Z+v.Z*t
@@ -3501,6 +3503,35 @@ end
             pcall(g.hotbar.draw)
         end
     end
+    function g.lead(now)
+        local window=tonumber(cfg.Block.parryWindow) or .2
+        local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+        -- Raw replicated samples already include inbound delay. Aim near the
+        -- middle of the usable window and budget one partial input frame.
+        return math.clamp(window*.44+ping+math.min(.018,frameTime*.5),.035,.29)
+    end
+    function g.intercept(p,v,dt,a)
+        local duration=positive(a.duration) or .45
+        local curve=4*(positive(a.height) or 3)/(duration*duration)
+        -- A finite difference describes the midpoint of the last sample pair.
+        local vy=v.Y-curve*dt
+        local y=math.max(0,p.Y)
+        local floorTime=(vy+math.sqrt(vy*vy+4*curve*y))/(2*curve)
+        if floorTime>duration+.12 then return end
+        -- Find closest approach along the descending arc. Do not extrapolate
+        -- through the ground, or treat passing directly overhead as a hit.
+        local best,score=floorTime,math.huge
+        local steps=math.max(1,math.ceil(floorTime/.008))
+        for i=0,steps do
+            local t=floorTime*i/steps
+            local x,z=p.X+v.X*t,p.Z+v.Z*t
+            local height=p.Y+(vy-curve*t)*t
+            local d=x*x+z*z+height*height
+            if d<score then best,score=t,d end
+        end
+        if best>duration or score>((positive(a.radius) or 5)+.75)^2 then return end
+        return best,-curve*best*(dt+best)
+    end
     function g.sample(h,state,root,now)
         local pose=rawPose(h)
         if not pose then return end
@@ -3510,38 +3541,36 @@ end
         if not state.pos then state.pos=pos;state.at=now;return end
         local delta=pos-state.pos
         local dt=now-state.at
-        if dt<.012 or (delta.Magnitude<.01 and dt<.14) then return end
+        if dt<.012 then return end
+        if delta.Magnitude<.01 then
+            if dt>.12 then state.at=now-.04 end
+            return
+        end
         state.pos=pos;state.at=now
         if dt>.18 or not state.high or now-state.high>.56 or dy< -3 or now<(state.sent or 0) then return end
         local velocity=delta/dt
         if velocity.Y> -6 or velocity.Magnitude>520 then return end
-        -- A shallow dive can reach the player well before it crosses root height.
-        -- Project relative motion, accepting either the landing or a body intercept.
-        local p=pos-root.Position
-        local v=velocity-root.AssemblyLinearVelocity
-        local speed2=v.X*v.X+v.Z*v.Z
-        local remaining=math.max(0,dy/-velocity.Y)
-        if speed2>144 then
-            local t=-(p.X*v.X+p.Z*v.Z)/speed2
-            if t>=0 and t<=.45 and math.abs(dy+v.Y*t)<=7 then remaining=math.min(t,remaining) end
-        end
-        if remaining>.45 then return end
-        local center=pos+velocity*remaining
         local a,mob=attackOf(h,"Drop")
         if not a or not mob or mob.id~="MistboughLeo" or a.parryable==false then return end
-        local e={leoDrop=true,handle=h,attack=a,mobData=mob,name="Drop",center=center,
+        local remaining,offset=g.intercept(pos-root.Position,velocity-root.AssemblyLinearVelocity,dt,a)
+        if not remaining then
+            if state.prediction and not state.prediction.attempt then state.prediction.sampleAt=-math.huge end
+            return
+        end
+        local center=pos+velocity*remaining+Vector3.new(0,offset,0)
+        local e={leoDrop=true,sampleAt=now,handle=h,attack=a,mobData=mob,name="Drop",center=center,
             radius=positive(a.radius) or 5,action="parry",impact=now+remaining}
         if not g.inside(e,root) then return end
         g.prepare(now)
         for _,old in ipairs(pending) do
             if old.leoDrop and (old.handle==h or mobState.handleOf(old.handle)==h) then
                 if old.predicted and not old.attempt and not old.responded then
-                    old.center=center;old.impact=e.impact
+                    old.center=center;old.impact=e.impact;old.sampleAt=now;state.prediction=old
                 end
                 return
             end
         end
-        e.predicted=true
+        e.predicted=true;state.prediction=e
         queue(e)
     end
     function g.watch(root,now)
@@ -5170,7 +5199,7 @@ connect(Run.Heartbeat,function(dt)
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
                 local lead=leadFor(action,e.center~=nil or e.natoRadial or e.tempestFinale or e.tempestLowSpin)
                 if e.leoDrop and action=="parry" then
-                    lead=math.min(.29,leadFor("parry",false)+.018)
+                    lead=sprintState.leo.lead(now)
                 elseif e.phaseTwo then
                     local window=tonumber(action=="parry" and cfg.Block.parryWindow or cfg.Dodge.perfectWindow) or .2
                     local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
@@ -8685,10 +8714,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.16] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.17] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.16 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.17 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8709,7 +8738,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.16] Starting...")
+print("[Rin Hub V7.17] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
