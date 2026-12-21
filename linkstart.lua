@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.27 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.28 | Combat and Gathering | authorized testing use only
+-- V7.28: Illfang Helm Splitter target and wall timing.
 -- V7.27: Floor 1 mounted route steering and sprint.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
@@ -172,7 +173,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.27",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.28",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2932,7 +2933,11 @@ function sprintState.rearStrike(e)
     return id=="tailsweep" or id=="tailwhip" or name=="tailsweep" or name=="tailwhip"
 end
 -- Boss-specific leap fallback. The exported event does not establish exact server collision.
+function sprintState.isHelm(mob,a)
+    return mob and mob.id=="IllfangTheKoboldLord" and a and a.id=="HelmSplitter" and a.kind=="ricochet"
+end
 function sprintState.illfangWallLeap(mob,a,id)
+    if sprintState.isHelm(mob,a) then return true end
     if not mob or type(a)~="table" then return false end
     local boss=string.lower(tostring(mob.id or "").." "..tostring(mob.name or ""))
     if not string.find(boss,"illfang",1,true) then return false end
@@ -2955,6 +2960,19 @@ function sprintState.leapVolume(e)
     return cf,Vector3.new(e.leapRadius*2,height,e.leapRadius*2)
 end
 function sprintState.leapContact(e,root,now)
+    if e.helm then
+        -- The red marker follows a player. Only the landing can hit.
+        if now<e.impact-(e.attack.diveTime or .5) or now>e.impact+.035 then return nil end
+        local target=e.marked
+        local character=target and target.Character
+        local part=target==player and root or (character and character:FindFirstChild("HumanoidRootPart"))
+        if part then
+            local d=root.Position-part.Position
+            if d.X*d.X+d.Z*d.Z<=(e.leapRadius+1)^2 and math.abs(d.Y)<=e.leapHeight then return e.impact end
+            return nil
+        end
+        -- No replicated target. Fall through to measured approach during the dive.
+    end
     local cf,size=sprintState.leapVolume(e)
     if not cf then return nil end
     local p=cf.Position
@@ -3535,7 +3553,7 @@ local function clearFor(handle,keepUnresolvedSequence)
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
         if e.phaseTwo and (keepUnresolvedSequence or (not e.phaseTwo.estimate and e.phaseTwo.kind=="wave")) then return false end
         if e.growth or e.ensnare or e.lifeRing or e.pulseRing then return false end
-        if keepUnresolvedSequence and e.tempestSequence then return false end
+        if keepUnresolvedSequence and (e.tempestSequence or e.helm) then return false end
         if keepUnresolvedSequence and e.special=="whirl" and now<=e.impact+e.duration then return false end
         if keepUnresolvedSequence and e.swingCount and e.swingCount>1 and e.impact>now-.035 and not e.responded then return false end
         return true
@@ -3602,6 +3620,15 @@ local function effectiveAction(e,away,root)
             and feintState.readyAt("dodge",native)<=math.max(now,e.impact-dodgeLead+.035) then return "dodge" end
         if canParry then return "parry" end
         return nil
+    end
+    if e.helm and e.action=="parry" and not e.need then
+        local now=os.clock()
+        local native=feintState.defense(now)
+        local focused=sprintState.combatFocus()
+        local parry=not away and autoParry and (focused or backgroundParry) and facingForParry(e,root)
+        if parry and not native.block and feintState.readyAt("parry",native)<=now then return "parry" end
+        if autoDodge and focused and not e.attack.noAutoDodge and feintState.readyAt("dodge",native)<=now then return "dodge" end
+        return parry and not native.block and "parry" or nil
     end
     if e.illfangLeap and e.action=="parry" and not e.need then
         local now=os.clock()
@@ -5233,7 +5260,42 @@ sprintState.encounter={}
     end
 end)(sprintState.encounter)
 
+sprintState.earlyMarks=setmetatable({},{__mode="k"})
+function sprintState.ricochet(kind,handle,target,span,final)
+    local mark=kind=="RicochetMark"
+    if mark then
+        if typeof(target)~="Instance" or not target:IsA("Player") or type(span)~="number" then return end
+    elseif not final or typeof(handle)~="Instance" then return end
+    local now=os.clock()
+    local model=typeof(handle)=="Instance" and mobState.resolve(handle)
+    local key=typeof(handle)=="Instance" and ((model and mobState.handleOf(model)) or mobState.handleOf(handle) or handle)
+    local info=key and lastTell[key]
+    if mark and key and (not info or info.expires<now or not info.leap) then
+        sprintState.earlyMarks[key]={at=now,target=target}
+    end
+    if mark and not info then
+        -- Some marks omit a usable source. Never choose between active ricochets.
+        for _,cast in pairs(lastTell) do
+            if cast.expires>now and cast.attack and cast.attack.kind=="ricochet" then
+                if info then return end
+                info=cast
+            end
+        end
+    end
+    local e=info and info.leap
+    if not e or e.cancelled or e.responded or e.dispatched or e.attempt or now>e.impact+.035 then return end
+    if mark then
+        e.marked=target
+    elseif not e.wallAt then
+        -- Final Ricochet is wall arrival. The kick follows the perch.
+        e.wallAt=now
+        e.impact=now+(e.attack.perch or .9)+(e.attack.diveTime or .5)
+        e.leapSample=nil
+        info.expires=e.impact+.15
+    end
+end
 connect(event.OnClientEvent,function(kind,...)
+    if kind=="RicochetMark" or kind=="Ricochet" then sprintState.ricochet(kind,...);return end
     if autoParry or autoDodge then
         if kind=="NicholasIcicles" then sprintState.encounter.icicles(...)
         elseif kind=="NPCSwing" or (type(kind)=="string" and kind:sub(1,8)=="Nicholas") then
@@ -5459,6 +5521,7 @@ connect(event.OnClientEvent,function(kind,...)
         for _,e in ipairs(previews) do
             if sameArea(e) then
                 e.attack=a or e.attack;e.tell=tell;e.name=id or e.name
+                if sprintState.isHelm(mob,a) then e.helm=true end
                 e.deathblowBoss=isBoss==true
                 e.action,e.need=classification(e.attack,tell,true,e.deathblowBoss)
                 if nato then
@@ -5512,13 +5575,18 @@ connect(event.OnClientEvent,function(kind,...)
         end
         if sprintState.illfangWallLeap(mob,a,id) and not a.feint then
             local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
+            local helm=sprintState.isHelm(mob,a)
+            if helm then at=at+(a.first or .7)+(a.perch or .9)+(a.diveTime or .5) end
             local function sameBoss(e)
                 return e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
             -- A native warning already bound to this move is more accurate.
             for _,e in ipairs(previews) do
                 if sameBoss(e) and e.name==id and e.center and not e.responded and e.impact>=os.clock() then return end
-                if sameBoss(e) and e.illfangLeap and e.name==id and math.abs(e.impact-at)<.15 then return end
+                if sameBoss(e) and e.illfangLeap and e.name==id and (math.abs(e.impact-at)<.15 or (helm and e.impact>=os.clock())) then
+                    if helm then lastTell[key].leap=e end
+                    return
+                end
             end
             for i=#pending,1,-1 do if sameBoss(pending[i]) and not pending[i].center then table.remove(pending,i) end end
             for i=#previews,1,-1 do if sameBoss(previews[i]) and not previews[i].center then removePreview(i) end end
@@ -5526,9 +5594,18 @@ connect(event.OnClientEvent,function(kind,...)
             if not action and not a.deathblow and not a.noAutoParry then action="parry" end
             local radius=positive(a.radius) or (positive(a.width) and a.width*.5) or (a.leap and type(a.leap)=="table" and positive(a.leap.radius)) or 5
             local height=positive(a.top) or 9
-            queue({handle=handle,attack=a,mobData=mob,bossData=mob,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,
-                name=id,impact=at,duration=math.clamp(tonumber(a.duration) or 3,1,8),charge=true,chargeStarted=true,
-                illfangLeap=true,leapRadius=math.clamp(radius,2,30),leapHeight=math.clamp(height,4,30)})
+            local entry={handle=handle,attack=a,mobData=mob,bossData=mob,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,
+                name=id,impact=at,duration=helm and 0 or math.clamp(tonumber(a.duration) or 3,1,8),charge=true,chargeStarted=true,
+                illfangLeap=true,leapRadius=math.clamp(radius,2,30),leapHeight=math.clamp(height,4,30)}
+            if helm then
+                entry.helm=true
+                local early=sprintState.earlyMarks[key]
+                if early and os.clock()-early.at<.5 then entry.marked=early.target end
+                sprintState.earlyMarks[key]=nil
+                lastTell[key].leap=entry
+                lastTell[key].expires=at+.15
+            end
+            queue(entry)
             return
         end
         if nato and a and not a.feint and (a.anyFacing or a.kind=="aoe" or a.kind=="area" or a.kind=="radial") then
@@ -5676,6 +5753,12 @@ connect(event.OnClientEvent,function(kind,...)
             for i=#pending,1,-1 do if superseded(pending[i]) then table.remove(pending,i) end end
             for i=#previews,1,-1 do if superseded(previews[i]) then removePreview(i) end end
         end
+        if sprintState.isHelm(mob,a) and recent and recent.leap then
+            local old=recent.leap
+            if old.attempt or old.dispatched or old.responded then return end
+            old.cancelled=true
+            recent.leap=nil
+        end
         -- Prefer a matching actual landing warning over the estimated moving volume.
         local function replacedLeap(e)
             return e.illfangLeap and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
@@ -5689,6 +5772,7 @@ connect(event.OnClientEvent,function(kind,...)
         -- Normal area attacks use their explicit fill duration, not melee windup.
         -- Unknown, persistent, and excess-capacity attacks remain manual.
         local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=nato or feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob,natoAttack=nato}
+        if sprintState.isHelm(mob,a) then entry.helm=true end
         if mob and mob.id=="MistboughLeo" and id=="Drop" and a and a.parryable~=false then
             entry.leoDrop=true;entry.action="parry";entry.follow=nil
             for i=#pending,1,-1 do
@@ -5949,7 +6033,7 @@ connect(Run.Heartbeat,function(dt)
             local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
             if action and not (e.other and e.retried and now>=e.impact) then
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
-                local lead=leadFor(action,e.center~=nil or (e.pattern and e.pattern.radius) or e.natoRadial or e.tempestFinale or e.tempestLowSpin)
+                local lead=leadFor(action,e.center~=nil or e.helm or (e.pattern and e.pattern.radius) or e.natoRadial or e.tempestFinale or e.tempestLowSpin)
                 if e.leoDrop and action=="parry" then
                     lead=sprintState.leo.lead(now)
                 elseif e.phaseTwo then
@@ -5966,7 +6050,7 @@ connect(Run.Heartbeat,function(dt)
                 elseif e.ringProjectile then
                     -- Flight uses receipt-relative time, so retain RTT compensation.
                     e.ringContactAt=at
-                elseif e.charge and action=="parry" and not e.neriusLunge and not e.special then
+                elseif e.charge and not e.helm and action=="parry" and not e.neriusLunge and not e.special then
                     lead=lead+math.min(.035,(tonumber(cfg.Block.parryWindow) or .2)*.175)
                 elseif not e.phaseTwo and not e.center and not e.tempestFinale and not e.tempestLowSpin and action=="parry" then
                     -- Small early cushion for melee only; the tested charge lead is unchanged.
@@ -9665,10 +9749,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.27] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.28] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.27 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.28 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9689,7 +9773,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.27] Starting...")
+print("[Rin Hub V7.28] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
