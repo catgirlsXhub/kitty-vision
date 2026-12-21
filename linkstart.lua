@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.18 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.19 | Combat and Gathering | authorized testing use only
+-- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
 -- V7.17: Recompute Leo dive timing from relative 3D motion and the Drop arc.
 -- V7.16: Leo drop approach timing and weapon readiness.
@@ -169,7 +170,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.18",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.19",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -360,7 +361,7 @@ local function heading(parent,text,x,y,w)
     local cap=line(parent,x,y+23,48,2);cap.BackgroundColor3=COLORS.white;round(cap,1)
     new("UIGradient",rule,{Color=ColorSequence.new(Color3.fromRGB(163,249,240),Color3.fromRGB(134,90,171)),Transparency=NumberSequence.new(0,.66)})
 end
-label(combat,"Combat",0,0,232,40,19,true)
+
 heading(combat,"DEFENSE",4,48,232)
 heading(combat,"FILTERS & VISUALS",260,48,224)
 local parryBtn=switch(combat,"Auto parry",4,84,194)
@@ -558,7 +559,7 @@ local backgroundParry,ignorePlayers,ignoreAllies,autoClash,autoGather=false,true
 local directParryDown,directParryUp,directDodge,directAttackDown,directAttackUp,directGather
 local feintState={enabled=false,heavy=nil,m1=nil,attempt=-math.huge,teamDeathblows=false}
 feintState.teamButton=switch(combat,"Team Deathblows",4,148,232,"Attempt below solo req.")
-local sprintState={leo={enabled=false,nextScan=0,tracked={}},enabled=false,owned=false,nextTry=0}
+local sprintState={mix={},leo={enabled=false,nextScan=0,tracked={}},enabled=false,owned=false,nextTry=0}
 local agilityState={enabled=false,value=0}
 local movementState={active=nil}
 local fishCleanup
@@ -1617,6 +1618,7 @@ connect(panel:GetPropertyChangedSignal("Visible"),function() if not panel.Visibl
 local lastStatus
 local function message(s) lastStatus=s; if s:find("failed",1,true) or s:find("unavailable",1,true) or s:find("Missing",1,true) then warn("[Rin Auto Defense] "..s) end end
 local function refresh()
+    if sprintState.mix.paint then sprintState.mix.paint() end
     paintBindings()
     paintSwitch(parryBtn,autoParry,binds.parry.key and binds.parry.mode=="Hold" and binds.parry.key.Name or nil)
     paintSwitch(feintState.teamButton,feintState.teamDeathblows)
@@ -1633,6 +1635,8 @@ local function refresh()
     paintToggle(gatherBtn,"AUTO SKILL CHECK",autoGather)
 end
 local function releaseKeys()
+    if sprintState.mix.reset then sprintState.mix.reset() end
+    if sprintState.mix.release then sprintState.mix.release() end
     for key in pairs(activeKeys) do
         if directHeld[key] then if directParryUp then pcall(directParryUp) end
         elseif sendKey then pcall(sendKey,key,false) end
@@ -1978,8 +1982,8 @@ function feintState.discover(touch)
     local entry=f and callback(f.MouseButton1Down,"CombatClient",4146)
     local keyboard=callback(UIS.InputBegan,"CombatClient",4052)
     for _,source in pairs({touch=entry,keyboard=keyboard}) do
-        feintState.heavy=feintState.find(source,"tryFeint",2674,6,{}) or feintState.heavy
-        feintState.m1=feintState.find(source,"tryFeintM1",2723,6,{}) or feintState.m1
+        feintState.heavy=feintState.find(source,"tryFeint",2714,6,{}) or feintState.find(source,"tryFeint",2674,6,{}) or feintState.heavy
+        feintState.m1=feintState.find(source,"tryFeintM1",2763,6,{}) or feintState.find(source,"tryFeintM1",2723,6,{}) or feintState.m1
     end
 end
 function feintState.read(now)
@@ -2073,7 +2077,7 @@ local function discoverCallbacks()
     local heavy=touch and touch:FindFirstChild("FeintButton")
     if heavy then
         sprintState.heavyDown=callback(heavy.MouseButton1Down,"CombatClient",4146)
-        sprintState.heavyUp=callback(heavy.MouseButton1Up,"CombatClient",3982)
+        sprintState.heavyUp=callback(heavy.MouseButton1Up,"CombatClient",4162) or callback(heavy.MouseButton1Up,"CombatClient",3982)
     end
     local hotbarInput=callback(UIS.InputBegan,"HotbarClient",1087)
     -- HotbarClient connects useHeld directly to AttackButton.Activated.
@@ -2380,6 +2384,118 @@ else
         inputMode="Virtual input"
     end
 end
+;(function(m)
+    local defaults={enabled=false,pve=false,autoSkill=true,autoCrit=true,feint=true,skillChance=35,critChance=20,feintChance=25,
+        guard=true,holdMs=350,dodgeFirst=false,heldDodge=true,reserve=0,interval=900}
+    local o=table.clone(defaults)
+    m.o=o
+    local main=switch(combat,"Auto Mixup",4,0,176,nil,40)
+    local edit=smallButton(combat,"Edit",186,3,50,34)
+    local pop=new("Frame",combat,{Position=UDim2.fromOffset(4,46),Size=UDim2.fromOffset(480,442),BackgroundColor3=COLORS.panel,BorderSizePixel=0,Active=true,Visible=false,ZIndex=40})
+    round(pop,15);stroke(pop,COLORS.accentStroke)
+    label(pop,"MIXUP   /   ON SWING",16,8,270,24,13,true,COLORS.white)
+    local done=smallButton(pop,"Done",394,9,70,28)
+    local status=label(pop,"",16,32,445,20,11,false,COLORS.dim)
+    local players=smallButton(pop,"",235,6,146,26)
+    connect(players.Activated,function()
+        if sprintState.fightActive and sprintState.fightActive() then return end
+        ignorePlayers=not ignorePlayers;refresh()
+    end)
+    local paints,limits={},{}
+    local drag,inputDown
+    local function finish()
+        if drag then combat.ScrollingEnabled=true end
+        drag,inputDown=nil,nil
+    end
+    local function toggle(key,title,x,y,w)
+        local b=switch(pop,title,x,y,w,nil,37)
+        table.insert(paints,function() paintSwitch(b,o[key]) end)
+        connect(b.Activated,function() o[key]=not o[key];m.paint() end)
+    end
+    local function slider(key,title,x,y,w,lo,hi,step,unit,color,gate)
+        limits[key]={lo,hi}
+        local value=label(pop,"",x,y,w,18,12,true,color,Enum.TextXAlignment.Right)
+        label(pop,title,x,y,w-55,18,11,true,COLORS.dim)
+        local rail=new("TextButton",pop,{Position=UDim2.fromOffset(x,y+16),Size=UDim2.fromOffset(w,26),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+        local base=line(rail,6,11,w-12,5);base.BackgroundColor3=COLORS.soft;round(base,3)
+        local fill=line(base,0,0,1,5);round(fill,3)
+        local knob=line(base,0,0,13,13);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5)
+        local function paint()
+            local t=(o[key]-lo)/(hi-lo)
+            local c=(not gate or o[gate]) and color or COLORS.dim
+            value.Text=tostring(o[key])..unit;value.TextColor3=c
+            fill.Size=UDim2.fromScale(t,1);fill.BackgroundColor3=c
+            knob.Position=UDim2.fromScale(t,.5);knob.BackgroundColor3=c
+        end
+        table.insert(paints,paint)
+        local function update(px)
+            local t=math.clamp((px-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
+            o[key]=lo+math.round(t*(hi-lo)/step)*step;paint()
+        end
+        connect(rail.InputBegan,function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                inputDown=input;drag=update;combat.ScrollingEnabled=false;update(input.Position.X)
+            end
+        end)
+    end
+    connect(UIS.InputChanged,function(input)
+        if drag and (input==inputDown or (inputDown.UserInputType==Enum.UserInputType.MouseButton1 and input.UserInputType==Enum.UserInputType.MouseMovement)) then drag(input.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(i) if i==inputDown or i.UserInputType==Enum.UserInputType.MouseButton1 then finish() end end)
+    connect(UIS.WindowFocusReleased,finish)
+    for i,d in ipairs({{"feint","Auto Feint","feintChance",COLORS.white},{"autoSkill","Auto Skill","skillChance",Color3.fromRGB(182,161,255)},{"autoCrit","Auto Crit","critChance",Color3.fromRGB(255,169,138)}}) do
+        local y=60+(i-1)*52
+        toggle(d[1],d[2],14,y,163)
+        slider(d[3],"Probability",194,y,268,0,100,1,"%",d[4],d[1])
+    end
+    slider("interval","Mixup cooldown",16,218,212,250,2500,50," ms",COLORS.white)
+    slider("reserve","Keep SP",252,218,210,0,100,1," SP",COLORS.white)
+    toggle("pve","Include PvE",14,266,214)
+    local night=switch(pop,"Night Mode",250,266,214,nil,37)
+    connect(night.Activated,function() if m.night then m.night(true) end end)
+    label(pop,"DEFENSE   /   AUTO PARRY",16,309,400,22,11,true,COLORS.white)
+    toggle("guard","Hold Block",14,338,214)
+    slider("holdMs","Block duration",252,337,210,100,1000,25," ms",COLORS.white,"guard")
+    toggle("heldDodge","Dodge held moves",14,389,214)
+    local priority=smallButton(pop,"",250,389,214,37)
+    connect(priority.Activated,function() o.dodgeFirst=not o.dodgeFirst;m.paint() end)
+    function m.paint()
+        paintSwitch(main,o.enabled)
+        for _,fn in ipairs(paints) do fn() end
+        priority.Text=o.dodgeFirst and "Priority · Dodge" or "Priority · Parry"
+        players.Text=ignorePlayers and "PvP · Off" or "PvP · On"
+        status.Text=ignorePlayers and "PvP paused by Ignore Players. Tap PvP to change it." or "Independent rolls per swing · one follow-up at a time"
+        if m.night then paintSwitch(night,m.night()) end
+    end
+    m.nightButton=night
+    function m.load(data)
+        for k,v in pairs(defaults) do
+            local n
+            if type(data)=="table" then n=data[k] end
+            if type(n)~=type(v) or n~=n then n=v end
+            if limits[k] then n=math.clamp(math.round(n),limits[k][1],limits[k][2]) end
+            o[k]=n
+        end
+        m.paint()
+    end
+    connect(main.Activated,function()
+        o.enabled=not o.enabled
+        if o.enabled then
+            discoverCallbacks()
+            if ignorePlayers then pop.Visible=true;edit.Text="Close";parryPop.Visible=false;dodgePop.Visible=false end
+        elseif m.reset then m.reset() end
+        m.paint()
+    end)
+    local function show(on)
+        finish();pop.Visible=on;edit.Text=on and "Close" or "Edit"
+        if on then parryPop.Visible=false;dodgePop.Visible=false;m.paint() end
+    end
+    connect(edit.Activated,function() show(not pop.Visible) end)
+    connect(done.Activated,function() show(false) end)
+    connect(panel:GetPropertyChangedSignal("Visible"),function() if not panel.Visible then show(false) end end)
+    for _,v in ipairs(pop:GetDescendants()) do if v:IsA("GuiObject") then v.ZIndex=41+v.ZIndex end end
+    m.paint()
+end)(sprintState.mix)
 local function setDefense(which,on)
     if on then
         discoverCallbacks()
@@ -3044,6 +3160,7 @@ function sprintState.sproutProjection(e,root)
     return best and root.Position-Vector3.new(0,best,0) or nil
 end
 local function threatened(e,root,action)
+    if e.other then return sprintState.mix.range(e,root) end
     if e.leoDrop then return sprintState.leo.inside(e,root) end
     if e.phaseTwo then return sprintState.phaseContact(e,root,os.clock())~=nil end
     if e.illfangLeap then return sprintState.leapContact(e,root,os.clock())~=nil end
@@ -3296,7 +3413,7 @@ function feintState.releaseVerifiedGuard()
 end
 function feintState.rapidSent(e,now,at,native)
     feintState.rapidTap=nil
-    if not e.tempestFrenzy or native.block~=false or native.parryStarted==nil then return end
+    if not (e.tempestFrenzy or (e.other and e.swingCount>1)) or native.block~=false or native.parryStarted==nil then return end
     feintState.rapidTap={entry=e,character=player.Character,at=now,impact=at,handle=e.handle,previousStarted=native.parryStarted}
 end
 function feintState.rapidConfirmed(attacker,best,now)
@@ -3310,10 +3427,10 @@ end
 function feintState.releaseRapidTap(now,native)
     local r=feintState.rapidTap
     if not r then return false end
-    if r.character~=player.Character or player:GetAttribute("BossFight")~="NeriusTheEvilTreant" or now>r.impact+.35 or r.entry.cancelled then
+    if r.character~=player.Character or (not r.entry.other and player:GetAttribute("BossFight")~="NeriusTheEvilTreant") or now>r.impact+.35 or r.entry.cancelled then
         feintState.rapidTap=nil;return false
     end
-    if not r.confirmed or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
+    if sprintState.mix.guard or not r.confirmed or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
     if native.block==false then feintState.rapidTap=nil;return false end
     -- u58>0 means the key was released; u58==0 is a real held guard.
     -- Match the actual native start time to the input we issued.
@@ -3350,6 +3467,7 @@ end
 local function canQueue(e)
     if e.cancelled or e.name=="BlightBrand" or (e.attack and e.attack.id=="BlightBrand") then return false end
     if sprintState.friendlyNPC(e.handle) then return false end
+    if e.other and (sprintState.mix.active() or (autoParry and focus and e.held and sprintState.mix.o.heldDodge)) then return true end
     if sprintState.fightActive and sprintState.fightActive() and not e.other and e.handle
         and (e.center or e.action=="manual") then return true end
     if e.action=="parry" then
@@ -3363,6 +3481,7 @@ function feintState.readyAt(action,native)
     return action=="parry" and lastParry+cfg.Block.parryCooldown or lastDodge+cfg.Dodge.cooldown
 end
 local function effectiveAction(e,away,root)
+    if e.other then return sprintState.mix.action(e,away,root) end
     if e.need and (away or not feintState.deathblowEligible(e.need,e.deathblowBoss,e.attack)) then return nil end
     -- Shrinking circles are impact warnings, not automatic dodge instructions.
     -- A guard-unblockable attack may still be parryable. Preserve its parry
@@ -3463,6 +3582,103 @@ local function queue(e)
     if #pending>=64 then table.remove(pending,1) end
     table.insert(pending,e)
 end
+;(function(m)
+    local o=m.o
+    m.casts=setmetatable({},{__mode="k"})
+    function m.range(e,root)
+        local source=e.handle:FindFirstChild("HumanoidRootPart")
+        local cf=source and flatPose(source.CFrame)
+        if not cf then return false end
+        local q=cf:PointToObjectSpace(root.Position)
+        local a=e.attack
+        if q.Z>0 or math.abs(q.Y)>(tonumber(a.top) or 5) then return false end
+        -- Only extrapolate measured movement, never a fixed NPC reach bonus.
+        local dt=math.clamp(e.impact-os.clock(),0,.085)
+        local d=cf:VectorToObjectSpace(root.AssemblyLinearVelocity-source.AssemblyLinearVelocity)*dt
+        if d.Magnitude>1.2 then d=d.Unit*1.2 end
+        local z,x=-(q.Z+d.Z),q.X+d.X
+        return z>=0 and z<=a.range and math.abs(x)<=a.width*.5
+    end
+    function m.active()
+        return o.enabled and not ignorePlayers and focus and not UIS:GetFocusedTextBox()
+    end
+    function m.action(e,away,root)
+        local now=os.clock()
+        local native=feintState.defense(now)
+        local parry=e.action=="parry" and not away and (autoParry or m.active()) and facingForParry(e,root)
+        local dodge=focus and not e.noDodge and (autoDodge or m.active() or (autoParry and o.heldDodge and e.held))
+        local canDodge=dodge and feintState.readyAt("dodge",native)<=math.max(now,e.impact-.025)
+        if canDodge and (o.dodgeFirst or (e.held and o.heldDodge)) then return "dodge" end
+        if parry and feintState.readyAt("parry",native)<=math.max(now,e.impact-.015) then return "parry" end
+        if canDodge then return "dodge" end
+        if parry and o.guard and not e.unblockable and not native.block and not m.guard then return "guard" end
+        if parry then return "parry" end
+    end
+    function m.release()
+        local g=m.guard
+        if not g then return end
+        m.guard=nil
+        if UIS:IsKeyDown(parryKey) then return end
+        if not feintState.releaseVerifiedGuard() then pcall(g.up) end
+    end
+    function m.hold(now,e)
+        if not focus or UIS:GetFocusedTextBox() or m.guard or not directParryDown or not directParryUp or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
+        if not pcall(directParryDown) then return false end
+        m.guard={up=directParryUp,expires=now+o.holdMs/1000,character=player.Character,entry=e}
+        return true
+    end
+    function m.tick(now,root)
+        local g=m.guard
+        if not g then return end
+        if not root or not focus or not o.guard or g.entry.other.Character~=g.entry.handle or now>=g.expires or player.Character~=g.character or UIS:GetFocusedTextBox()
+            or not (autoParry or m.active()) or not enemyAllowed(g.entry.other) or weaponAway() or sprintState.leo.pinned()
+            or (combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then m.release();return end
+        for _,e in ipairs(pending) do
+            if e~=g.entry and not e.responded and not e.dispatched and not e.attempt and e.impact>=now-.015
+                and e.impact-now<leadFor("parry",false)+.045 and threatened(e,root,e.action) then
+                if not e.other or m.action(e,false,root)=="dodge" or feintState.readyAt("parry",feintState.defense(now))<=e.impact then
+                    m.release();return
+                end
+            end
+        end
+    end
+    -- Action announces the windup. SkillMotion is the actual release. Keep
+    -- only a first-hit prediction until release, then rebuild the entire train.
+    function m.schedule(model,other,id,move,phase)
+        local now=os.clock()
+        local cast=m.casts[model]
+        local motion=phase=="SkillMotion"
+        local wind=motion and 0 or (tonumber(move.windup) or 0)
+        local held=phase=="Move" and (id=="Charged" or id=="ChargedAlt")
+        local previous
+        if motion and cast and cast.id==id and now<=cast.ends+((cfg.SkillHold and cfg.SkillHold.max) or 3)+.5 then
+            held=now>cast.ends+.075
+            previous=not held and cast.first or nil
+        end
+        m.casts[model]=nil
+        if phase=="Skill" then cast={id=id,ends=now+wind};m.casts[model]=cast end
+        if phase~="SkillChain" and phase~="SkillFinish" then clearFor(model) end
+        local hits=move.hits
+        for i,h in ipairs(hits) do
+            if phase=="Skill" and i>1 then break end
+            if positive(h.range) and positive(h.width) and not h.bolt and not h.area and not h.anyFacing then
+                local dodge=move.parryable==false or move.unparryable or h.parryable==false or h.unparryable or move.noAutoParry or h.noAutoParry
+                local t=tonumber(h.at) or 0
+                local gap=math.min(hits[i-1] and t-(tonumber(hits[i-1].at) or 0) or 1,hits[i+1] and (tonumber(hits[i+1].at) or 0)-t or 1)
+                local e={handle=model,other=other,name=tostring(id),action=dodge and "dodge" or "parry",impact=now+wind+t,
+                    attack={kind="melee",range=h.range,width=h.width,top=h.top},held=held and i==1,
+                    swingCount=#hits,swingInterval=math.max(.04,gap),noDodge=move.noAutoDodge or h.noAutoDodge,
+                    unblockable=move.unblockable or h.unblockable}
+                if phase=="Skill" then cast.first=e end
+                if i==1 and previous and (previous.attempt or previous.dispatched or previous.responded) then
+                    e.attempt=previous.attempt;e.dispatched=previous.dispatched;e.responded=previous.responded
+                    if m.guard and m.guard.entry==previous then m.guard.entry=e end
+                end
+                queue(e)
+            end
+        end
+    end
+end)(sprintState.mix)
 ;(function(g)
     function g.pinEvent(kind,who,other,duration)
         if kind=="PinEnd" then
@@ -4667,8 +4883,20 @@ connect(event.OnClientEvent,function(kind,...)
         if attacker==player.Character or (type(others)=="table" and table.find(others,player.Character)) or (clashSchedule and (attacker==clashSchedule.attacker or attacker==clashSchedule.target)) then clashSchedule=nil;clashMouse.release() end
         return
     end
-    if not (autoParry or autoDodge or showHitboxes) then return end
-    if kind=="Action" then
+    if not (autoParry or autoDodge or showHitboxes or sprintState.mix.active()) then return end
+    if kind=="SkillMotion" or kind=="SkillChain" or kind=="SkillFinish" then
+        local model,id,step=...
+        local other=typeof(model)=="Instance" and model:IsA("Model") and Players:GetPlayerFromCharacter(model)
+        if not other or not enemyAllowed(other) then return end
+        local move=skillData and skillData[id]
+        local follow=move and move.followUp
+        if kind=="SkillChain" then
+            local chain=follow and (follow.chain or follow.volley)
+            move=chain and chain.steps and chain.steps[step]
+        elseif kind=="SkillFinish" then move=follow and follow.finish end
+        if move and type(move.hits)=="table" and not move.leap and not move.throw then sprintState.mix.schedule(model,other,id,move,kind) end
+        return
+    elseif kind=="Action" then
         local model,mode,id,weaponType,timingType=...
         if typeof(model)~="Instance" or not model:IsA("Model") or model==player.Character then return end
         local other=Players:GetPlayerFromCharacter(model)
@@ -4689,6 +4917,7 @@ connect(event.OnClientEvent,function(kind,...)
             local ok,list=pcall(cfg.movesFor,weaponType,other and other:GetAttribute("WeaponId"),false,cfg.shieldOf(other));if ok and list then move=list[id] end
         elseif mode=="Skill" and skillData then move=skillData[id] end
         if not move or type(move.hits)~="table" or move.leap or move.throw then return end
+        if other then sprintState.mix.schedule(model,other,id,move,mode);return end
         clearFor(model)
         for _,hit in ipairs(move.hits) do
             if positive(hit.range) and positive(hit.width) and not hit.bolt and not hit.area and not hit.anyFacing then
@@ -5003,6 +5232,11 @@ connect(event.OnClientEvent,function(kind,...)
         queue(entry)
     elseif kind=="Feint" or kind=="NPCFeint" or kind=="NPCSkid" or kind=="Cancel" or kind=="Stagger" or kind=="Break" or kind=="Shatter" then
         local handle,other=...
+        if typeof(handle)=="Instance" then
+            sprintState.mix.casts[handle]=nil
+            local g=sprintState.mix.guard
+            if g and g.entry.handle==handle then sprintState.mix.release() end
+        end
         local ambiguous=kind=="Stagger" or kind=="Break" or kind=="Shatter"
         local character=player.Character
         -- Only preserve ordinary NPC sequences when the local character is involved.
@@ -5103,6 +5337,7 @@ connect(Run.Heartbeat,function(dt)
     local now=os.clock()
     updatePing(now,dt)
     local root=getRoot()
+    sprintState.mix.tick(now,root)
     local function lockCharge(e)
         if e.special=="whirl" then sprintState.sampleWhirl(e,now);return end
         if e.lobFlight and not e.lobOrigin and now>=e.launchAt and e.handle and e.handle.Parent then
@@ -5133,7 +5368,7 @@ connect(Run.Heartbeat,function(dt)
         end
     end
     for key,info in pairs(lastTell) do if now>info.expires or not key.Parent then lastTell[key]=nil end end
-    if (not sprintState.combatFocus() and not backgroundParry) or not (autoParry or autoDodge) then return end
+    if (not sprintState.combatFocus() and not backgroundParry) or not (autoParry or autoDodge or sprintState.mix.active()) then return end
     if not root then table.clear(pending);return end
     -- Do not send unrelated defense inputs during the clash minigame.
     if combatHUD and combatHUD.ringOn and combatHUD.ringOn() then return end
@@ -5141,7 +5376,7 @@ connect(Run.Heartbeat,function(dt)
     sprintState.leo.watch(root,now)
     local chosen,chosenIndex,chosenAt,chosenAction
     local away=weaponAway()
-    local own=feintState.enabled and not away and feintState.read(now) or nil
+    local own=(feintState.enabled or (sprintState.mix.o.enabled and sprintState.mix.o.feint and sprintState.mix.o.feintChance>0)) and not away and feintState.read(now) or nil
     local fighting=sprintState.fightActive and sprintState.fightActive()
     local native=feintState.defense(now)
     if feintState.releaseRapidTap(now,native) then native=feintState.defense(now) end
@@ -5169,6 +5404,7 @@ connect(Run.Heartbeat,function(dt)
                     accepted=native.dodgeStarted>a.before+.001
                 end
                 if accepted==false then
+                    if sprintState.mix.guard and sprintState.mix.guard.entry==e then sprintState.mix.release() end
                     if a.action=="parry" then lastParry=a.old else lastDodge=a.old end
                     e.attempt=nil
                     if e.special=="whirl" then
@@ -5226,10 +5462,13 @@ connect(Run.Heartbeat,function(dt)
                     local pose=rawPose(e.handle)
                     if pose then local delta=pose.Position-root.Position;nearFeint=math.abs(delta.Y)<7 and Vector3.new(delta.X,0,delta.Z).Magnitude<=9 end
                 end
-                local readyAt=feintState.readyAt(action,native)
+                local readyAt=action=="guard" and now or feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
                 local nerius=e.bossCircle or e.neriusLunge or (e.bossData and (e.bossData.id=="NeriusTheEvilTreant" or e.bossData.id=="TheIndolentTreent"))
-                if (inDanger or nearFeint) and own and own.fn and own.hit and (fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
+                if (inDanger or nearFeint) and own and own.fn and not feintState.enabled and e.mixFeint==nil then
+                    e.mixFeint=((e.other and sprintState.mix.active()) or (not e.other and sprintState.mix.o.pve)) and sprintState.mix.roll(sprintState.mix.o.feintChance)
+                end
+                if (feintState.enabled or e.mixFeint) and (inDanger or nearFeint) and own and own.fn and own.hit and (fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
                     local recovery=action=="dodge" and cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) or 0
                     local extra=math.max(fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
                     local early=(nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
@@ -5250,7 +5489,7 @@ connect(Run.Heartbeat,function(dt)
         -- Re-read the original combat state next heartbeat before defending.
         return
     end
-    if not chosen or now-lastAction<(chosen.retryAfter and .065 or (fighting and .075 or .12)) or not threatened(chosen,root,chosenAction) then return end
+    if not chosen or now-lastAction<(chosen.other and .055 or chosen.retryAfter and .065 or (fighting and .075 or .12)) or not threatened(chosen,root,chosenAction) then return end
     -- Native block can queue during basic/skill recovery. Never block that
     -- request solely because the high-level feint state reports busy.
     if own and chosenAction=="dodge" and (own.busy or (own.recovery and now<own.recovery)) then return end
@@ -5264,17 +5503,23 @@ connect(Run.Heartbeat,function(dt)
     if chosenAction=="parry" and not facingForParry(chosen,root) then return end
     -- A second press during a native tap guard converts it to hold, not parry.
     -- Wait for the confirmed-hit release or natural expiration instead.
-    if chosenAction=="parry" and (chosen.tempestFrenzy or feintState.rapidTap) and native.block==true then return end
+    if chosenAction=="parry" and (chosen.other or chosen.tempestFrenzy or feintState.rapidTap) and native.block==true then return end
     if fighting and sprintState.fightGuarded and sprintState.fightGuarded() then
         if chosenAction=="parry" and native.block==true then return end
         if sprintState.fightReleaseGuard then sprintState.fightReleaseGuard();return end
     end
     local cooldown=chosenAction=="parry" and cfg.Block.parryCooldown or cfg.Dodge.cooldown
     local last=chosenAction=="parry" and lastParry or lastDodge
+    if sprintState.mix.guard then sprintState.mix.release();return end
+    if chosenAction=="guard" then
+        if sprintState.mix.hold(now,chosen) then lastAction=now;chosen.dispatched="guard" end
+        return
+    end
     if now<feintState.readyAt(chosenAction,native) then return end
     for i=#pending,1,-1 do if pending[i]==chosen then chosenIndex=i;break end end
     local key=chosenAction=="parry" and parryKey or dodgeKey
-    if tap(key) then
+    local hold=chosen.other and chosenAction=="parry" and sprintState.mix.o.guard and not native.block
+    if (hold and sprintState.mix.hold(now,chosen)) or tap(key) then
         if chosen.leoDrop then
             local state=sprintState.leo.tracked[mobState.handleOf(chosen.handle) or chosen.handle]
             if state then state.sent=now+.65 end
@@ -6846,7 +7091,10 @@ startup.stage="Initializing visuals"
             end
         end
         paintSwitch(nightBtn,night.enabled)
+        paintSwitch(sprintState.mix.nightButton,night.enabled)
     end
+    sprintState.mix.night=function(toggle) if toggle then setNight(not night.enabled) end;return night.enabled end
+    paintSwitch(sprintState.mix.nightButton,false)
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
     local spectateBtn=switch(page,"Click to spectate",6,612,474,"Watch a player and nearby mobs; click again to return",46)
@@ -7728,7 +7976,8 @@ startup.stage="Initializing auto fight"
         if directParryDown and directParryUp then fight.guardNative=true;ok=pcall(directParryDown) end
         fight.guard=ok;fight.guardRequested=os.clock();fight.guardUntil=fight.guardRequested+.35
     end
-    local function releaseCrit(cancel)
+    local function releaseCrit(cancel,ctx)
+        local fight=ctx or fight
         if not fight.critHeld then return end
         if cancel then
             local own=feintState.read(os.clock())
@@ -8151,7 +8400,9 @@ startup.stage="Initializing auto fight"
         end
         return false
     end
-    local function safeSkill(now,dist,window,nearCount)
+    local function safeSkill(now,dist,window,nearCount,ctx)
+        local fight=ctx or fight
+        local advancedNote=ctx and function() return false end or advancedNote
         if not fight.autoSkill then return false end
         if not skillFits or not hotbar.skillView or not hotbar.skillAt or not hotbar.release then return advancedNote("Auto Skill","Required native module unavailable",now) end
         if now<(fight.nextSkill or 0) then return false end
@@ -8189,10 +8440,13 @@ startup.stage="Initializing auto fight"
         task.delay(.08,function() pcall(hotbar.release,slot) end)
         fight.nextSkill=now+.9;fight.nextAttack=now+math.max(.55,best.duration)
         fight.attackCount=fight.attackCount+1;fight.attackAttempt=now;fight.lastAdvanced="skill"
+        if ctx then return true end
         debugFight("Native skill requested: "..tostring(best.data.id).." (slot "..slot..")")
         say("Skill · "..tostring(best.data.name or best.data.id));return true
     end
-    local function safeCrit(now,dist,window,nearCount,own)
+    local function safeCrit(now,dist,window,nearCount,own,ctx)
+        local fight=ctx or fight
+        local advancedNote=ctx and function() return false end or advancedNote
         if not fight.autoCrit then return false end
         if not (sprintState.heavyDown and sprintState.heavyUp) then return advancedNote("Auto Crit","Native heavy input unavailable",now) end
         if (own and own.busy) or now<(fight.nextCrit or 0) then return false end
@@ -8211,8 +8465,118 @@ startup.stage="Initializing auto fight"
         fight.critHeld=true;fight.critRelease=now+duration;fight.critStarted=now;fight.critSeen=false
         fight.nextCrit=now+duration+(tonumber(cfg.Charge.cooldown) or 2.8)+.2
         fight.nextAttack=now+duration+.55;fight.attackCount=fight.attackCount+1;fight.lastAdvanced="crit"
+        if ctx then return true end
         say("Charging critical attack");debugFight("Native heavy key requested: "..key.Name);return true
     end
+    ;(function(m)
+        local o=m.o
+        local ctx={attackCount=0,autoCrit=true,autoSkill=true}
+        local nextRoll,lastSwing,plan=0,nil,nil
+        function m.reset()
+            releaseCrit(true,ctx)
+            plan=nil;lastSwing=nil
+        end
+        local function distance(root,h)
+            if not living(h) then return end
+            local p=rawPose(h)
+            if not p then return end
+            local offset=p.Position-root.Position
+            if math.abs(offset.Y)>5 then return end
+            local delta=Vector3.new(offset.X,0,offset.Z)
+            if delta.Magnitude>combatReach() or root.CFrame.LookVector:Dot(delta)<delta.Magnitude*.55 then return end
+            return delta.Magnitude
+        end
+        local function target(root)
+            local best
+            local function consider(h,other)
+                local d=distance(root,h)
+                if d and (not best or d<best.d) then best={h=h,other=other,d=d} end
+            end
+            if not ignorePlayers then
+                for _,other in ipairs(Players:GetPlayers()) do
+                    local c=other.Character
+                    local hum=c and c:FindFirstChildOfClass("Humanoid")
+                    if hum and hum.Health>0 and enemyAllowed(other) then consider(c,other) end
+                end
+            end
+            if not best and o.pve then
+                for _,h in ipairs(mobState.handles()) do
+                    if h:GetAttribute("MobId") and not sprintState.friendlyNPC(h) then consider(h) end
+                end
+            end
+            return best
+        end
+        local function opening(root,now)
+            local window=math.huge
+            for _,e in ipairs(pending) do
+                if not e.responded and e.impact>=now-.04 and e.impact-now<window and threatened(e,root,e.action) then window=e.impact-now end
+            end
+            return window
+        end
+        function m.roll(chance)
+            return chance>0 and math.random(1,100)<=chance
+        end
+        function m.affordable(sp)
+            if cfg.berserkFree and cfg.berserkFree(player) then return true end
+            local cost=cfg.skillCost and cfg.skillCost(false)
+            return type(cost)=="number" and sp~=nil and sp>=cost+o.reserve
+        end
+        connect(Run.Heartbeat,function()
+            if not o.enabled or (ignorePlayers and not o.pve) or fight.enabled or unloaded or not focus or UIS:GetFocusedTextBox() or weaponAway()
+                or sprintState.leo.pinned() or (combatHUD and combatHUD.ringOn and combatHUD.ringOn())
+                or (lifeState and (lifeState.gathering or lifeState.fishing)) then
+                if ctx.critHeld or plan or lastSwing then m.reset() end
+                return
+            end
+            local now=os.clock()
+            local root=getRoot()
+            if not root then m.reset();return end
+            if ctx.critHeld then
+                if not o.autoCrit or m.guard or now-lastAction<.15 or opening(root,now)<.5
+                    or (ctx.pvp and ignorePlayers) or (not ctx.pvp and not o.pve) then releaseCrit(true,ctx)
+                elseif now>=ctx.critRelease then releaseCrit(false,ctx) end
+                return
+            end
+            if m.guard or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) or now-lastAction<.2 then plan=nil;return end
+            local own=feintState.read(now)
+            if not own then
+                plan=nil
+                if not m.warned then m.warned=true;warn("[Rin Hub] Mixup needs the native swing state. Offense paused.") end
+                return
+            end
+            if own.kind=="m1" and own.hit~=lastSwing then
+                lastSwing=own.hit;plan=nil
+                if now<nextRoll or now<(ctx.nextAttack or 0) then return end
+                local t=target(root)
+                if not t or opening(root,now)<.4 then return end
+                t.skill=o.autoSkill and m.roll(o.skillChance)
+                t.crit=o.autoCrit and m.roll(o.critChance)
+                t.critFirst=t.crit and (not t.skill or math.random(2)==1)
+                local feint=o.feint and own.fn and m.roll(o.feintChance)
+                if not (feint or t.skill or t.crit) then return end
+                nextRoll=now+o.interval/1000
+                if t.skill or t.crit then t.expires=now+1.1;plan=t end
+                if feint and now-feintState.attempt>.1 then feintState.attempt=now;pcall(own.fn) end
+                return
+            end
+            if not plan then return end
+            local t=plan
+            if now>t.expires or (t.other and (not enemyAllowed(t.other) or t.other.Character~=t.h))
+                or (not t.other and (not o.pve or sprintState.friendlyNPC(t.h))) then plan=nil;return end
+            if own.busy or (own.recovery and now<own.recovery) then return end
+            plan=nil
+            local d=distance(root,t.h)
+            if not d or feintState.defense(now).block then return end
+            local window=opening(root,now)
+            if window<.4 then return end
+            ctx.pvp=t.other~=nil
+            local function crit() return o.autoCrit and t.crit and safeCrit(now,d,window,1,own,ctx) end
+            if t.critFirst and crit() then return end
+            if t.skill and o.autoSkill and hotbar and hotbarDef and hotbar.press and m.affordable(tonumber(player:GetAttribute("SP")))
+                and safeSkill(now,d,window,1,ctx) then return end
+            if not t.critFirst then crit() end
+        end)
+    end)(sprintState.mix)
     local function start()
         if fight.enabled then stop();return end
         if lifeState and (lifeState.gathering or lifeState.fishing) then say("Stop gathering/fishing before Auto Fight.");return end
@@ -8636,7 +9000,7 @@ startup.stage="Loading profiles"
     local function snapshot()
         local kb={}
         for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
-        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,leoEscape=sprintState.leo.enabled,gather=autoGather,tame=aurora.tame,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
+        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,leoEscape=sprintState.leo.enabled,mixup=table.clone(sprintState.mix.o),gather=autoGather,tame=aurora.tame,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
     end
     local function apply(profile)
         if type(profile)~="table" then return false end
@@ -8662,6 +9026,7 @@ startup.stage="Loading profiles"
         feintState.teamDeathblows=profile.teamDeathblows==true
         ignorePlayers=profile.ignorePlayers~=false;ignoreAllies=profile.ignoreAllies~=false
         sprintState.leo.enabled=profile.leoEscape==true
+        sprintState.mix.load(profile.mixup)
         autoClash=profile.clash==true and clashMouse.init()
         if not autoClash then clashMouse.release() end
         feintState.enabled=profile.feint==true
@@ -8714,10 +9079,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.18] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.19] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.18 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.19 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8738,7 +9103,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.18] Starting...")
+print("[Rin Hub V7.19] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
