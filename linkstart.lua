@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.23 | Combat and Gathering | authorized testing use only
--- V7.23: Ignore defender facing for player attacks only.
+-- Rin Hub V7.24 | Combat and Gathering | authorized testing use only
+-- V7.24: Auto Sprint supports Beast Rider mounts.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -172,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.23",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.24",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2052,7 +2052,7 @@ local function discoverCallbacks()
     local dodge=touch and touch:FindFirstChild("DodgeButton")
     local attack=touch and touch:FindFirstChild("AttackButton")
     local sprint=touch and touch:FindFirstChild("SprintButton")
-    if sprint then travelSprintToggle=callback(sprint.Activated,"CombatClient",3737) end
+    if sprint then travelSprintToggle=callback(sprint.Activated,"CombatClient",3911) end
     local gather=pg:FindFirstChild("Gather")
     gather=gather and gather:FindFirstChild("GatherButton",true)
     local keyboard=callback(UIS.InputBegan,"CombatClient",4052)
@@ -2117,13 +2117,15 @@ connect(Run.Heartbeat,function()
     if autoResourceActive or sprintState.travelActive() or (sprintState.fightActive and sprintState.fightActive()) then sprintState.owned=false;return end
     local c=player.Character
     local h=c and c:FindFirstChildOfClass("Humanoid")
+    -- Mounted movement is driven by the beast, so MoveDirection can
+    -- stay zero until after the rider's first forward input.
+    local riding=player:GetAttribute("Riding")~=nil
     local moving=focus and not UIS:GetFocusedTextBox() and h and h.Health>0
         and player:GetAttribute("InWorld")==true
         and not player:GetAttribute("IntroPlaying") and player:GetAttribute("CutsceneClock")==nil
-        and player:GetAttribute("Riding")==nil
-        and not (lifeState and (lifeState.gathering or lifeState.fishing))
+        and not (lifeState and (lifeState.gathering or lifeState.fishing or (riding and lifeState.mountWork)))
         and UIS:IsKeyDown(Enum.KeyCode.W) and not UIS:IsKeyDown(Enum.KeyCode.S)
-        and h.MoveDirection.Magnitude>.1
+        and (riding or h.MoveDirection.Magnitude>.1)
     if not moving then
         if sprintState.owned then sprintState.stop() end
         return
@@ -2138,6 +2140,9 @@ connect(Run.Heartbeat,function()
     end
     local ok=pcall(travelSprintToggle)
     if ok and player:GetAttribute("Sprinting")==true then sprintState.owned=true end
+end)
+connect(player:GetAttributeChangedSignal("Riding"),function()
+    sprintState.nextTry=0
 end)
 connect(UIS.WindowFocusReleased,function() sprintState.stop() end)
 connect(player.CharacterAdded,function() sprintState.owned=false;sprintState.nextTry=0 end)
@@ -9222,10 +9227,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.23] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.24] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.23 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.24 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9246,7 +9251,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.23] Starting...")
+print("[Rin Hub V7.24] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
