@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.25 | Combat and Gathering | authorized testing use only
--- V7.25: Regina, Rednose and Nicholas PvE defense.
+-- Rin Hub V7.26 | Combat and Gathering | authorized testing use only
+-- V7.26: Trap Room ESP for the Floor 3 Heartwood Labyrinth.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -172,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.25",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.26",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -6997,11 +6997,11 @@ startup.stage="Initializing visuals"
     local playerNames=loadModule(shared,"PlayerNames")
     local settings,rows,entries={},{},{}
     local tweenService=game:GetService("TweenService")
-    local categories={"Player","NPC","Mob","Ore","Tree","Plant","Present"}
+    local categories={"Player","NPC","Mob","Ore","Tree","Plant","Present","Trap Room"}
     local palette={Color3.fromRGB(230,88,88),Color3.fromRGB(236,208,84),Color3.fromRGB(91,209,126),Color3.fromRGB(239,154,76),Color3.fromRGB(179,126,229),Color3.fromRGB(181,134,91),Color3.fromRGB(255,120,190),Color3.fromRGB(235,235,235)}
     local colorNames={"Red","Yellow","Green","Orange","Purple","Brown","Pink","White"}
     local allyColor=palette[3]
-    local defaults={1,8,4,2,3,5,2}
+    local defaults={1,8,4,2,3,5,2,1}
     label(page,"Visuals",6,4,474,32,19,true)
     heading(page,"ENTITY OVERLAYS",6,44,474)
     local open=nil
@@ -7276,6 +7276,7 @@ startup.stage="Initializing visuals"
         paintRange()
         local st=open and settings[open];if not st then return end
         popTitle.Text=open:upper().." ESP / SETTINGS";paintSwitch(studs,st.studs);paintSwitch(outline,st.outline)
+        outline.Visible=open~="Trap Room"
         for i,swatch in ipairs(swatches) do
             local chosen=st.palette==i
             swatch.button.Visible=true
@@ -7309,8 +7310,8 @@ startup.stage="Initializing visuals"
     paintSwitch(alliesOnlyBtn,false)
     for i,name in ipairs(categories) do
         local y=140+(i-1)*54+(i>1 and 54 or 0)
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=name=="Present" and rangeMax or rangeDefault,alliesOnly=false};settings[name]=st
-        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or name=="Present" and "Floor 35 · Christmas sleigh drops" or nil
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=(name=="Present" or name=="Trap Room") and rangeMax or rangeDefault,alliesOnly=false};settings[name]=st
+        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or name=="Present" and "Floor 35 · Christmas sleigh drops" or name=="Trap Room" and "Floor 3 · Heartwood Labyrinth chests" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
@@ -7384,12 +7385,12 @@ startup.stage="Initializing visuals"
     connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
-    heading(page,"CAMERA",6,582,474)
-    page.CanvasSize=UDim2.fromOffset(0,974)
-    heading(page,"ENVIRONMENT",6,708,474)
-    local nightBtn=switch(page,"Night Mode",6,738,474,"Local night sky and darker lighting",46)
+    heading(page,"CAMERA",6,636,474)
+    page.CanvasSize=UDim2.fromOffset(0,1028)
+    heading(page,"ENVIRONMENT",6,762,474)
+    local nightBtn=switch(page,"Night Mode",6,792,474,"Local night sky and darker lighting",46)
     local playerList={hidden=false,target=nil,property=nil,saved=nil,watch=nil,nextScan=0}
-    playerList.button=switch(page,"Hide Player List",6,792,474,"Hide the game's leaderboard on your screen",46)
+    playerList.button=switch(page,"Hide Player List",6,846,474,"Hide the game's leaderboard on your screen",46)
     function playerList.restore()
         if playerList.watch then playerList.watch:Disconnect();playerList.watch=nil end
         local target,property,saved=playerList.target,playerList.property,playerList.saved
@@ -7434,9 +7435,9 @@ startup.stage="Initializing visuals"
         playerList.nextScan=now+.25
         playerList.refresh()
     end)
-    heading(page,"NOTIFICATIONS",6,852,474)
+    heading(page,"NOTIFICATIONS",6,906,474)
     local questMeow={enabled=false,nextScan=0,lastPlay=-math.huge,active={},hooks={}}
-    questMeow.button=switch(page,"Quest Completion Meow",6,882,474,"Play a local cat meow when a quest is completed",46)
+    questMeow.button=switch(page,"Quest Completion Meow",6,936,474,"Play a local cat meow when a quest is completed",46)
     questMeow.sound=new("Sound",game:GetService("SoundService"),{Name="RinQuestMeow",SoundId="rbxassetid://96600830616146",Volume=.65,Looped=false})
     function questMeow.play()
         if not questMeow.enabled or unloaded then return end
@@ -7554,8 +7555,8 @@ startup.stage="Initializing visuals"
     paintSwitch(sprintState.mix.nightButton,false)
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    local spectateBtn=switch(page,"Click to spectate",6,612,474,"Watch a player and nearby mobs; click again to return",46)
-    local spectateStatus=label(page,"Spectate: off",6,664,474,28,11,false,COLORS.dim)
+    local spectateBtn=switch(page,"Click to spectate",6,666,474,"Watch a player and nearby mobs; click again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,718,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
     local previousSubject,previousType,activeCamera=nil,nil,nil
@@ -7905,14 +7906,14 @@ startup.stage="Initializing visuals"
             local e=entries[key]
             if e and e.model~=model then remove(key);e=nil end
             if not e then
-                local anchor=new("Attachment",workspace.Terrain,{Name="RinSleighMarker",Position=presentPos})
+                local anchor=new("Attachment",workspace.Terrain,{Name=category=="Trap Room" and "RinTrapRoom" or "RinSleighMarker",Position=presentPos})
                 local bill=new("BillboardGui",gui,{Adornee=anchor,AlwaysOnTop=true,StudsOffsetWorldSpace=Vector3.new(0,3,0),LightInfluence=0})
                 local txt=new("TextLabel",bill,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextStrokeTransparency=.15})
                 local hi=new("Highlight",gui,{Enabled=false,Adornee=model,FillTransparency=.8,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop})
                 e={model=model,presentAnchor=anchor,bill=bill,text=txt,highlight=hi,category=category};entries[key]=e
             end
             e.presentAnchor.Position=presentPos
-            e.bill.Size=UDim2.fromOffset(math.max(260,st.size*16),2*(st.size+8))
+            e.bill.Size=UDim2.fromOffset(math.max(260,st.size*(category=="Trap Room" and 22 or 16)),2*(st.size+8))
             e.text.Text=title..(st.studs and ("\n"..math.floor((presentPos-origin).Magnitude+.5).." studs") or "")
             e.text.TextSize=st.size;e.text.TextColor3=st.color
             e.highlight.Enabled=st.outline and model~=nil
@@ -8057,6 +8058,31 @@ startup.stage="Initializing visuals"
             local name=v.Name:lower()
             if not giftName(name) and (name:find("sleigh") or name:find("start") or name:find("finish") or name:find("direction") or name:find("velocity")) then return end
             return position(v)
+        end
+        -- Room markers use the map, independent of streamed chest models.
+        function streaming.drawTrapRooms(origin,seen)
+            if game.PlaceId~=95274786237968 or not espEnabled("Trap Room") then return end
+            local hw=streaming.heartwood
+            if not hw then
+                if os.clock()<(streaming.nextHeartwood or 0) then return end
+                streaming.nextHeartwood=os.clock()+3
+                if not shared:FindFirstChild("HeartwoodData") then return end
+                hw=loadModule(shared,"HeartwoodData")
+                if not hw or type(hw.Rooms)~="table" or typeof(hw.Origin)~="Vector3"
+                    or type(hw.inLabyrinth)~="function" then return end
+                streaming.heartwood=hw
+            end
+            if not hw.inLabyrinth(origin) then return end
+            for i,room in ipairs(hw.Rooms) do
+                local point=room.chest or room.c
+                if typeof(point)=="Vector3" then
+                    local pos=hw.Origin+point
+                    if inRange("Trap Room",pos,origin) then
+                        local title=string.format("Trap Room %d  ·  Level %d",i,room.li)
+                        draw("HeartwoodRoom:"..i,nil,"Trap Room",title,origin,seen,nil,nil,nil,nil,pos)
+                    end
+                end
+            end
         end
         function streaming.drawPresents(origin,seen)
             if game.PlaceId~=111863299469979 or not espEnabled("Present") then return end
@@ -8238,6 +8264,7 @@ startup.stage="Initializing visuals"
             end end
         end
         streaming.drawPresents(origin,seen)
+        streaming.drawTrapRooms(origin,seen)
         for key in pairs(entries) do if not seen[key] then remove(key) end end
         updateFar(origin,nearNPCs,now)
     end)
@@ -9575,10 +9602,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.25] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.26] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.25 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.26 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9599,7 +9626,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.25] Starting...")
+print("[Rin Hub V7.26] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
