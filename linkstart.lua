@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.21 | Combat and Gathering | authorized testing use only
--- V7.21: Duel-aware targets, live melee limits and swing follow-through.
+-- Rin Hub V7.22 | Combat and Gathering | authorized testing use only
+-- V7.22: PvP tap timing, defensive swing cancellation and rejection recovery.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -172,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.21",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.22",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -1880,7 +1880,7 @@ local function enemyAllowed(other)
     if not other or other==player or ignorePlayers then return false end
     -- PartyState still lists the other player during an accepted duel.
     local opponent=player:GetAttribute("DuelWith")
-    if opponent~=nil then return other.UserId==opponent end
+    if opponent~=nil then return other.UserId==tonumber(opponent) end
     return not (ignoreAllies and isAlly(other))
 end
 -- NPC allegiance is separate from the player-only Ignore Allies preference.
@@ -2056,14 +2056,14 @@ local function discoverCallbacks()
     local gather=pg:FindFirstChild("Gather")
     gather=gather and gather:FindFirstChild("GatherButton",true)
     local keyboard=callback(UIS.InputBegan,"CombatClient",4052)
-    local blockEntry=block and callback(block.MouseButton1Down,"CombatClient",4146)
+    local blockEntry=block and callback(block.MouseButton1Down,"CombatClient",4165)
     local dodgeEntry=dodge and callback(dodge.Activated,"CombatClient",4175)
     for _,source in pairs({keyboard=keyboard,block=blockEntry,dodge=dodgeEntry}) do
         feintState.blockNative=feintState.find(source,"startBlock",2994,6,{}) or feintState.blockNative
         feintState.dodgeNative=feintState.find(source,"tryDodge",3186,6,{}) or feintState.dodgeNative
     end
     if block then
-        directParryDown=callback(block.MouseButton1Down,"CombatClient",4146)
+        directParryDown=callback(block.MouseButton1Down,"CombatClient",4165)
         directParryUp=callback(block.MouseButton1Up,"CombatClient",4168)
     end
     local keyboardUp=callback(UIS.InputEnded,"CombatClient",4120)
@@ -3388,13 +3388,14 @@ function sprintState.attackInput()
     local released,releaseErr=pcall(directAttackUp)
     return ok and released,err or releaseErr
 end
-local function tap(key)
-    if (sprintState.fightActive and sprintState.fightActive()) or not focus or not sendKey then
+local function tap(key,preferController)
+    if (preferController and directParryDown and directParryUp) or (sprintState.fightActive and sprintState.fightActive()) or not focus or not sendKey then
         if key==parryKey and (focus or backgroundParry or sprintState.fightBackground()) and directParryDown and directParryUp and not activeKeys[key] then
             local ok=pcall(directParryDown)
             if not ok then message("Controller parry input failed");return false end
-            activeKeys[key]=true;directHeld[key]=true
-            task.delay(.045,function() if activeKeys[key] and directHeld[key] then pcall(directParryUp);activeKeys[key]=nil;directHeld[key]=nil end end)
+            local token={}
+            activeKeys[key]=true;directHeld[key]=token
+            task.delay(.045,function() if activeKeys[key] and directHeld[key]==token then pcall(directParryUp);activeKeys[key]=nil;directHeld[key]=nil end end)
             return true
         elseif sprintState.combatFocus() and key==dodgeKey and directDodge then return pcall(directDodge) end
         return false
@@ -3604,6 +3605,9 @@ end
         -- Never defend on predicted entry alone. Heartbeat rechecks until impact.
         if -q.Z>a.range or math.abs(q.X)>a.width*.5 then return false end
         if e.basic and q.Z*q.Z+q.X*q.X>a.range*a.range then return false end
+        -- A close opponent can stop or turn during the windup. Don't veto
+        -- a current hit just because extrapolation crosses the attack origin.
+        if -q.Z<=a.range*.75 and math.abs(q.X)<=a.width*.4 then return true end
         local dt=math.clamp(e.impact-os.clock(),0,.085)
         local d=cf:VectorToObjectSpace(root.AssemblyLinearVelocity-source.AssemblyLinearVelocity)*dt
         if d.Magnitude>1.2 then d=d*(1.2/d.Magnitude) end
@@ -3615,7 +3619,7 @@ end
         local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
         local allowance=math.min(.025,frameTime+jitter*.5)
         -- Short basic swings need room to confirm approach before spending the tap.
-        local offset=e.basic and e.attack.range<=6.5 and .25 or .35
+        local offset=e.basic and e.attack.range<=6.5 and .42 or .50
         return math.min(window*.85,window*offset+allowance+ping)
     end
     function m.active()
@@ -3651,11 +3655,9 @@ end
     end
     function m.parry(e,now)
         if activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
-        if directParryDown and directParryUp then
-            -- The game preserves the parry window on button-up (tap).
-            if not pcall(directParryDown) then return false end
-            pcall(directParryUp)
-        elseif not tap(parryKey) then return false end
+        -- Use the same timed press as ordinary defense. Releasing in the
+        -- input frame clears a pending held request during swing recovery.
+        if not tap(parryKey,true) then return false end
         m.input={entry=e,character=player.Character,untilAt=math.max(e.impact,now)+.45}
         return true
     end
@@ -5387,6 +5389,13 @@ connect(event.OnClientEvent,function(kind,...)
                     end
                 end
                 if hit.result=="parried" then feintState.rapidConfirmed(attacker,best,receivedAt) end
+                if hit.result=="hit" and hit.attacker:IsA("Model") and Players:GetPlayerFromCharacter(hit.attacker) then
+                    local other=Players:GetPlayerFromCharacter(hit.attacker)
+                    local reason=ignorePlayers and "Ignore Players enabled" or not enemyAllowed(other) and "ally or outside duel"
+                        or not (autoParry or sprintState.mix.active()) and "PvP defense off"
+                        or not best and "no matching attack" or best.skip or "no dispatch"
+                    print("[Rin PvP] Hit received / "..tostring(best and (best.dispatched or (best.attempt and best.attempt.action)) or reason))
+                end
                 if best then
                     best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
                     if best.special=="whirl" then
@@ -5462,7 +5471,7 @@ connect(Run.Heartbeat,function(dt)
     sprintState.leo.watch(root,now)
     local chosen,chosenIndex,chosenAt,chosenAction
     local away=weaponAway()
-    local own=(feintState.enabled or (sprintState.mix.o.enabled and sprintState.mix.o.feint and sprintState.mix.o.feintChance>0)) and not away and feintState.read(now) or nil
+    local own=(feintState.enabled or (#pending>0 and not ignorePlayers and (autoParry or sprintState.mix.active())) or (sprintState.mix.o.enabled and sprintState.mix.o.feint and sprintState.mix.o.feintChance>0)) and not away and feintState.read(now) or nil
     local fighting=sprintState.fightActive and sprintState.fightActive()
     local native=feintState.defense(now)
     if feintState.releaseRapidTap(now,native) then native=feintState.defense(now) end
@@ -5475,7 +5484,7 @@ connect(Run.Heartbeat,function(dt)
             table.remove(pending,i)
         else
             -- A successful input dispatch is not proof the native controller accepted it.
-            if e.attempt and not e.responded and now-e.attempt.at>=.065 then
+            if e.attempt and not e.responded and now-e.attempt.at>=((e.other and e.attempt.action=="parry") and .05 or .065) then
                 local a=e.attempt
                 local accepted
                 if a.action=="parry" then
@@ -5501,7 +5510,10 @@ connect(Run.Heartbeat,function(dt)
                             e.retryUntil=nil;e.retryAfter=nil
                         end
                     else
-                        e.retryAfter=now+.025
+                        if e.other and a.action=="parry" then
+                            if e.retried or now>=e.impact then e.responded=true
+                            else e.retried=true;e.retryAfter=now end
+                        else e.retryAfter=now+.025 end
                     end
                     if fighting and sprintState.fightDefenseRejected then sprintState.fightDefenseRejected(e) end
                     if fighting and sprintState.fightDefenseNote then sprintState.fightDefenseNote("Native rejected "..a.action.." for "..tostring(e.name)) end
@@ -5517,7 +5529,7 @@ connect(Run.Heartbeat,function(dt)
                 end
             end
             local action=not ((e.responded and e.special~="whirl") or e.dispatched or e.attempt or now<(e.retryAfter or 0)) and effectiveAction(e,away,root) or nil
-            if action then
+            if action and not (e.other and e.retried and now>=e.impact) then
                 local at=e.charge and chargeContact(e,root,now) or (not e.charge and e.impact or nil)
                 local lead=leadFor(action,e.center~=nil or e.natoRadial or e.tempestFinale or e.tempestLowSpin)
                 if e.leoDrop and action=="parry" then
@@ -5552,15 +5564,21 @@ connect(Run.Heartbeat,function(dt)
                 end
                 local readyAt=feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
+                if e.other and now>=at-lead then
+                    e.skip=not inDanger and "range or facing" or now<readyAt and "cooldown"
+                        or native.block and "already blocking" or "input unavailable"
+                end
                 local nerius=e.bossCircle or e.neriusLunge or (e.bossData and (e.bossData.id=="NeriusTheEvilTreant" or e.bossData.id=="TheIndolentTreent"))
-                if (inDanger or nearFeint) and own and own.fn and not feintState.enabled and e.mixFeint==nil then
+                -- Offensive probabilities never decide a defensive parry.
+                local defendSwing=e.other and inDanger and action=="parry" and (autoParry or sprintState.mix.active())
+                if not defendSwing and (inDanger or nearFeint) and own and own.fn and not feintState.enabled and e.mixFeint==nil then
                     e.mixFeint=((e.other and sprintState.mix.active()) or (not e.other and sprintState.mix.o.pve)) and sprintState.mix.roll(sprintState.mix.o.feintChance)
                 end
-                if (feintState.enabled or e.mixFeint) and (inDanger or nearFeint) and own and own.fn and own.hit and (fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
+                if (defendSwing or feintState.enabled or e.mixFeint) and (inDanger or nearFeint) and own and own.fn and own.hit and (defendSwing or fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
                     local recovery=action=="dodge" and cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) or 0
-                    local extra=math.max(fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
-                    local early=(nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
-                    if (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
+                    local extra=math.max(defendSwing and .075 or fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
+                    local early=(defendSwing or nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
+                    if (not defendSwing or (now<at-.025 and readyAt<=at)) and (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
                 end
                 if canRespond and now>=at-lead and now<=at+.015 then
                     if not chosen or at<chosenAt then chosen=e;chosenAt=at;chosenAction=action end
@@ -9202,10 +9220,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.21] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.22] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.21 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.22 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9226,7 +9244,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.21] Starting...")
+print("[Rin Hub V7.22] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
