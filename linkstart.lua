@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.20 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.21 | Combat and Gathering | authorized testing use only
+-- V7.21: Duel-aware targets, live melee limits and swing follow-through.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -171,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.20",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.21",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -1876,7 +1877,11 @@ local function isAlly(other)
     return false
 end
 local function enemyAllowed(other)
-    return other~=player and not ignorePlayers and not (ignoreAllies and isAlly(other))
+    if not other or other==player or ignorePlayers then return false end
+    -- PartyState still lists the other player during an accepted duel.
+    local opponent=player:GetAttribute("DuelWith")
+    if opponent~=nil then return other.UserId==opponent end
+    return not (ignoreAllies and isAlly(other))
 end
 -- NPC allegiance is separate from the player-only Ignore Allies preference.
 -- Use the game's current standing and honor explicit hostility/foes.
@@ -2465,8 +2470,11 @@ end
         for _,fn in ipairs(paints) do fn() end
         priority.Text=o.dodgeFirst and "Priority · Dodge" or "Priority · Parry"
         players.Text=ignorePlayers and "PvP · Off" or "PvP · On"
-        status.Text=ignorePlayers and "PvP paused by Ignore Players. Tap PvP to change it." or "Independent rolls per swing · one follow-up at a time"
+        status.Text=ignorePlayers and "PvP paused by Ignore Players. Tap PvP to change it." or (o.enabled and m.lastNote) or "Independent rolls per swing · one follow-up at a time"
         if m.night then paintSwitch(night,m.night()) end
+    end
+    function m.note(value)
+        if o.enabled and not ignorePlayers and m.lastNote~=value then m.lastNote=value;status.Text=value end
     end
     m.nightButton=night
     function m.load(data)
@@ -3593,12 +3601,22 @@ end
         local q=cf:PointToObjectSpace(root.Position)
         local a=e.attack
         if q.Z>0 or math.abs(q.Y)>(tonumber(a.top) or 5) then return false end
-        -- Only extrapolate measured movement, never a fixed NPC reach bonus.
+        -- Never defend on predicted entry alone. Heartbeat rechecks until impact.
+        if -q.Z>a.range or math.abs(q.X)>a.width*.5 then return false end
+        if e.basic and q.Z*q.Z+q.X*q.X>a.range*a.range then return false end
         local dt=math.clamp(e.impact-os.clock(),0,.085)
         local d=cf:VectorToObjectSpace(root.AssemblyLinearVelocity-source.AssemblyLinearVelocity)*dt
-        if d.Magnitude>1.2 then d=d.Unit*1.2 end
+        if d.Magnitude>1.2 then d=d*(1.2/d.Magnitude) end
         local z,x=-(q.Z+d.Z),q.X+d.X
-        return z>=0 and z<=a.range and math.abs(x)<=a.width*.5
+        return z>=0 and z<=a.range and math.abs(x)<=a.width*.5 and (not e.basic or z*z+x*x<=a.range*a.range)
+    end
+    function m.lead(e,now)
+        local window=tonumber(cfg.Block.parryWindow) or .2
+        local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+        local allowance=math.min(.025,frameTime+jitter*.5)
+        -- Short basic swings need room to confirm approach before spending the tap.
+        local offset=e.basic and e.attack.range<=6.5 and .25 or .35
+        return math.min(window*.85,window*offset+allowance+ping)
     end
     function m.active()
         return o.enabled and not ignorePlayers and focus and not UIS:GetFocusedTextBox()
@@ -3713,7 +3731,7 @@ end
                 local dodge=move.parryable==false or move.unparryable or h.parryable==false or h.unparryable or move.noAutoParry or h.noAutoParry
                 local t=tonumber(h.at) or 0
                 local gap=math.min(hits[i-1] and t-(tonumber(hits[i-1].at) or 0) or 1,hits[i+1] and (tonumber(hits[i+1].at) or 0)-t or 1)
-                local e={handle=model,other=other,name=tostring(id),action=dodge and "dodge" or "parry",impact=now+wind+t,
+                local e={handle=model,other=other,basic=phase=="Combo",name=tostring(id),action=dodge and "dodge" or "parry",impact=now+wind+t,
                     attack={kind="melee",range=h.range,width=h.width,top=h.top},held=held and i==1,
                     swingCount=#hits,swingInterval=math.max(.04,gap),noDodge=move.noAutoDodge or h.noAutoDodge,
                     unblockable=move.unblockable or h.unblockable}
@@ -4931,7 +4949,7 @@ connect(event.OnClientEvent,function(kind,...)
         if attacker==player.Character or (type(others)=="table" and table.find(others,player.Character)) or (clashSchedule and (attacker==clashSchedule.attacker or attacker==clashSchedule.target)) then clashSchedule=nil;clashMouse.release() end
         return
     end
-    if not (autoParry or autoDodge or showHitboxes or sprintState.mix.active()) then return end
+    if not (autoParry or autoDodge or showHitboxes or sprintState.mix.active() or (sprintState.mix.o.enabled and sprintState.mix.o.pve and kind=="Action" and (...)==player.Character)) then return end
     if kind=="SkillMotion" or kind=="SkillChain" or kind=="SkillFinish" then
         local model,id,step=...
         local other=typeof(model)=="Instance" and model:IsA("Model") and Players:GetPlayerFromCharacter(model)
@@ -4946,7 +4964,25 @@ connect(event.OnClientEvent,function(kind,...)
         return
     elseif kind=="Action" then
         local model,mode,id,weaponType,timingType=...
-        if typeof(model)~="Instance" or not model:IsA("Model") or model==player.Character then return end
+        if typeof(model)~="Instance" or not model:IsA("Model") then return end
+        if model==player.Character then
+            -- A replicated local combo can still drive follow-ups if the
+            -- native feint window is unavailable. Never infer a feint callback.
+            local m=sprintState.mix
+            m.echo=nil
+            if mode=="Combo" and m.o.enabled and focus then
+                local ok,list=pcall(cfg.comboFor,weaponType,player:GetAttribute("WeaponId"),cfg.hasteOf(player),cfg.shieldOf(player))
+                local move=ok and list and list[id]
+                local first=move and move.hits and move.hits[1]
+                if first then
+                    local start=os.clock()+(tonumber(move.windup) or 0)
+                    local hit=start+(tonumber(first.at) or 0)
+                    local ends=math.max(hit+.04,start+(tonumber(move.motion) or 0)+(tonumber(move.postDelay) or 0))
+                    m.echo={hit=hit,ends=ends,expires=ends+.22}
+                end
+            end
+            return
+        end
         local other=Players:GetPlayerFromCharacter(model)
         local fighter=not other and model:GetAttribute("Fighter")~=nil
         if other then if not enemyAllowed(other) then return end
@@ -5281,6 +5317,7 @@ connect(event.OnClientEvent,function(kind,...)
     elseif kind=="Feint" or kind=="NPCFeint" or kind=="NPCSkid" or kind=="Cancel" or kind=="Stagger" or kind=="Break" or kind=="Shatter" then
         local handle,other=...
         if typeof(handle)=="Instance" then
+            if handle==player.Character then sprintState.mix.echo=nil end
             sprintState.mix.casts[handle]=nil
             local g=sprintState.mix.guard
             if g and g.entry.handle==handle then sprintState.mix.release() end
@@ -5492,7 +5529,9 @@ connect(Run.Heartbeat,function(dt)
                 elseif (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
-                if action=="parry" and e.special=="whirl" then
+                if action=="parry" and e.other then
+                    lead=sprintState.mix.lead(e,now)
+                elseif action=="parry" and e.special=="whirl" then
                     lead=sprintState.spinLead(e,at,now)
                 elseif e.ringProjectile then
                     -- Flight uses receipt-relative time, so retain RTT compensation.
@@ -8473,7 +8512,7 @@ startup.stage="Initializing auto fight"
                 if not unlocked then reason="Skill not unlocked/slotted: "..tostring(d.id)
                 elseif not ready or type(remaining)~="number" then reason="Native cooldown unavailable"
                 elseif remaining>.01 then reason="Skill cooldown: "..tostring(d.id)
-                elseif dist>reach*.92 then reason="Skill out of range: "..tostring(d.id)
+                elseif dist>reach*(ctx and 1 or .92) then reason="Skill out of range: "..tostring(d.id)
                 elseif window<needed then reason="Incoming attack leaves insufficient skill opening"
                 elseif score>bestScore then best,bestScore={slot=slot,data=d,duration=duration},score end
             end
@@ -8501,7 +8540,7 @@ startup.stage="Initializing auto fight"
         local ok,min=pcall(cfg.chargeMinFor,typ,id,cfg.shieldOf(player))
         if not ok or type(min)~="number" or min<=0 then return advancedNote("Auto Crit","No native charged attack for equipped weapon",now) end
         local duration=min+(tonumber(cfg.Charge.full) or .8)+.05
-        if dist>combatReach()*.86 then return advancedNote("Auto Crit","Target outside heavy attack range",now) end
+        if dist>combatReach()*(ctx and 1 or .86) then return advancedNote("Auto Crit","Target outside heavy attack range",now) end
         if window<duration+(nearCount>1 and .25 or .15) then return advancedNote("Auto Crit","Incoming attack leaves insufficient charge opening",now) end
         local sent,err
         fight.critNative=true
@@ -8516,10 +8555,10 @@ startup.stage="Initializing auto fight"
     ;(function(m)
         local o=m.o
         local ctx={attackCount=0,autoCrit=true,autoSkill=true}
-        local nextRoll,lastSwing,plan=0,nil,nil
+        local nextRoll,lastSwing,plan,nextScan=0,nil,nil,0
         function m.reset()
             releaseCrit(true,ctx)
-            plan=nil;lastSwing=nil
+            plan=nil;lastSwing=nil;nextScan=0;m.echo=nil;m.lastNote=nil
         end
         local function distance(root,h)
             if not living(h) then return end
@@ -8544,7 +8583,7 @@ startup.stage="Initializing auto fight"
                     if hum and hum.Health>0 and enemyAllowed(other) then consider(c,other) end
                 end
             end
-            if not best and o.pve then
+            if not best and o.pve and player:GetAttribute("DuelWith")==nil then
                 for _,h in ipairs(mobState.handles()) do
                     if h:GetAttribute("MobId") and not sprintState.friendlyNPC(h) then consider(h) end
                 end
@@ -8578,27 +8617,53 @@ startup.stage="Initializing auto fight"
             if not root then m.reset();return end
             if ctx.critHeld then
                 if not o.autoCrit or m.guard or now-lastAction<.15 or opening(root,now)<.5
-                    or (ctx.pvp and ignorePlayers) or (not ctx.pvp and not o.pve) then releaseCrit(true,ctx)
-                elseif now>=ctx.critRelease then releaseCrit(false,ctx) end
+                    or ctx.duel~=player:GetAttribute("DuelWith") or (ctx.pvp and not enemyAllowed(ctx.target)) or (not ctx.pvp and not o.pve) then releaseCrit(true,ctx)
+                else
+                    local charge=feintState.read(now)
+                    if charge and charge.kind=="charge" then
+                        if not ctx.critSeen then ctx.critRelease=now+(ctx.critRelease-ctx.critStarted) end
+                        ctx.critSeen=true
+                    elseif charge and (ctx.critSeen or now-ctx.critStarted>.35) then
+                        releaseCrit(false,ctx)
+                        if not ctx.critSeen then
+                            ctx.nextCrit=now+.35;ctx.nextAttack=now+.15
+                            m.note("Charge unavailable · waiting for the next swing")
+                        end
+                        return
+                    end
+                    if now>=ctx.critRelease then releaseCrit(false,ctx) end
+                end
                 return
             end
             if m.guard or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) or now-lastAction<.2 then plan=nil;return end
             local own=feintState.read(now)
+            if own then m.echo=nil end
+            if not own and m.echo and now<=m.echo.expires then
+                own=now<m.echo.ends and {kind="m1",busy=true,hit=m.echo.hit} or {busy=false}
+            end
             if not own then
                 plan=nil
-                if not m.warned then m.warned=true;warn("[Rin Hub] Mixup needs the native swing state. Offense paused.") end
+                m.note("Waiting for swing controls · check your equipped weapon")
+                if now>=(m.retryControls or 0) then
+                    m.retryControls=now+3;discoverCallbacks()
+                end
                 return
             end
-            if own.kind=="m1" and own.hit~=lastSwing then
-                lastSwing=own.hit;plan=nil
-                if now<nextRoll or now<(ctx.nextAttack or 0) then return end
+            if plan and now>plan.expires then plan=nil;m.note("Follow-up expired · waiting for another opening") end
+            if own.kind=="m1" and own.hit~=lastSwing and not plan then
+                if now<nextRoll or now<(ctx.nextAttack or 0) or now<nextScan then return end
+                nextScan=now+.035
                 local t=target(root)
-                if not t or opening(root,now)<.4 then return end
+                if not t then m.note("Waiting for a target in front and within weapon reach");return end
+                if opening(root,now)<.4 then m.note("Defending against an incoming attack");return end
+                lastSwing=own.hit
+                t.duel=player:GetAttribute("DuelWith")
                 t.skill=o.autoSkill and m.roll(o.skillChance)
                 t.crit=o.autoCrit and m.roll(o.critChance)
                 t.critFirst=t.crit and (not t.skill or math.random(2)==1)
                 local feint=o.feint and own.fn and m.roll(o.feintChance)
-                if not (feint or t.skill or t.crit) then return end
+                if not (feint or t.skill or t.crit) then m.note("Basic swing · no mixup selected");return end
+                m.note(feint and "Feint selected" or "Follow-up queued")
                 nextRoll=now+o.interval/1000
                 if t.skill or t.crit then t.expires=now+1.1;plan=t end
                 if feint and now-feintState.attempt>.1 then feintState.attempt=now;pcall(own.fn) end
@@ -8606,20 +8671,33 @@ startup.stage="Initializing auto fight"
             end
             if not plan then return end
             local t=plan
-            if now>t.expires or (t.other and (not enemyAllowed(t.other) or t.other.Character~=t.h))
+            if t.duel~=player:GetAttribute("DuelWith") or (t.other and (not enemyAllowed(t.other) or t.other.Character~=t.h))
                 or (not t.other and (not o.pve or sprintState.friendlyNPC(t.h))) then plan=nil;return end
-            if own.busy or (own.recovery and now<own.recovery) then return end
-            plan=nil
+            if own.kind=="skill" or own.kind=="charge" then plan=nil;return end
+            -- Basic hits can transition into a skill before full recovery.
+            -- Keep the original roll during a buffered M1 instead of erasing it.
+            local follow=own.kind=="m1" and t.skill and o.autoSkill and now>=own.hit+.04
+            if (own.busy and not follow) or (own.recovery and now<own.recovery) then return end
+            if t.other then
+                local hum=t.h:FindFirstChildOfClass("Humanoid")
+                if not hum or hum.Health<=0 then plan=nil;return end
+            end
             local d=distance(root,t.h)
             if not d or feintState.defense(now).block then return end
+            if own.kind=="m1" then
+                if t.critFirst and own.hit==lastSwing then return end
+                lastSwing=own.hit
+            end
+            plan=nil
             local window=opening(root,now)
             if window<.4 then return end
-            ctx.pvp=t.other~=nil
+            ctx.pvp=t.other~=nil;ctx.duel=t.duel;ctx.target=t.other
             local function crit() return o.autoCrit and t.crit and safeCrit(now,d,window,1,own,ctx) end
-            if t.critFirst and crit() then return end
+            if t.critFirst and crit() then m.note("Critical attack requested");return end
             if t.skill and o.autoSkill and hotbar and hotbarDef and hotbar.press and m.affordable(tonumber(player:GetAttribute("SP")))
-                and safeSkill(now,d,window,1,ctx) then return end
-            if not t.critFirst then crit() end
+                and safeSkill(now,d,window,1,ctx) then m.note("Skill requested");return end
+            if own.busy and t.crit and o.autoCrit then t.skill=false;plan=t;return end
+            if not t.critFirst and crit() then m.note("Critical attack requested") else m.note("No ready follow-up · check cooldowns, range and SP") end
         end)
     end)(sprintState.mix)
     local function start()
@@ -9124,10 +9202,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.20] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.21] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.20 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.21 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9148,7 +9226,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.20] Starting...")
+print("[Rin Hub V7.21] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
