@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.17 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.18 | Combat and Gathering | authorized testing use only
+-- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
 -- V7.17: Recompute Leo dive timing from relative 3D motion and the Drop arc.
 -- V7.16: Leo drop approach timing and weapon readiness.
 -- V7.15: Pin escape beside Combat title.
@@ -168,7 +169,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.17",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.18",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3506,9 +3507,8 @@ end
     function g.lead(now)
         local window=tonumber(cfg.Block.parryWindow) or .2
         local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
-        -- Raw replicated samples already include inbound delay. Aim near the
-        -- middle of the usable window and budget one partial input frame.
-        return math.clamp(window*.44+ping+math.min(.018,frameTime*.5),.035,.29)
+        -- Leo Drop only: keep latency compensation but tap closer to contact.
+        return math.clamp(window*.14+ping+math.min(.060,math.max(frameTime*.5,frameTime-.018)),.025,.23)
     end
     function g.intercept(p,v,dt,a)
         local duration=positive(a.duration) or .45
@@ -8714,10 +8714,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.17] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.18] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.17 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.18 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -8738,7 +8738,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.17] Starting...")
+print("[Rin Hub V7.18] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
