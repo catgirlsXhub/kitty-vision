@@ -3,8 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.26 | Combat and Gathering | authorized testing use only
--- V7.26: Trap Room ESP for the Floor 3 Heartwood Labyrinth.
+-- Rin Hub V7.27 | Combat and Gathering | authorized testing use only
+-- V7.27: Floor 1 mounted route steering and sprint.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
@@ -172,7 +172,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.26",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.27",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -649,7 +649,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     experimental.CanvasSize=UDim2.fromOffset(0,504)
     local destination=aurora.destination(experimental)
     heading(experimental,"NAVIGATION",4,177,476)
-    local auto=aurora.control(experimental,217,"Auto travel","Sprint along the planned route","travel")
+    local auto=aurora.control(experimental,217,"Auto travel","Sprint on foot or ride on Floor 1","travel")
     local guide=aurora.control(experimental,295,"Route indicator","Show the path and direction arrow","guide")
     local routeCard=aurora.card(experimental,379,119)
     local mode=label(routeCard,"ROUTE STATUS",18,14,275,20,11,true,COLORS.white)
@@ -727,6 +727,16 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local wallRetries,lastWallRetry,wallCheckAt,wallCheckIndex,wallCheckClear=0,0,0,0,true
     local sprintOwned,sprintKeyHeld,sprintBusy=false,false,false
     local sprintEpoch,nextSprint,syntheticUntil=0,0,0
+    local mount={rig=nil,waiting=nil}
+    function mount.active()
+        return game.PlaceId==126607615038559 and player:GetAttribute("Riding")~=nil
+    end
+    function mount.exclude(c)
+        local list={c}
+        if folder then table.insert(list,folder) end
+        if mount.rig and mount.active() then table.insert(list,mount.rig) end
+        return list
+    end
     local function stopSprint()
         sprintEpoch=sprintEpoch+1;sprintBusy=false
         if sprintKeyHeld and sendKey then
@@ -746,6 +756,8 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             if ok and player:GetAttribute("Sprinting")==true then sprintOwned=true;return end
         end
         -- Never simulate a keyboard press when another application has focus.
+        -- A held W overrides the mount's world-space steering input.
+        if mount.active() then return end
         if not focus or not sendKey or (UIS:IsKeyDown(Enum.KeyCode.W) and not sprintKeyHeld) then return end
         sprintBusy=true;local token=sprintEpoch
         task.spawn(function()
@@ -776,7 +788,20 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         local c=player.Character
         local h=c and c:FindFirstChildOfClass("Humanoid")
         local r=c and c:FindFirstChild("HumanoidRootPart")
-        if not h or not r or h.Health<=0 or h.Sit then return end
+        if not h or not r or h.Health<=0 then return end
+        if mount.active() then
+            if type(player:GetAttribute("RideWith"))=="number" then return nil,nil,nil,"Passenger: only the mount driver can travel." end
+            local group=workspace:FindFirstChild("Mounts")
+            local rig=group and group:FindFirstChild(tostring(player.UserId))
+            local root=rig and rig:FindFirstChild("HumanoidRootPart")
+            local animal=rig and rig:FindFirstChildOfClass("Humanoid")
+            if not root or not animal or not h.PlatformStand then return c,h,nil,"wait" end
+            if animal.Health<=0 then return end
+            -- The native mount reads the rider's MoveDirection and drives
+            -- its own humanoid. Measure progress using the animal's root.
+            return c,h,root,nil,rig
+        end
+        if h.Sit or player:GetAttribute("Riding")~=nil then return end
         return c,h,r
     end
     local function clearVisuals()
@@ -905,7 +930,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end
     local function groundAt(pos,c,up,down)
         local ray=RaycastParams.new();ray.FilterType=Enum.RaycastFilterType.Exclude
-        ray.FilterDescendantsInstances=folder and {c,folder} or {c};ray.RespectCanCollide=true
+        ray.FilterDescendantsInstances=mount.exclude(c);ray.RespectCanCollide=true
         return workspace:Raycast(pos+Vector3.new(0,up,0),Vector3.new(0,-down,0),ray)
     end
     local function travelGround(target,c)
@@ -995,7 +1020,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         local delta=dest-pos
         local params=RaycastParams.new()
         params.FilterType=Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances=folder and {c,folder} or {c}
+        params.FilterDescendantsInstances=mount.exclude(c)
         params.RespectCanCollide=true
         params.CollisionGroup=r.CollisionGroup
         local width=math.clamp(math.max(r.Size.X,r.Size.Z)+.6,2.4,4)
@@ -1022,7 +1047,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             local nextDir=flat(nextP.Position-here.Position)
             local prevDir=i>1 and flat(here.Position-list[i-1].Position) or nextDir
             local turn=prevDir.Magnitude>.1 and nextDir.Magnitude>.1 and prevDir.Unit:Dot(nextDir.Unit)<.78
-            local radius=turn and 1.35 or math.clamp(1.8+speed*.055,2.2,3.4)
+            local radius=turn and (mount.active() and 2.5 or 1.35) or math.clamp(1.8+speed*.055,2.2,3.4)
             if here.Action==Enum.PathWaypointAction.Jump then radius=1.8 end
             local passed=false
             if here.Action~=Enum.PathWaypointAction.Jump and not turn and prevDir.Magnitude>.1 then
@@ -1118,7 +1143,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             local candidate
             local ok=pcall(function()
                 local dest=travelGround(target,c)
-                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4,Costs={Water=math.huge}})
+                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=not mount.active(),AgentCanClimb=not mount.active(),WaypointSpacing=4,Costs={Water=math.huge}})
                 candidate:ComputeAsync(endpoint,dest)
             end)
             if unloaded or revision~=token or routeEpoch~=epoch or player.Character~=c then if candidate then candidate:Destroy() end;return end
@@ -1154,7 +1179,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                 end
                 if unloaded or revision~=token or player.Character~=c then return end
                 local target=travelGround(localTarget,c)
-                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=true,AgentCanClimb=true,WaypointSpacing=4,Costs={Water=math.huge}})
+                candidate=PathfindingService:CreatePath({AgentRadius=math.min(4.2,3.2+wallRetries*.3),AgentHeight=5,AgentCanJump=not mount.active(),AgentCanClimb=not mount.active(),WaypointSpacing=4,Costs={Water=math.huge}})
                 candidate:ComputeAsync(from,target)
             end)
             if unloaded or revision~=token or player.Character~=c then if candidate then candidate:Destroy() end;return end
@@ -1442,6 +1467,13 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end)
     connect(cancel.Activated,function() stop() end)
     connect(player.CharacterAdded,function() stop("Respawned. Select a route again.") end)
+    function mount.reset(rig)
+        mount.rig=rig;mount.waiting=nil
+        if not walk and not show then return end
+        stopMovement();stopSprint();invalidate()
+        goal=nil;lastGoalCheck=0;failed=0;wallRetries=0;wallCheckAt=0
+    end
+    connect(player:GetAttributeChangedSignal("Riding"),function() mount.reset(nil) end)
     connect(UIS.WindowFocusReleased,function()
         -- Cancel only the keyboard-based sprint fallback. Native sprint and
         -- the humanoid movement loop can continue without window focus.
@@ -1455,11 +1487,19 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     connect(UIS.WindowFocused,function() lastProgress=os.clock();nextSprint=0 end)
     connect(Run.Heartbeat,function()
         if not walk and not show then return end
-        local c,h,r=characterParts()
-        if not r or player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then
-            stop("Navigation stopped: unavailable character state.");return
-        end
+        local c,h,r,reason,rig=characterParts()
         local now=os.clock()
+        if player:GetAttribute("BossFight")~=nil then stop("Navigation stopped: boss fight.");return end
+        if reason=="wait" then
+            if not mount.waiting then
+                mount.reset(nil);mount.waiting=now
+                setStatus("Waiting for mount…")
+            elseif now-mount.waiting>6 then stop("Mount unavailable. Try Auto travel again.") end
+            return
+        end
+        if not r then stop(reason or "Navigation stopped: unavailable character state.");return end
+        if rig~=mount.rig then mount.reset(rig) end
+        mount.waiting=nil
         local guideThird=show and game.PlaceId==95274786237968
         if now-lastGoalCheck>(guideThird and .18 or .75) or not goal then
             lastGoalCheck=now
@@ -1542,13 +1582,14 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         end
         local remaining=distance
         for i=index+1,#points do remaining=remaining+(points[i].Position-points[i-1].Position).Magnitude end
-        setStatus((walk and (player:GetAttribute("Sprinting")==true and "Sprinting" or "Traveling") or "Guiding").." to "..goalName.." · "..math.floor(remaining+.5).." studs (current segment)")
+        setStatus((walk and (rig and (player:GetAttribute("Sprinting")==true and "Riding fast" or "Riding") or player:GetAttribute("Sprinting")==true and "Sprinting" or "Traveling") or "Guiding").." to "..goalName.." · "..math.floor(remaining+.5).." studs (current segment)")
     end)
     -- Move through the standard Humanoid controller after the default input step.
     -- Sprint uses the existing controls, never a WalkSpeed override.
     local function moveTravel()
         if unloaded or not walk then return end
-        local c,h,r=characterParts()
+        local c,h,r,_,rig=characterParts()
+        if rig~=mount.rig or not r then stopMovement();return end
         if not points then if h then h:Move(Vector3.zero,false) end;return end
         if not h or not r or (focus and UIS:GetFocusedTextBox()) then stopMovement();return end
         local before=index
@@ -1556,7 +1597,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         if index~=before then bestDistance=math.huge;lastProgress=os.clock();lastVisual=0 end
         local p=points[index]
         if not p then stopMovement();return end
-        if player:GetAttribute("BossFight")~=nil or player:GetAttribute("Riding")~=nil then stopMovement();return end
+        if player:GetAttribute("BossFight")~=nil then stopMovement();return end
         local delta=p.Position-r.Position;local flat=Vector3.new(delta.X,0,delta.Z)
         -- Do not drive into a wall while waiting for the progress watchdog.
         local now=os.clock()
@@ -1581,7 +1622,29 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             return
         end
         if p.Action==Enum.PathWaypointAction.Jump and flat.Magnitude<9 and h.FloorMaterial~=Enum.Material.Air then h.Jump=true end
-        if flat.Magnitude>.6 then movingHumanoid=h;h:Move(flat.Unit,false) else h:Move(Vector3.zero,false) end
+        if flat.Magnitude>.6 then
+            movingHumanoid=h
+            local throttle=1
+            if rig then
+                -- Mount steering is analog. Keep sprint on straights and
+                -- ease off before bends, reversals and the final waypoint.
+                local facing=Vector3.new(r.CFrame.LookVector.X,0,r.CFrame.LookVector.Z)
+                if facing:Dot(flat.Unit)<.72 then throttle=.32 end
+                local speed=r.AssemblyLinearVelocity
+                local brake=math.clamp(Vector3.new(speed.X,0,speed.Z).Magnitude*.32,5,16)
+                local at=flat.Magnitude
+                local prev=p.Position
+                for i=index+1,math.min(index+5,#points) do
+                    if at>brake then break end
+                    local step=points[i].Position-prev
+                    step=Vector3.new(step.X,0,step.Z)
+                    if step.Magnitude>.1 and step.Unit:Dot(flat.Unit)<.8 then throttle=math.min(throttle,.45);break end
+                    at=at+step.Magnitude;prev=points[i].Position
+                end
+                if at<=brake and #points-index<=5 then throttle=math.min(throttle,.4) end
+            end
+            h:Move(flat.Unit*throttle,false)
+        else h:Move(Vector3.zero,false) end
     end
     Run:BindToRenderStep("RinHubTravel",Enum.RenderPriority.Last.Value-1,function()
         if focus then moveTravel() end
@@ -9602,10 +9665,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.26] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.27] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.26 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.27 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9626,7 +9689,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.26] Starting...")
+print("[Rin Hub V7.27] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
