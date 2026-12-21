@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.19 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.20 | Combat and Gathering | authorized testing use only
+-- V7.20: Release PvP parries on success. Hold only after a failed parry.
 -- V7.19: PvP strike tracking, guard and swing-driven mixups.
 -- V7.18: Delay only the Leo Drop parry by 60 ms at the default window.
 -- V7.17: Recompute Leo dive timing from relative 3D motion and the Drop arc.
@@ -170,7 +171,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.19",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.20",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -1636,7 +1637,7 @@ local function refresh()
 end
 local function releaseKeys()
     if sprintState.mix.reset then sprintState.mix.reset() end
-    if sprintState.mix.release then sprintState.mix.release() end
+    if sprintState.mix.release then sprintState.mix.release();sprintState.mix.input=nil end
     for key in pairs(activeKeys) do
         if directHeld[key] then if directParryUp then pcall(directParryUp) end
         elseif sendKey then pcall(sendKey,key,false) end
@@ -2455,7 +2456,7 @@ end
     connect(night.Activated,function() if m.night then m.night(true) end end)
     label(pop,"DEFENSE   /   AUTO PARRY",16,309,400,22,11,true,COLORS.white)
     toggle("guard","Hold Block",14,338,214)
-    slider("holdMs","Block duration",252,337,210,100,1000,25," ms",COLORS.white,"guard")
+    slider("holdMs","Max hold on miss",252,337,210,100,1000,25," ms",COLORS.white,"guard")
     toggle("heldDodge","Dodge held moves",14,389,214)
     local priority=smallButton(pop,"",250,389,214,37)
     connect(priority.Activated,function() o.dodgeFirst=not o.dodgeFirst;m.paint() end)
@@ -3611,7 +3612,6 @@ end
         if canDodge and (o.dodgeFirst or (e.held and o.heldDodge)) then return "dodge" end
         if parry and feintState.readyAt("parry",native)<=math.max(now,e.impact-.015) then return "parry" end
         if canDodge then return "dodge" end
-        if parry and o.guard and not e.unblockable and not native.block and not m.guard then return "guard" end
         if parry then return "parry" end
     end
     function m.release()
@@ -3619,18 +3619,66 @@ end
         if not g then return end
         m.guard=nil
         if UIS:IsKeyDown(parryKey) then return end
-        if not feintState.releaseVerifiedGuard() then pcall(g.up) end
+        -- The touch release also clears the controller's held-input flag.
+        pcall(g.up)
+        feintState.releaseVerifiedGuard()
     end
     function m.hold(now,e)
+        if not o.guard or not e.failedParry or e.unblockable or not enemyAllowed(e.other)
+            or feintState.readyAt("parry",feintState.defense(now))<=now then return false end
         if not focus or UIS:GetFocusedTextBox() or m.guard or not directParryDown or not directParryUp or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
         if not pcall(directParryDown) then return false end
         m.guard={up=directParryUp,expires=now+o.holdMs/1000,character=player.Character,entry=e}
         return true
     end
+    function m.parry(e,now)
+        if activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
+        if directParryDown and directParryUp then
+            -- The game preserves the parry window on button-up (tap).
+            if not pcall(directParryDown) then return false end
+            pcall(directParryUp)
+        elseif not tap(parryKey) then return false end
+        m.input={entry=e,character=player.Character,untilAt=math.max(e.impact,now)+.45}
+        return true
+    end
+    function m.feedback(result,attacker,now)
+        local p=m.input
+        if result=="parried" then
+            m.release()
+            if p and p.character==player.Character and now<=p.untilAt then
+                p.success=true
+                if not activeKeys[parryKey] then
+                    if not UIS:IsKeyDown(parryKey) then feintState.releaseVerifiedGuard() end
+                    m.input=nil
+                end
+            end
+        elseif p and not p.success and p.entry.handle==attacker and now<=p.untilAt
+            and p.character==player.Character and (result=="hit" or result=="blocked") then
+            p.failed=true
+        end
+    end
     function m.tick(now,root)
+        local p=m.input
+        if p then
+            if not root or p.character~=player.Character or now>p.untilAt or p.entry.other.Character~=p.entry.handle then
+                m.input=nil
+            elseif not activeKeys[parryKey] then
+                if p.success then
+                    if not UIS:IsKeyDown(parryKey) then feintState.releaseVerifiedGuard() end
+                    m.input=nil
+                elseif p.failed then
+                    m.input=nil
+                    if (autoParry or m.active()) and not weaponAway() and not sprintState.leo.pinned()
+                        and not (combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then
+                        p.entry.failedParry=true
+                        m.hold(now,p.entry)
+                    end
+                end
+            end
+        end
         local g=m.guard
         if not g then return end
-        if not root or not focus or not o.guard or g.entry.other.Character~=g.entry.handle or now>=g.expires or player.Character~=g.character or UIS:GetFocusedTextBox()
+        if not root or not focus or not o.guard or feintState.readyAt("parry",feintState.defense(now))<=now or g.entry.other.Character~=g.entry.handle or now>=g.expires or player.Character~=g.character or UIS:GetFocusedTextBox()
             or not (autoParry or m.active()) or not enemyAllowed(g.entry.other) or weaponAway() or sprintState.leo.pinned()
             or (combatHUD and combatHUD.ringOn and combatHUD.ringOn()) then m.release();return end
         for _,e in ipairs(pending) do
@@ -5315,6 +5363,7 @@ connect(event.OnClientEvent,function(kind,...)
                     if fighting and sprintState.fightDefenseNote then sprintState.fightDefenseNote(detail) else print("[Rin Parry] "..detail) end
                 end
             end
+            sprintState.mix.feedback(hit.result,hit.attacker,os.clock())
             if hit.result=="parried" then
                 message("Parry confirmed")
                 -- Existing game may allow follow-up parries; let its controller enforce cooldown.
@@ -5462,7 +5511,7 @@ connect(Run.Heartbeat,function(dt)
                     local pose=rawPose(e.handle)
                     if pose then local delta=pose.Position-root.Position;nearFeint=math.abs(delta.Y)<7 and Vector3.new(delta.X,0,delta.Z).Magnitude<=9 end
                 end
-                local readyAt=action=="guard" and now or feintState.readyAt(action,native)
+                local readyAt=feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
                 local nerius=e.bossCircle or e.neriusLunge or (e.bossData and (e.bossData.id=="NeriusTheEvilTreant" or e.bossData.id=="TheIndolentTreent"))
                 if (inDanger or nearFeint) and own and own.fn and not feintState.enabled and e.mixFeint==nil then
@@ -5511,15 +5560,11 @@ connect(Run.Heartbeat,function(dt)
     local cooldown=chosenAction=="parry" and cfg.Block.parryCooldown or cfg.Dodge.cooldown
     local last=chosenAction=="parry" and lastParry or lastDodge
     if sprintState.mix.guard then sprintState.mix.release();return end
-    if chosenAction=="guard" then
-        if sprintState.mix.hold(now,chosen) then lastAction=now;chosen.dispatched="guard" end
-        return
-    end
     if now<feintState.readyAt(chosenAction,native) then return end
     for i=#pending,1,-1 do if pending[i]==chosen then chosenIndex=i;break end end
     local key=chosenAction=="parry" and parryKey or dodgeKey
-    local hold=chosen.other and chosenAction=="parry" and sprintState.mix.o.guard and not native.block
-    if (hold and sprintState.mix.hold(now,chosen)) or tap(key) then
+    local pvpParry=chosen.other and chosenAction=="parry"
+    if (pvpParry and sprintState.mix.parry(chosen,now)) or (not pvpParry and tap(key)) then
         if chosen.leoDrop then
             local state=sprintState.leo.tracked[mobState.handleOf(chosen.handle) or chosen.handle]
             if state then state.sent=now+.65 end
@@ -9079,10 +9124,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.19] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.20] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.19 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.20 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9103,7 +9148,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.19] Starting...")
+print("[Rin Hub V7.20] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
