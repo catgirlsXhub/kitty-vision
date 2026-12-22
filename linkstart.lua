@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.30 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.31 | Combat and Gathering | authorized testing use only
+-- V7.31: Player Finder avatar, User ID copy and floor details.
 -- V7.30: Optional Roblox join link for unresolved player searches.
 -- V7.29: Player Finder and shared server name search.
 -- V7.28: Illfang Helm Splitter target and wall timing.
@@ -175,7 +176,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.30",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.31",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -649,14 +650,14 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,804)
+    experimental.CanvasSize=UDim2.fromOffset(0,884)
     ;(function()
         local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
             [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
         local here=floors[game.PlaceId]
         local jump=smallButton(experimental,"Player Finder",333,0,147,32)
         connect(jump.Activated,function() experimental.CanvasPosition=Vector2.new(0,500) end)
-        local card=aurora.card(experimental,516,274)
+        local card=aurora.card(experimental,516,354)
         label(card,"PLAYER FINDER",18,12,200,24,12,true,COLORS.white)
         local mode=smallButton(card,"By username",300,10,158,30)
         local box=new("TextBox",card,{Position=UDim2.fromOffset(18,53),Size=UDim2.fromOffset(293,38),
@@ -665,19 +666,41 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             TextSize=13,Font=Enum.Font.Gotham})
         round(box,9);stroke(box,COLORS.rowStroke)
         local search=smallButton(card,"Find",325,53,133,38)
-        local note=label(card,"",18,98,440,50,13,true,COLORS.text)
+        local note=label(card,"",18,178,440,50,13,true,COLORS.text)
         note.TextWrapped=true
-        local join=smallButton(card,"Join server",325,151,133,36)
-        local detail=label(card,"",18,151,297,36,12,false,COLORS.dim)
+        local join=smallButton(card,"Join server",325,231,133,36)
+        local detail=label(card,"",18,231,297,36,12,false,COLORS.dim)
         detail.TextWrapped=true
-        line(card,18,198,440,1)
-        local hint=label(card,"",18,204,440,52,12,false,COLORS.dim)
+        line(card,18,278,440,1)
+        local hint=label(card,"",18,284,440,52,12,false,COLORS.dim)
         hint.TextWrapped=true
-        local link=new("TextBox",card,{Position=UDim2.fromOffset(18,233),Size=UDim2.fromOffset(440,28),
+        local link=new("TextBox",card,{Position=UDim2.fromOffset(18,313),Size=UDim2.fromOffset(440,28),
             BackgroundColor3=COLORS.panel,BorderSizePixel=0,Text="",TextEditable=false,ClearTextOnFocus=false,
             TextColor3=COLORS.white,TextSize=12,Font=Enum.Font.Gotham,Visible=false})
         round(link,7)
-        local follow=smallButton(card,"Copy join link",325,151,133,36)
+        local follow=smallButton(card,"Copy join link",325,231,133,36)
+        local profile=new("Frame",card,{Position=UDim2.fromOffset(18,105),Size=UDim2.fromOffset(440,68),
+            BackgroundColor3=COLORS.surface,BorderSizePixel=0,Visible=false})
+        round(profile,11)
+        local avatar=new("ImageLabel",profile,{Position=UDim2.fromOffset(8,8),Size=UDim2.fromOffset(52,52),
+            BackgroundColor3=COLORS.panel,BorderSizePixel=0,Image=""})
+        round(avatar,26)
+        local account=label(profile,"",72,7,222,25,13,true,COLORS.white)
+        local number=new("TextBox",profile,{Position=UDim2.fromOffset(72,34),Size=UDim2.fromOffset(222,24),
+            BackgroundTransparency=1,Text="",TextEditable=false,ClearTextOnFocus=false,
+            TextColor3=COLORS.text,Font=Enum.Font.Gotham,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left})
+        local copy=smallButton(profile,"Copy User ID",307,16,125,36)
+        local function copyId()
+            if unloaded or not profile.Visible or number.Text=="" then return end
+            local id=number.Text
+            local success=type(setclipboard)=="function" and pcall(setclipboard,id)
+            if not unloaded and number.Text==id then copy.Text=success and "ID copied" or "Select ID" end
+        end
+        connect(copy.Activated,copyId)
+        local function hideProfile()
+            profile.Visible=false;avatar.Image="";number.Text="";account.Text=""
+            copy.Text="Copy User ID"
+        end
         local followURL
         local function clearFollow()
             followURL=nil;follow.Visible=false;follow.Text="Copy join link"
@@ -694,10 +717,11 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         local byServer,busy,revision,selected,waitUntil=false,false,0,nil,0
         local function reset()
             revision=revision+1
+            hideProfile()
             clearFollow()
             selected=nil;join.Visible=false;link.Visible=false;link.Text=""
             detail.Text="";search.Text="Find"
-            note.Text=byServer and "Enter the exact server name they shared." or "Search by @username, not display name."
+            note.Text=byServer and "Enter the exact server name they shared." or "Find a @username to copy their User ID."
             hint.Size=UDim2.fromOffset(440,52)
             hint.Text=byServer and "Only servers listed on your current floor can be joined. This search does not verify who is inside."
                 or "For non-friends, try a Roblox join link or search by shared server name."
@@ -721,6 +745,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             end
             local token,previous=revision,selected
             local function valid() return not unloaded and token==revision and card.Parent~=nil end
+            hideProfile()
             clearFollow()
             busy=true;selected=nil;join.Visible=false;detail.Text="";link.Visible=false
             note.Text=wantJoin and "Rechecking server…" or "Searching…"
@@ -731,6 +756,12 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                     local found,uid=pcall(function() return Players:GetUserIdFromNameAsync(query) end)
                     if not valid() then return end
                     if not found or not uid then return "Couldn't resolve that username. Check spelling or retry." end
+                    number.Text=string.format("%.0f",uid)
+                    account.Text="@"..query
+                    avatar.Image="rbxthumb://type=AvatarHeadShot&id="..number.Text.."&w=150&h=150"
+                    profile.Visible=true
+                    if not wantJoin then copyId() end
+                    if not valid() then return end
                     if Players:GetPlayerByUserId(uid) then
                         return "Already in your server"..(here and " on Floor "..here or "").."."
                     end
@@ -752,7 +783,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                         if f.VisitorId==uid and f.LocationType==4 then
                             local floor=floors[f.PlaceId]
                             if f.PlaceId~=game.PlaceId then
-                                if floor then return "Floor "..floor.." · Travel there and search again." end
+                                if floor then detail.Text="Place ID "..tostring(f.PlaceId);return "Floor "..floor.." · Travel there and search again." end
                                 return "No visible Link Start floor for this player."
                             end
                             job=f.GameInstanceId or f.GameId
@@ -778,7 +809,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                 end
                 if not row then return "No matching server listed on this floor. Try refreshing." end
                 local floor=list.floor or here
-                detail.Text=(floor and "Floor "..floor or "Current floor").."  ·  "..tostring(row.players or "?").."/"..tostring(row.max or "?").." players"
+                detail.Text=(floor and "Floor "..floor or "Current floor").."  ·  "..tostring(row.players or "?").."/"..tostring(row.max or "?").." players"   .."\nPlace ID "..tostring(game.PlaceId)
                 local name=tostring(row.name or "Server")
                 if row.here or row.id==game.JobId then return name.." · Already here" end
                 if row.full or (row.max and row.players and row.players>=row.max) then return name.." · Full" end
@@ -9904,10 +9935,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.30] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.31] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.30 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.31 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9928,7 +9959,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.30] Starting...")
+print("[Rin Hub V7.31] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
