@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.32 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.33 | Combat and Gathering | authorized testing use only
+-- V7.33: Loot Bag ESP for player death drops.
 -- V7.32: Join by Place ID or shared Job ID.
 -- V7.31: Player Finder avatar, User ID copy and floor details.
 -- V7.30: Optional Roblox join link for unresolved player searches.
@@ -177,7 +178,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.32",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.33",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -7430,11 +7431,11 @@ startup.stage="Initializing visuals"
     local playerNames=loadModule(shared,"PlayerNames")
     local settings,rows,entries={},{},{}
     local tweenService=game:GetService("TweenService")
-    local categories={"Player","NPC","Mob","Ore","Tree","Plant","Present","Trap Room"}
+    local categories={"Player","NPC","Mob","Ore","Tree","Plant","Present","Trap Room","Loot Bag"}
     local palette={Color3.fromRGB(230,88,88),Color3.fromRGB(236,208,84),Color3.fromRGB(91,209,126),Color3.fromRGB(239,154,76),Color3.fromRGB(179,126,229),Color3.fromRGB(181,134,91),Color3.fromRGB(255,120,190),Color3.fromRGB(235,235,235)}
     local colorNames={"Red","Yellow","Green","Orange","Purple","Brown","Pink","White"}
     local allyColor=palette[3]
-    local defaults={1,8,4,2,3,5,2,1}
+    local defaults={1,8,4,2,3,5,2,1,7}
     label(page,"Visuals",6,4,474,32,19,true)
     heading(page,"ENTITY OVERLAYS",6,44,474)
     local open=nil
@@ -7743,8 +7744,8 @@ startup.stage="Initializing visuals"
     paintSwitch(alliesOnlyBtn,false)
     for i,name in ipairs(categories) do
         local y=140+(i-1)*54+(i>1 and 54 or 0)
-        local st={on=false,studs=true,outline=name=="Player" or name=="Mob",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=(name=="Present" or name=="Trap Room") and rangeMax or rangeDefault,alliesOnly=false};settings[name]=st
-        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or name=="Present" and "Floor 35 · Christmas sleigh drops" or name=="Trap Room" and "Floor 3 · Heartwood Labyrinth chests" or nil
+        local st={on=false,studs=true,outline=name=="Player" or name=="Mob" or name=="Loot Bag",color=palette[defaults[i]],palette=defaults[i],size=14,hp=name=="Mob",percent=false,maxDistance=(name=="Present" or name=="Trap Room" or name=="Loot Bag") and rangeMax or rangeDefault,alliesOnly=false};settings[name]=st
+        local sub=name=="Player" and "Character name, username and level" or name=="Mob" and "Edit to choose mobs and bosses" or name=="Present" and "Floor 35 · Christmas sleigh drops" or name=="Trap Room" and "Floor 3 · Heartwood Labyrinth chests" or name=="Loot Bag" and "Bags dropped when players die" or nil
         local b=switch(page,name.." ESP",6,y,422,sub,46)
         local dots=smallButton(page,"Edit",432,y+6,48,34);rows[name]=b
         paintSwitch(b,false)
@@ -7818,12 +7819,12 @@ startup.stage="Initializing visuals"
     connect(plus.Activated,function() if open then settings[open].size=math.min(32,settings[open].size+1);paint() end end)
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
-    heading(page,"CAMERA",6,636,474)
-    page.CanvasSize=UDim2.fromOffset(0,1028)
-    heading(page,"ENVIRONMENT",6,762,474)
-    local nightBtn=switch(page,"Night Mode",6,792,474,"Local night sky and darker lighting",46)
+    heading(page,"CAMERA",6,690,474)
+    page.CanvasSize=UDim2.fromOffset(0,1082)
+    heading(page,"ENVIRONMENT",6,816,474)
+    local nightBtn=switch(page,"Night Mode",6,846,474,"Local night sky and darker lighting",46)
     local playerList={hidden=false,target=nil,property=nil,saved=nil,watch=nil,nextScan=0}
-    playerList.button=switch(page,"Hide Player List",6,846,474,"Hide the game's leaderboard on your screen",46)
+    playerList.button=switch(page,"Hide Player List",6,900,474,"Hide the game's leaderboard on your screen",46)
     function playerList.restore()
         if playerList.watch then playerList.watch:Disconnect();playerList.watch=nil end
         local target,property,saved=playerList.target,playerList.property,playerList.saved
@@ -7868,9 +7869,9 @@ startup.stage="Initializing visuals"
         playerList.nextScan=now+.25
         playerList.refresh()
     end)
-    heading(page,"NOTIFICATIONS",6,906,474)
+    heading(page,"NOTIFICATIONS",6,960,474)
     local questMeow={enabled=false,nextScan=0,lastPlay=-math.huge,active={},hooks={}}
-    questMeow.button=switch(page,"Quest Completion Meow",6,936,474,"Play a local cat meow when a quest is completed",46)
+    questMeow.button=switch(page,"Quest Completion Meow",6,990,474,"Play a local cat meow when a quest is completed",46)
     questMeow.sound=new("Sound",game:GetService("SoundService"),{Name="RinQuestMeow",SoundId="rbxassetid://96600830616146",Volume=.65,Looped=false})
     function questMeow.play()
         if not questMeow.enabled or unloaded then return end
@@ -7988,8 +7989,8 @@ startup.stage="Initializing visuals"
     paintSwitch(sprintState.mix.nightButton,false)
     paintSwitch(nightBtn,false)
     connect(nightBtn.Activated,function() setNight(not night.enabled) end)
-    local spectateBtn=switch(page,"Click to spectate",6,666,474,"Watch a player and nearby mobs; click again to return",46)
-    local spectateStatus=label(page,"Spectate: off",6,718,474,28,11,false,COLORS.dim)
+    local spectateBtn=switch(page,"Click to spectate",6,720,474,"Watch a player and nearby mobs; click again to return",46)
+    local spectateStatus=label(page,"Spectate: off",6,772,474,28,11,false,COLORS.dim)
     local spectateEnabled=false
     local target=nil
     local previousSubject,previousType,activeCamera=nil,nil,nil
@@ -8295,7 +8296,7 @@ startup.stage="Initializing visuals"
     local function espEnabled(category,key)
         -- Boss instances still use the normal replicated MobState handles.
         -- Keep the enemy overlays and preserve the user's Mob toggle and style.
-        if bossVisualsActive and category~="Mob" then return false end
+        if bossVisualsActive and category~="Mob" and category~="Loot Bag" then return false end
         if category=="Mob" and key and not mobs.accepts(key) then return false end
         return settings[category].on or (target~=nil and (category=="Mob" or (category=="Player" and key==target)))
     end
@@ -8698,6 +8699,15 @@ startup.stage="Initializing visuals"
         end
         streaming.drawPresents(origin,seen)
         streaming.drawTrapRooms(origin,seen)
+        -- Only live player drops carry this tag. The shared draw path retries
+        -- partially streamed models and removes missing markers on the next tick.
+        if espEnabled("Loot Bag") then
+            for _,bag in ipairs(cs:GetTagged("DeathBag")) do
+                if bag:IsA("Model") and bag:IsDescendantOf(workspace) then
+                    draw(bag,bag,"Loot Bag","Loot Bag",origin,seen)
+                end
+            end
+        end
         for key in pairs(entries) do if not seen[key] then remove(key) end end
         updateFar(origin,nearNPCs,now)
     end)
@@ -10035,10 +10045,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.32] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.33] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.32 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.33 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10059,7 +10069,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.32] Starting...")
+print("[Rin Hub V7.33] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
