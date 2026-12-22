@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.34 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.35 | Combat and Gathering | authorized testing use only
+-- V7.35: Mounted Heartwood route guidance.
 -- V7.34: Map-wide ESP endpoint and distant screen labels.
 -- V7.33: Loot Bag ESP for player death drops.
 -- V7.32: Join by Place ID or shared Job ID.
@@ -179,7 +180,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.34",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.35",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -938,7 +939,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
 
     local destination=aurora.destination(experimental)
     heading(experimental,"NAVIGATION",4,177,476)
-    local auto=aurora.control(experimental,217,"Auto travel","Sprint on foot or ride on Floor 1","travel")
+    local auto=aurora.control(experimental,217,"Auto travel","Sprint on foot or ride on Floors 1 and 3","travel")
     local guide=aurora.control(experimental,295,"Route indicator","Show the path and direction arrow","guide")
     local routeCard=aurora.card(experimental,379,119)
     local mode=label(routeCard,"ROUTE STATUS",18,14,275,20,11,true,COLORS.white)
@@ -1018,7 +1019,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local sprintEpoch,nextSprint,syntheticUntil=0,0,0
     local mount={rig=nil,waiting=nil}
     function mount.active()
-        return game.PlaceId==126607615038559 and player:GetAttribute("Riding")~=nil
+        return (game.PlaceId==126607615038559 or game.PlaceId==95274786237968) and player:GetAttribute("Riding")~=nil
     end
     function mount.exclude(c)
         local list={c}
@@ -1084,12 +1085,19 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             local rig=group and group:FindFirstChild(tostring(player.UserId))
             local root=rig and rig:FindFirstChild("HumanoidRootPart")
             local animal=rig and rig:FindFirstChildOfClass("Humanoid")
+            -- A manual Heartwood guide only needs a position. Keep the
+            -- indicator alive while the rig or driver state is replicating.
+            if game.PlaceId==95274786237968 and show and not walk then
+                if root and (not animal or animal.Health>0) then return c,h,root,nil,rig end
+                return c,h,r,nil,rig
+            end
             if not root or not animal or not h.PlatformStand then return c,h,nil,"wait" end
             if animal.Health<=0 then return end
             -- The native mount reads the rider's MoveDirection and drives
             -- its own humanoid. Measure progress using the animal's root.
             return c,h,root,nil,rig
         end
+        if h.Sit and game.PlaceId==95274786237968 and show and not walk then return c,h,r end
         if h.Sit or player:GetAttribute("Riding")~=nil then return end
         return c,h,r
     end
@@ -1756,8 +1764,8 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end)
     connect(cancel.Activated,function() stop() end)
     connect(player.CharacterAdded,function() stop("Respawned. Select a route again.") end)
-    function mount.reset(rig)
-        mount.rig=rig;mount.waiting=nil
+    function mount.reset(rig,root)
+        mount.rig=rig;mount.waiting=nil;mount.guideRoot=root
         if not walk and not show then return end
         stopMovement();stopSprint();invalidate()
         goal=nil;lastGoalCheck=0;failed=0;wallRetries=0;wallCheckAt=0
@@ -1787,7 +1795,9 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             return
         end
         if not r then stop(reason or "Navigation stopped: unavailable character state.");return end
-        if rig~=mount.rig then mount.reset(rig) end
+        if rig~=mount.rig or (show and game.PlaceId==95274786237968 and mount.guideRoot~=r) then
+            mount.reset(rig,r)
+        end
         mount.waiting=nil
         local guideThird=show and game.PlaceId==95274786237968
         if now-lastGoalCheck>(guideThird and .18 or .75) or not goal then
@@ -10111,10 +10121,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.34] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.35] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.34 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.35 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10135,7 +10145,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.34] Starting...")
+print("[Rin Hub V7.35] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
