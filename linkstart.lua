@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.29 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.30 | Combat and Gathering | authorized testing use only
+-- V7.30: Optional Roblox join link for unresolved player searches.
 -- V7.29: Player Finder and shared server name search.
 -- V7.28: Illfang Helm Splitter target and wall timing.
 -- V7.27: Floor 1 mounted route steering and sprint.
@@ -174,7 +175,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.29",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.30",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -676,15 +677,30 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             BackgroundColor3=COLORS.panel,BorderSizePixel=0,Text="",TextEditable=false,ClearTextOnFocus=false,
             TextColor3=COLORS.white,TextSize=12,Font=Enum.Font.Gotham,Visible=false})
         round(link,7)
+        local follow=smallButton(card,"Copy join link",325,151,133,36)
+        local followURL
+        local function clearFollow()
+            followURL=nil;follow.Visible=false;follow.Text="Copy join link"
+        end
+        connect(follow.Activated,function()
+            if unloaded or not followURL or not follow.Visible then return end
+            local url=followURL
+            local copied=type(setclipboard)=="function" and pcall(setclipboard,url)
+            if unloaded or followURL~=url then return end
+            link.Text=url
+            follow.Text=copied and "Copied" or "Select URL"
+            hint.Text=copied and "Paste in your browser to ask Roblox to join." or "Copy this URL and open it in your browser."
+        end)
         local byServer,busy,revision,selected,waitUntil=false,false,0,nil,0
         local function reset()
             revision=revision+1
+            clearFollow()
             selected=nil;join.Visible=false;link.Visible=false;link.Text=""
             detail.Text="";search.Text="Find"
             note.Text=byServer and "Enter the exact server name they shared." or "Search by @username, not display name."
             hint.Size=UDim2.fromOffset(440,52)
             hint.Text=byServer and "Only servers listed on your current floor can be joined. This search does not verify who is inside."
-                or "For non-friends, check their Roblox profile or switch to server name if they shared one."
+                or "For non-friends, try a Roblox join link or search by shared server name."
         end
         reset()
         connect(box:GetPropertyChangedSignal("Text"),reset)
@@ -705,6 +721,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             end
             local token,previous=revision,selected
             local function valid() return not unloaded and token==revision and card.Parent~=nil end
+            clearFollow()
             busy=true;selected=nil;join.Visible=false;detail.Text="";link.Visible=false
             note.Text=wantJoin and "Rechecking server…" or "Searching…"
             search.Text="Checking…"
@@ -720,8 +737,17 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                     link.Text="https://www.roblox.com/users/"..uid.."/profile"
                     link.Visible=true;hint.Size=UDim2.fromOffset(440,26)
                     hint.Text="Copy the profile URL to check for Join Experience."
-                    local online=player:GetFriendsOnline(200)
+                    local function offerFollow()
+                        -- Roblox resolves the destination when the link is opened.
+                        -- Never send a user ID to the game server as an instance ID.
+                        followURL="https://www.roblox.com/games/start?userId="..uid
+                        follow.Visible=true
+                        detail.Text="Check their game before opening."
+                        return "Server unknown. A join link can open another game or floor if their joins are enabled."
+                    end
+                    local success,online=pcall(function() return player:GetFriendsOnline(200) end)
                     if not valid() then return end
+                    if not success or type(online)~="table" then return offerFollow() end
                     for _,f in pairs(online) do
                         if f.VisitorId==uid and f.LocationType==4 then
                             local floor=floors[f.PlaceId]
@@ -733,7 +759,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
                             break
                         end
                     end
-                    if type(job)~="string" or job=="" then return "No visible friend server. Try their profile or a shared server name." end
+                    if type(job)~="string" or job=="" then return offerFollow() end
                     if job==game.JobId then return "Already in your server." end
                 end
                 local folder=RS:FindFirstChild("Remotes")
@@ -9878,10 +9904,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.29] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.30] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.29 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.30 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9902,7 +9928,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.29] Starting...")
+print("[Rin Hub V7.30] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
