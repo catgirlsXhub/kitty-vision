@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.28 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.29 | Combat and Gathering | authorized testing use only
+-- V7.29: Player Finder and shared server name search.
 -- V7.28: Illfang Helm Splitter target and wall timing.
 -- V7.27: Floor 1 mounted route steering and sprint.
 -- V7.20: Release PvP parries on success. Hold only after a failed parry.
@@ -173,7 +174,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.28",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.29",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -647,7 +648,135 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,504)
+    experimental.CanvasSize=UDim2.fromOffset(0,804)
+    ;(function()
+        local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
+            [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
+        local here=floors[game.PlaceId]
+        local jump=smallButton(experimental,"Player Finder",333,0,147,32)
+        connect(jump.Activated,function() experimental.CanvasPosition=Vector2.new(0,500) end)
+        local card=aurora.card(experimental,516,274)
+        label(card,"PLAYER FINDER",18,12,200,24,12,true,COLORS.white)
+        local mode=smallButton(card,"By username",300,10,158,30)
+        local box=new("TextBox",card,{Position=UDim2.fromOffset(18,53),Size=UDim2.fromOffset(293,38),
+            BackgroundColor3=COLORS.panel,BorderSizePixel=0,Text="",ClearTextOnFocus=false,
+            PlaceholderText="Roblox username",PlaceholderColor3=COLORS.dim,TextColor3=COLORS.text,
+            TextSize=13,Font=Enum.Font.Gotham})
+        round(box,9);stroke(box,COLORS.rowStroke)
+        local search=smallButton(card,"Find",325,53,133,38)
+        local note=label(card,"",18,98,440,50,13,true,COLORS.text)
+        note.TextWrapped=true
+        local join=smallButton(card,"Join server",325,151,133,36)
+        local detail=label(card,"",18,151,297,36,12,false,COLORS.dim)
+        detail.TextWrapped=true
+        line(card,18,198,440,1)
+        local hint=label(card,"",18,204,440,52,12,false,COLORS.dim)
+        hint.TextWrapped=true
+        local link=new("TextBox",card,{Position=UDim2.fromOffset(18,233),Size=UDim2.fromOffset(440,28),
+            BackgroundColor3=COLORS.panel,BorderSizePixel=0,Text="",TextEditable=false,ClearTextOnFocus=false,
+            TextColor3=COLORS.white,TextSize=12,Font=Enum.Font.Gotham,Visible=false})
+        round(link,7)
+        local byServer,busy,revision,selected,waitUntil=false,false,0,nil,0
+        local function reset()
+            revision=revision+1
+            selected=nil;join.Visible=false;link.Visible=false;link.Text=""
+            detail.Text="";search.Text="Find"
+            note.Text=byServer and "Enter the exact server name they shared." or "Search by @username, not display name."
+            hint.Size=UDim2.fromOffset(440,52)
+            hint.Text=byServer and "Only servers listed on your current floor can be joined. This search does not verify who is inside."
+                or "For non-friends, check their Roblox profile or switch to server name if they shared one."
+        end
+        reset()
+        connect(box:GetPropertyChangedSignal("Text"),reset)
+        connect(mode.Activated,function()
+            byServer=not byServer
+            mode.Text=byServer and "By server name" or "By username"
+            box.PlaceholderText=byServer and "Shared server name" or "Roblox username"
+            box.Text="";reset()
+        end)
+        local function run(wantJoin)
+            if busy or unloaded or (wantJoin and not selected) then return end
+            if os.clock()<waitUntil then note.Text="Join requested. Allow up to 20 seconds." return end
+            local query=box.Text:match("^%s*(.-)%s*$")
+            local named=byServer
+            if not named then query=query:gsub("^@","") end
+            if query=="" or (not named and not query:match("^[%w_]+$")) then
+                note.Text=named and "Enter a server name." or "Enter a Roblox username.";return
+            end
+            local token,previous=revision,selected
+            local function valid() return not unloaded and token==revision and card.Parent~=nil end
+            busy=true;selected=nil;join.Visible=false;detail.Text="";link.Visible=false
+            note.Text=wantJoin and "Rechecking server…" or "Searching…"
+            search.Text="Checking…"
+            local ok,msg=pcall(function()
+                local job
+                if not named then
+                    local found,uid=pcall(function() return Players:GetUserIdFromNameAsync(query) end)
+                    if not valid() then return end
+                    if not found or not uid then return "Couldn't resolve that username. Check spelling or retry." end
+                    if Players:GetPlayerByUserId(uid) then
+                        return "Already in your server"..(here and " on Floor "..here or "").."."
+                    end
+                    link.Text="https://www.roblox.com/users/"..uid.."/profile"
+                    link.Visible=true;hint.Size=UDim2.fromOffset(440,26)
+                    hint.Text="Copy the profile URL to check for Join Experience."
+                    local online=player:GetFriendsOnline(200)
+                    if not valid() then return end
+                    for _,f in pairs(online) do
+                        if f.VisitorId==uid and f.LocationType==4 then
+                            local floor=floors[f.PlaceId]
+                            if f.PlaceId~=game.PlaceId then
+                                if floor then return "Floor "..floor.." · Travel there and search again." end
+                                return "No visible Link Start floor for this player."
+                            end
+                            job=f.GameInstanceId or f.GameId
+                            break
+                        end
+                    end
+                    if type(job)~="string" or job=="" then return "No visible friend server. Try their profile or a shared server name." end
+                    if job==game.JobId then return "Already in your server." end
+                end
+                local folder=RS:FindFirstChild("Remotes")
+                local request=folder and folder:FindFirstChild("ServerListRequest")
+                if not request then return "Server browser unavailable here." end
+                local list=request:InvokeServer("List",job and {job} or {})
+                if not valid() then return end
+                if type(list)~="table" or type(list.servers)~="table" then return "Server list unavailable. Retry shortly." end
+                if here and list.floor and list.floor~=here then return "Floor changed. Refresh the list." end
+                local row
+                for _,s in pairs(list.servers) do
+                    if (named and type(s.name)=="string" and s.name:lower()==query:lower()) or (job and s.id==job) then
+                        if row then return "Multiple servers match. Check the in-game browser." end
+                        row=s
+                    end
+                end
+                if not row then return "No matching server listed on this floor. Try refreshing." end
+                local floor=list.floor or here
+                detail.Text=(floor and "Floor "..floor or "Current floor").."  ·  "..tostring(row.players or "?").."/"..tostring(row.max or "?").." players"
+                local name=tostring(row.name or "Server")
+                if row.here or row.id==game.JobId then return name.." · Already here" end
+                if row.full or (row.max and row.players and row.players>=row.max) then return name.." · Full" end
+                if type(row.id)~="string" or row.id=="" or not row.max or not row.players then return "Missing server details. Refresh." end
+                if wantJoin and previous==row.id then
+                    waitUntil=os.clock()+20
+                    local accepted,reason=request:InvokeServer("Join",row.id)
+                    if not accepted then waitUntil=0;return reason or "Join declined. Refresh and try again." end
+                    return "Join requested for "..name.."."
+                end
+                selected=row.id;join.Visible=true
+                return (wantJoin and "Server changed. Review before joining. " or "")..name..(type(row.region)=="string" and row.region~="" and " · "..row.region or "")
+            end)
+            busy=false
+            if valid() then
+                search.Text="Refresh"
+                note.Text=ok and tostring(msg or "Refresh to retry.") or "Lookup unavailable. Please retry shortly."
+            end
+        end
+        connect(search.Activated,function() run(false) end)
+        connect(box.FocusLost,function(enter) if enter then run(false) end end)
+        connect(join.Activated,function() run(true) end)
+    end)()
+
     local destination=aurora.destination(experimental)
     heading(experimental,"NAVIGATION",4,177,476)
     local auto=aurora.control(experimental,217,"Auto travel","Sprint on foot or ride on Floor 1","travel")
@@ -9749,10 +9878,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.28] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.29] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.28 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.29 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9773,7 +9902,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.28] Starting...")
+print("[Rin Hub V7.29] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
