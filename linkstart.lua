@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.31 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.32 | Combat and Gathering | authorized testing use only
+-- V7.32: Join by Place ID or shared Job ID.
 -- V7.31: Player Finder avatar, User ID copy and floor details.
 -- V7.30: Optional Roblox join link for unresolved player searches.
 -- V7.29: Player Finder and shared server name search.
@@ -176,7 +177,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.31",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.32",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -650,12 +651,14 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,884)
+    experimental.CanvasSize=UDim2.fromOffset(0,1100)
     ;(function()
         local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
             [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
         local here=floors[game.PlaceId]
         local jump=smallButton(experimental,"Player Finder",333,0,147,32)
+        local quick=smallButton(experimental,"Join by ID",215,0,105,32)
+        connect(quick.Activated,function() experimental.CanvasPosition=Vector2.new(0,586) end)
         connect(jump.Activated,function() experimental.CanvasPosition=Vector2.new(0,500) end)
         local card=aurora.card(experimental,516,354)
         label(card,"PLAYER FINDER",18,12,200,24,12,true,COLORS.white)
@@ -832,6 +835,103 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         connect(search.Activated,function() run(false) end)
         connect(box.FocusLost,function(enter) if enter then run(false) end end)
         connect(join.Activated,function() run(true) end)
+        local ids=aurora.card(experimental,884,201)
+        label(ids,"JOIN BY ID",18,10,180,24,12,true,COLORS.white)
+        local copyPlace=smallButton(ids,"Copy Place ID",179,9,133,30)
+        local copyJob=smallButton(ids,"Copy Job ID",325,9,133,30)
+        local field=new("TextBox",ids,{Position=UDim2.fromOffset(18,51),Size=UDim2.fromOffset(293,38),
+            BackgroundColor3=COLORS.panel,BorderSizePixel=0,Text="",ClearTextOnFocus=false,
+            PlaceholderText="Paste Place ID or Job ID",PlaceholderColor3=COLORS.dim,
+            TextColor3=COLORS.text,TextSize=12,Font=Enum.Font.Gotham})
+        round(field,9);stroke(field,COLORS.rowStroke)
+        local go=smallButton(ids,"Join",325,51,133,38)
+        local status=label(ids,"",18,93,440,48,12,true,COLORS.text)
+        status.TextWrapped=true
+        local help=label(ids,"Copy buttons share your current location. For a specific server, paste its Job ID while on the same floor.",18,142,440,48,12,false,COLORS.dim)
+        help.TextWrapped=true
+        local gates,opened={},-100
+        local folder=RS:FindFirstChild("Remotes")
+        local event=folder and folder:FindFirstChild("GateEvent")
+        if event and event.OnClientEvent then
+            connect(event.OnClientEvent,function(kind,data)
+                if kind~="Open" or type(data)~="table" or type(data.floors)~="table" then return end
+                gates={};opened=os.clock()
+                for _,v in pairs(data.floors) do
+                    if type(v)=="table" and v.floor then gates[v.floor]=v.open==true and not v.here end
+                end
+            end)
+        end
+        local function parse()
+            local raw=field.Text:match("^%s*(.-)%s*$")
+            if raw=="" then return nil,nil,"Place ID selects a floor. Job ID selects one server." end
+            if raw:match("^%d+$") then
+                local floor=floors[tonumber(raw)]
+                if not floor then return nil,nil,"Unknown Link Start Place ID. A User ID identifies a player only." end
+                return floor,nil,floor==here and "Join another available server on Floor "..floor.."." or "Floor "..floor.." · Open the teleport gate before joining."
+            end
+            if #raw==36 and raw:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then
+                return here,raw:lower(),"Check this server on your current floor."
+            end
+            return nil,nil,"Paste a numeric Place ID or a full Roblox Job ID."
+        end
+        local serial=0
+        local function preview()
+            serial=serial+1
+            local _,_,msg=parse()
+            status.Text=msg
+        end
+        preview()
+        connect(field:GetPropertyChangedSignal("Text"),preview)
+        local function share(value,title)
+            if not value or value=="" then status.Text="No current "..title.." available.";return end
+            if type(setclipboard)=="function" and pcall(setclipboard,value) then
+                status.Text="Copied your current "..title.."."
+            else
+                field.Text=value;status.Text="Select the "..title.." above to copy it."
+            end
+        end
+        connect(copyPlace.Activated,function() share(string.format("%.0f",game.PlaceId),"Place ID") end)
+        connect(copyJob.Activated,function() share(game.JobId,"Job ID") end)
+        connect(go.Activated,function()
+            if busy or os.clock()<waitUntil then status.Text="A lookup or join is already in progress.";return end
+            local floor,job,msg=parse()
+            if not floor and not job then status.Text=msg;return end
+            if job==game.JobId:lower() then status.Text="Already in this server.";return end
+            local token=serial
+            busy=true;go.Text="Checking…"
+            local ok,result=pcall(function()
+                if not folder then return "Travel unavailable here." end
+                if not job and floor~=here then
+                    if os.clock()-opened>30 then return "Open the teleport gate and click Join within 30 seconds." end
+                    if not gates[floor] then return "This floor is unavailable at the gate." end
+                    folder:FindFirstChild("GateRequest"):FireServer("Travel",floor)
+                    waitUntil=os.clock()+5
+                    return "Requested travel to Floor "..floor.."."
+                end
+                local request=folder:FindFirstChild("ServerListRequest")
+                local list=request:InvokeServer("List",job and {job} or {})
+                if unloaded or serial~=token then return end
+                if type(list)~="table" or type(list.servers)~="table" or (list.floor and here and list.floor~=here) then
+                    return "Server list unavailable. Try again."
+                end
+                for _,s in ipairs(list.servers) do
+                    if type(s.id)=="string" and s.id~="" and not s.here and s.id~=game.JobId and (not job or s.id:lower()==job) then
+                        if not s.full and type(s.players)=="number" and type(s.max)=="number" and s.players<s.max then
+                            local accepted,reason=request:InvokeServer("Join",s.id)
+                            if accepted~=true then return reason or "Join declined." end
+                            waitUntil=os.clock()+20
+                            return "Join requested for "..tostring(s.name or s.id).."."
+                        elseif job then return "That server is full or capacity is unknown." end
+                    end
+                end
+                return job and "Job ID not listed on this floor." or "No other available servers listed."
+            end)
+            busy=false
+            if not unloaded then
+                go.Text="Join"
+                if serial==token then status.Text=ok and tostring(result) or "Request failed. Please retry." end
+            end
+        end)
     end)()
 
     local destination=aurora.destination(experimental)
@@ -9935,10 +10035,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.31] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.32] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.31 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.32 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -9959,7 +10059,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.31] Starting...")
+print("[Rin Hub V7.32] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
