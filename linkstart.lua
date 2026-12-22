@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.33 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.34 | Combat and Gathering | authorized testing use only
+-- V7.34: Map-wide ESP endpoint and distant screen labels.
 -- V7.33: Loot Bag ESP for player death drops.
 -- V7.32: Join by Place ID or shared Job ID.
 -- V7.31: Player Finder avatar, User ID copy and floor details.
@@ -178,7 +179,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.33",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.34",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -7445,7 +7446,7 @@ startup.stage="Initializing visuals"
     local function inRange(category,position,origin)
         if typeof(position)~="Vector3" then return nil end
         local distance=(position-origin).Magnitude
-        if distance<=settings[category].maxDistance then return distance end
+        if settings[category].maxDistance==rangeMax or distance<=settings[category].maxDistance then return distance end
     end
     local function normalizeRange(value)
         return math.clamp(math.floor(value/rangeStep+.5)*rangeStep,rangeMin,rangeMax)
@@ -7690,7 +7691,7 @@ startup.stage="Initializing visuals"
         local function paintOne(st,caption,fill,knob)
             if not st then return end
             local fraction=(st.maxDistance-rangeMin)/(rangeMax-rangeMin)
-            caption.Text=open.." render distance: "..st.maxDistance.." studs"
+            caption.Text=open.." render distance: "..(st.maxDistance==rangeMax and "Map-wide" or st.maxDistance.." studs")
             fill.Size=UDim2.fromScale(fraction,1)
             knob.Position=UDim2.fromScale(fraction,.5)
         end
@@ -7699,7 +7700,7 @@ startup.stage="Initializing visuals"
         for _,name in ipairs(categories) do
             if settings[name].maxDistance~=value then mixed=true;break end
         end
-        directRange.label.Text=mixed and "All ESP · Custom ranges (drag to set all)" or ("All ESP · Render distance: "..value.." studs")
+        directRange.label.Text=mixed and "All ESP · Custom ranges (drag to set all)" or ("All ESP · Render distance: "..(value==rangeMax and "Map-wide" or value.." studs"))
         directRange.knob.Visible=not mixed
         local fraction=mixed and 0 or (value-rangeMin)/(rangeMax-rangeMin)
         directRange.fill.Size=UDim2.fromScale(fraction,1)
@@ -7777,7 +7778,7 @@ startup.stage="Initializing visuals"
     local function dragRange(x)
         if not dragTrack or not dragCategory or (dragCategory~="All" and not settings[dragCategory]) or dragTrack.AbsoluteSize.X<=0 then return end
         local f=math.clamp((x-dragTrack.AbsolutePosition.X)/dragTrack.AbsoluteSize.X,0,1)
-        local value=normalizeRange(rangeMin+f*(rangeMax-rangeMin))
+        local value=f>=.995 and rangeMax or normalizeRange(rangeMin+f*(rangeMax-rangeMin))
         for _,name in ipairs(categories) do
             if dragCategory=="All" or dragCategory==name then settings[name].maxDistance=value end
         end
@@ -8273,16 +8274,53 @@ startup.stage="Initializing visuals"
     -- Distant labels use existing client position data, never force model streaming.
     local farEntries={}
     local farRevision=-1
+    -- Project distant text ourselves. Keep the same label and style when
+    -- crossing back to world-space rendering. The menu stays above this layer.
+    local distant=new("Frame",gui,{Name="MapLabels",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ZIndex=0,Active=false})
+    local projected={}
+    local function project(e,part,point,distance)
+        if distance>750 then
+            projected[e]=true
+            e.part=part;e.point=point
+            if e.text.Parent~=distant then
+                e.bill.Enabled=false;e.text.Visible=false
+                e.text.AnchorPoint=Vector2.new(.5,.5);e.text.Parent=distant
+            end
+            e.text.Size=e.bill.Size
+        elseif projected[e] then
+            projected[e]=nil;e.part=nil;e.point=nil
+            e.text.Parent=e.bill;e.text.AnchorPoint=Vector2.new(0,0)
+            e.text.Position=UDim2.fromOffset(0,0);e.text.Size=UDim2.fromScale(1,1)
+            e.text.Visible=true;e.bill.Enabled=true
+        end
+    end
+    local lift=Vector3.new(0,3,0)
+    connect(Run.RenderStepped,function()
+        local camera=workspace.CurrentCamera
+        for e in pairs(projected) do
+            local pos=e.point or (e.part and e.part.Parent and e.part.Position)
+            local visible=false
+            if camera and pos then
+                local p,onScreen=camera:WorldToViewportPoint(pos+lift)
+                visible=onScreen and p.Z>0
+                if visible then e.text.Position=UDim2.fromOffset(p.X,p.Y) end
+            end
+            if e.text.Visible~=visible then e.text.Visible=visible end
+        end
+    end)
+    local function releaseLabel(e)
+        if projected[e] then projected[e]=nil;e.text:Destroy() end
+    end
     local function removeFar(key)
         local e=farEntries[key]
-        if e then e.bill:Destroy();e.anchor:Destroy();farEntries[key]=nil end
+        if e then releaseLabel(e);e.bill:Destroy();e.anchor:Destroy();farEntries[key]=nil end
     end
     local function clearFar()
         for key in pairs(farEntries) do removeFar(key) end
         nextFarUpdate=0
     end
     local function remove(key)
-        local e=entries[key];if e then if e.hpTween then e.hpTween:Cancel() end;e.bill:Destroy();e.highlight:Destroy();if e.presentAnchor then e.presentAnchor:Destroy() end;if e.bar then e.bar:Destroy() end;entries[key]=nil end
+        local e=entries[key];if e then releaseLabel(e);if e.hpTween then e.hpTween:Cancel() end;e.bill:Destroy();e.highlight:Destroy();if e.presentAnchor then e.presentAnchor:Destroy() end;if e.bar then e.bar:Destroy() end;entries[key]=nil end
     end
     espCleanup=function()
         clearFar()
@@ -8350,6 +8388,7 @@ startup.stage="Initializing visuals"
             e.bill.Size=UDim2.fromOffset(math.max(260,st.size*(category=="Trap Room" and 22 or 16)),2*(st.size+8))
             e.text.Text=title..(st.studs and ("\n"..math.floor((presentPos-origin).Magnitude+.5).." studs") or "")
             e.text.TextSize=st.size;e.text.TextColor3=st.color
+            project(e,nil,presentPos,(presentPos-origin).Magnitude)
             e.highlight.Enabled=st.outline and model~=nil
             e.highlight.FillColor=st.color;e.highlight.OutlineColor=st.color
             seen[key]=true
@@ -8428,6 +8467,7 @@ startup.stage="Initializing visuals"
         local pad=streaming.elfHat(e,key,contentHeight)
         e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(65,contentHeight+pad))
         e.text.TextColor3=color;e.text.TextSize=st.size;e.highlight.OutlineColor=color;e.highlight.Enabled=st.outline
+        project(e,part,nil,distance)
     end
     -- The sleigh folder can replicate before the corresponding pickup streams in.
     do
@@ -8567,15 +8607,26 @@ startup.stage="Initializing visuals"
         end
         if espEnabled("Mob") then
             for _,handle in ipairs(mobState.handles()) do
-                if handle.Parent and handle:IsA("CFrameValue") and handle:GetAttribute("Dead")~=true and not entries[handle] and mobs.accepts(handle) then
+                if handle.Parent and (handle:IsA("CFrameValue") or handle:IsA("PVInstance")) and handle:GetAttribute("Dead")~=true and not entries[handle] and mobs.accepts(handle) then
                     local id=handle:GetAttribute("MobId");local d=data[id]
-                    local pose=mobState.cframeOf(handle) or handle.Value
+                    local pose=mobState.cframeOf(handle)
                     if type(id)=="string" and typeof(pose)=="CFrame" then add(handle,"Mob",id,pose.Position,(d and d.name) or id) end
                 end
             end
         end
-        if espEnabled("NPC") and villagerState and type(villagerState.positions)=="table" and npcData then
-            for id,pos in pairs(villagerState.positions) do
+        if espEnabled("NPC") and npcData then
+            local positions=villagerState and villagerState.positions or {}
+            local places=RS:FindFirstChild("QuestPlaces")
+            if places then
+                for name,pos in pairs(places:GetAttributes()) do
+                    local id=name:match("^npc_(.+)$")
+                    local d=id and npcData[id]
+                    if d and d.name and not nearNPCs[id] and not positions[id] then
+                        add("farNPC:"..id,"NPC",id,pos,d.name)
+                    end
+                end
+            end
+            for id,pos in pairs(positions) do
                 local d=npcData[id]
                 if not nearNPCs[id] and type(d)=="table" and d.id==id and type(d.name)=="string" then
                     add("farNPC:"..id,"NPC",id,pos,d.name)
@@ -8604,6 +8655,7 @@ startup.stage="Initializing visuals"
                 local pad=streaming.elfHat(e,key,height)
                 e.text.TextSize=st.size
                 e.bill.Size=UDim2.fromOffset(math.max(240,st.size*19),math.max(50,height+pad))
+                project(e,nil,v.position,v.distance)
             end
         end
         for key in pairs(farEntries) do if not kept[key] then removeFar(key) end end
@@ -8702,9 +8754,23 @@ startup.stage="Initializing visuals"
         -- Only live player drops carry this tag. The shared draw path retries
         -- partially streamed models and removes missing markers on the next tick.
         if espEnabled("Loot Bag") then
+            local loaded={}
             for _,bag in ipairs(cs:GetTagged("DeathBag")) do
                 if bag:IsA("Model") and bag:IsDescendantOf(workspace) then
                     draw(bag,bag,"Loot Bag","Loot Bag",origin,seen)
+                    if seen[bag] then loaded[#loaded+1]=entries[bag].bill.Adornee.Position end
+                end
+            end
+            local marks=RS:FindFirstChild("DeathBagMarks")
+            if marks then
+                for _,mark in ipairs(marks:GetChildren()) do
+                    if mark:IsA("Vector3Value") and inRange("Loot Bag",mark.Value,origin) then
+                        local duplicate=false
+                        for _,pos in ipairs(loaded) do
+                            if (pos-mark.Value).Magnitude<4 then duplicate=true;break end
+                        end
+                        if not duplicate then draw(mark,nil,"Loot Bag","Loot Bag",origin,seen,nil,nil,nil,nil,mark.Value) end
+                    end
                 end
             end
         end
@@ -10045,10 +10111,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.33] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.34] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.33 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.34 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10069,7 +10135,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.33] Starting...")
+print("[Rin Hub V7.34] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
