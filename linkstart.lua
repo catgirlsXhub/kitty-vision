@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.36 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.37 | Combat and Gathering | authorized testing use only
+-- V7.37: Single straight line to the current destination.
 -- V7.36: Mounted Floor 2 guidance and travel.
 -- V7.35: Mounted Heartwood route guidance.
 -- V7.34: Map-wide ESP endpoint and distant screen labels.
@@ -181,7 +182,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.36",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.37",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -655,16 +656,16 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,1100)
+    experimental.CanvasSize=UDim2.fromOffset(0,1178)
     ;(function()
         local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
             [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
         local here=floors[game.PlaceId]
         local jump=smallButton(experimental,"Player Finder",333,0,147,32)
         local quick=smallButton(experimental,"Join by ID",215,0,105,32)
-        connect(quick.Activated,function() experimental.CanvasPosition=Vector2.new(0,586) end)
-        connect(jump.Activated,function() experimental.CanvasPosition=Vector2.new(0,500) end)
-        local card=aurora.card(experimental,516,354)
+        connect(quick.Activated,function() experimental.CanvasPosition=Vector2.new(0,664) end)
+        connect(jump.Activated,function() experimental.CanvasPosition=Vector2.new(0,578) end)
+        local card=aurora.card(experimental,594,354)
         label(card,"PLAYER FINDER",18,12,200,24,12,true,COLORS.white)
         local mode=smallButton(card,"By username",300,10,158,30)
         local box=new("TextBox",card,{Position=UDim2.fromOffset(18,53),Size=UDim2.fromOffset(293,38),
@@ -839,7 +840,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         connect(search.Activated,function() run(false) end)
         connect(box.FocusLost,function(enter) if enter then run(false) end end)
         connect(join.Activated,function() run(true) end)
-        local ids=aurora.card(experimental,884,201)
+        local ids=aurora.card(experimental,962,201)
         label(ids,"JOIN BY ID",18,10,180,24,12,true,COLORS.white)
         local copyPlace=smallButton(ids,"Copy Place ID",179,9,133,30)
         local copyJob=smallButton(ids,"Copy Job ID",325,9,133,30)
@@ -942,7 +943,8 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     heading(experimental,"NAVIGATION",4,177,476)
     local auto=aurora.control(experimental,217,"Auto travel","Sprint on foot or ride on Floors 1–3","travel")
     local guide=aurora.control(experimental,295,"Route indicator","Show the path and direction arrow","guide")
-    local routeCard=aurora.card(experimental,379,119)
+    local directBtn=aurora.control(experimental,373,"Straight line","One line to the door · clears on arrival","guide")
+    local routeCard=aurora.card(experimental,457,119)
     local mode=label(routeCard,"ROUTE STATUS",18,14,275,20,11,true,COLORS.white)
     local status=label(routeCard,"Turn on a travel option to start.",18,42,292,60,13,false,COLORS.text)
     status.TextYAlignment=Enum.TextYAlignment.Top
@@ -1070,9 +1072,9 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end
     local function setStatus(s) if not unloaded and status.Parent then status.Text=s end end
     local function paint()
-        paintSwitch(auto,walk);paintSwitch(guide,show)
-        destination.Text=boss and "Boss room / next door" or (insideThird and "Next door" or "Labyrinth entrance")
-        mode.Text=walk and (show and "TRAVEL + GUIDE" or "AUTO TRAVEL") or (show and "GUIDE ONLY" or "ROUTE STATUS")
+        paintSwitch(auto,walk);paintSwitch(guide,show and not mount.direct);paintSwitch(directBtn,mount.direct==true)
+        destination.Text=mount.direct and "Current route objective" or boss and "Boss room / next door" or (insideThird and "Next door" or "Labyrinth entrance")
+        mode.Text=mount.direct and "STRAIGHT LINE" or walk and (show and "TRAVEL + GUIDE" or "AUTO TRAVEL") or (show and "GUIDE ONLY" or "ROUTE STATUS")
         cancel.TextColor3=(walk or show) and COLORS.red or COLORS.dim
     end
     local function characterParts()
@@ -1102,7 +1104,13 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         if h.Sit or player:GetAttribute("Riding")~=nil then return end
         return c,h,r
     end
+    function mount.clearLine()
+        if mount.startPin then mount.startPin:Destroy();mount.startPin=nil end
+        if mount.endPin then mount.endPin:Destroy();mount.endPin=nil end
+        mount.caption=nil
+    end
     local function clearVisuals()
+        mount.clearLine()
         if folder then folder:Destroy();folder=nil end
         table.clear(dots)
         visual.oct=nil;visual.turnText=nil;visual.cache=nil
@@ -1124,7 +1132,8 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end
     local function stop(s)
         wallRetries=0;wallCheckAt=0
-        walk=false;show=false;stopMovement();stopSprint();invalidate();paint();setStatus(s or "Route canceled.")
+        if mount.direct then goal=nil;lastGoalCheck=0 end
+        mount.direct=false;walk=false;show=false;stopMovement();stopSprint();invalidate();paint();setStatus(s or "Route canceled.")
     end
     travelStop=stop
     travelCleanup=function()
@@ -1181,7 +1190,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         end
         -- Default navigation should head deeper once the player has entered
         -- Floor 3, not attempt a path back to the distant exterior portal.
-        if boss or insideThird then
+        if boss or insideThird or (mount.direct and map) then
             if map then
                 if map.kind=="graph" and map.nodes and map.nodes[map.goal] then
                     local n=map.nodes[map.goal]
@@ -1245,6 +1254,30 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     end
     local function reached(pos,target,dist)
         return flatDistance(pos,target)<=dist and math.abs(pos.Y-target.Y)<=8
+    end
+    -- Bind a single Beam to the moving root. The destination stays fixed,
+    -- independent of pathfinding, waypoints and the player's facing.
+    function mount.updateLine(c,r)
+        if not goal then
+            local point,name=selectGoal(r.Position)
+            if not point then stop(name);return end
+            goal=travelGround(point,c);goalName=name
+        end
+        if reached(r.Position,goal,7) then stop("Reached "..goalName..".");return end
+        if not mount.startPin or mount.startPin.Parent~=r then
+            mount.clearLine()
+            mount.startPin=new("Attachment",r,{Name="RinGuideStart"})
+            mount.endPin=new("Attachment",workspace.Terrain,{Name="RinGuideEnd",Position=goal+Vector3.new(0,2,0)})
+            new("Beam",mount.startPin,{Name="RinDirectGuide",Attachment0=mount.startPin,Attachment1=mount.endPin,
+                Width0=.18,Width1=.32,FaceCamera=true,Segments=1,LightEmission=1,LightInfluence=0,
+                Color=ColorSequence.new(Color3.fromRGB(90,245,222)),Transparency=NumberSequence.new(.08)})
+            local tag=new("BillboardGui",mount.endPin,{Adornee=mount.endPin,AlwaysOnTop=true,
+                Size=UDim2.fromOffset(250,44),StudsOffsetWorldSpace=Vector3.new(0,2,0),LightInfluence=0})
+            mount.caption=new("TextLabel",tag,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,
+                TextColor3=COLORS.white,TextStrokeTransparency=.2,Font=Enum.Font.GothamBold,TextSize=14,Text=""})
+        end
+        local text=goalName.." · "..math.floor((goal-r.Position).Magnitude+.5).." studs"
+        if mount.caption.Text~=text then mount.caption.Text=text;setStatus(text) end
     end
     local function corridorTarget(pos,raw)
         local entry=entries[game.PlaceId];local m=getMaps()
@@ -1750,14 +1783,22 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             walk=false;stopMovement();stopSprint();paint();if not show then invalidate() end;setStatus("Manual movement — auto travel stopped.")
         end
     end)
-    connect(destination.Activated,function() boss=not boss;goal=nil;failed=0;invalidate();stopMovement();stopSprint();paint();setStatus("Destination changed.") end)
+    connect(destination.Activated,function() if mount.direct then stop() end;boss=not boss;goal=nil;failed=0;invalidate();stopMovement();stopSprint();paint();setStatus("Destination changed.") end)
+    connect(directBtn.Activated,function()
+        if mount.direct then stop();return end
+        stopMovement();stopSprint();invalidate()
+        walk=false;show=true;mount.direct=true;goal=nil;failed=0
+        paint();setStatus("Locating destination…")
+    end)
     connect(auto.Activated,function()
+        if mount.direct then stop() end
         if not walk and movementState.active and movementState.stop then movementState.stop("Auto travel selected.") end
         if not walk and autoResourceActive and resourceStop then resourceStop("Boss travel selected.") end
         walk=not walk;failed=0;paint()
         if not walk then stopMovement();stopSprint();if not show then invalidate() end;setStatus("Auto travel stopped.") else nextPlan=0 end
     end)
     connect(guide.Activated,function()
+        if mount.direct then stop() end
         show=not show;failed=0;paint();lastVisual=0
         if not show and not walk then setStatus("Route indicator off.") end
         if game.PlaceId==95274786237968 then goal=nil;invalidate();stopMovement() end
@@ -1768,6 +1809,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     function mount.reset(rig,root)
         mount.rig=rig;mount.waiting=nil;mount.guideRoot=root
         if not walk and not show then return end
+        if mount.direct then mount.clearLine();return end
         stopMovement();stopSprint();invalidate()
         goal=nil;lastGoalCheck=0;failed=0;wallRetries=0;wallCheckAt=0
     end
@@ -1800,6 +1842,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
             mount.reset(rig,r)
         end
         mount.waiting=nil
+        if mount.direct then mount.updateLine(c,r);return end
         local guideThird=show and game.PlaceId==95274786237968
         if now-lastGoalCheck>(guideThird and .18 or .75) or not goal then
             lastGoalCheck=now
@@ -10122,10 +10165,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.36] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.37] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.36 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.37 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10146,7 +10189,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.36] Starting...")
+print("[Rin Hub V7.37] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
