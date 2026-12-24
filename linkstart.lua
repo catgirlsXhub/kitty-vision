@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.52 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.53 | Combat and Gathering | authorized testing use only
+-- V7.53: Nearby death bag pickup and reversible graphics reduction.
 -- V7.52: Protect NPC landing warnings and isolate follow-up hit feedback.
 -- V7.51: Track Whirl returns, refresh Tempest timings and separate PvE bounds.
 -- V7.50: Configurable Link Start group role alerts.
@@ -197,7 +198,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.52",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.53",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -527,7 +528,7 @@ do
     end
 end
 label(life,"Life Skills",0,0,480,28,19,true)
-life.CanvasSize=UDim2.fromOffset(0,582)
+life.CanvasSize=UDim2.fromOffset(0,660)
 local fishBtn=aurora.control(life,49,"Auto fish","Equip a fishing rod near water","fish")
 aurora.tame=false
 aurora.tameBtn=aurora.control(life,127,"Auto Tame","Press E in the gold zone while feeding","skill")
@@ -2119,6 +2120,7 @@ local function unload(destroying)
     if sprintState.fightStop then pcall(sprintState.fightStop,"Unloaded") end
     unloaded=true; autoParry=false;autoDodge=false;showHitboxes=false;clearPreviews()
     if sprintState.restoreSkillTravel then pcall(sprintState.restoreSkillTravel) end
+    if sprintState.utilitiesLoad then pcall(sprintState.utilitiesLoad) end
     if sprintState.stopNpcBounds then pcall(sprintState.stopNpcBounds) end
     if sprintState.clearExpansion then sprintState.clearExpansion() end
     if espCleanup then pcall(espCleanup) end
@@ -8276,6 +8278,178 @@ startup.stage="Initializing gathering"
     end)
 end)()
 
+-- Nearby bag prompts and local graphics share only profile/cleanup wiring.
+;(function()
+    local loot=switch(life,"Auto Loot Bags",4,588,476,"Open nearby death bags and use Loot All",56)
+    local boost=switch(pages.Visuals,"FPS Booster",6,1518,474,"Reduce scenery detail, shadows, water and screen effects",56)
+    local enabled,low=false,false
+    local cs=game:GetService("CollectionService")
+    local active,nextScan=nil,0
+    local tried=setmetatable({},{__mode="k"})
+    local function release()
+        local a=active;active=nil
+        if a then pcall(function() a.prompt:InputHoldEnd() end) end
+    end
+    local function setLoot(on)
+        enabled=on==true
+        if not enabled then release();table.clear(tried) end
+        if not unloaded then paintSwitch(loot,enabled) end
+    end
+    local function near(bag,root)
+        return root and bag:IsDescendantOf(workspace) and (bag:GetPivot().Position-root.Position).Magnitude<=12
+    end
+    local function distance(p,bag,root)
+        if not p.Enabled or not p:IsDescendantOf(bag) then return end
+        local parent=p.Parent
+        local point=parent:IsA("Attachment") and parent.WorldPosition or parent:IsA("BasePart") and parent.Position or bag:GetPivot().Position
+        local d=(point-root.Position).Magnitude
+        if d<=p.MaxActivationDistance then return d end
+    end
+    local event
+    local function opened(kind,data)
+        local a=active
+        if not a or not enabled then return end
+        if kind=="Gone" and data==a.id then release();return end
+        if kind~="Open" or type(data)~="table" then return end
+        release()
+        if data.id~=a.id or a.bag:GetAttribute("BagId")~=a.id or not near(a.bag,getRoot()) or os.clock()>a.deadline then return end
+        local request=remotes:FindFirstChild("DeathBagRequest")
+        if not request then return end
+        tried[a.bag]=math.huge
+        request:FireServer("TakeAll",data.id)
+    end
+    connect(Run.Heartbeat,function()
+        if not enabled then return end
+        local now=os.clock()
+        if now<nextScan then return end
+        nextScan=now+.10
+        local root=getRoot()
+        if active then
+            if now>=active.deadline or not near(active.bag,root) or UIS:GetFocusedTextBox() then release() end
+            return
+        end
+        if not root or UIS:GetFocusedTextBox() then return end
+        local window=pg:FindFirstChild("DeathBagWindow")
+        local holder=window and window:FindFirstChild("Holder")
+        if holder and holder.Visible then return end
+        if not event or not event.Parent then
+            event=remotes:FindFirstChild("DeathBagEvent")
+            if not event then return end
+            connect(event.OnClientEvent,opened)
+        end
+        if not remotes:FindFirstChild("DeathBagRequest") then return end
+        local best,closest
+        for _,bag in ipairs(cs:GetTagged("DeathBag")) do
+            if bag:IsA("Model") and near(bag,root) then
+                local id=bag:GetAttribute("BagId")
+                if id~=nil and now>=(tried[bag] or 0) then
+                    local p=bag:FindFirstChildWhichIsA("ProximityPrompt",true)
+                    local d=p and distance(p,bag,root)
+                    if d and (not closest or d<closest) then
+                        best={bag=bag,id=id,prompt=p,deadline=now+p.HoldDuration+1.5}
+                        closest=d
+                    end
+                end
+            else tried[bag]=nil end
+        end
+        if not best then return end
+        active=best;tried[best.bag]=best.deadline+1
+        if not pcall(function() best.prompt:InputHoldBegin() end) then release() end
+    end)
+    connect(player.CharacterRemoving,release)
+    connect(loot.Activated,function() setLoot(not enabled) end)
+
+    local light=game:GetService("Lighting")
+    local saved=setmetatable({},{__mode="k"})
+    local wires,work={},{}
+    local function change(obj,key,value)
+        local old=obj[key]
+        if old==value then return end
+        local state=saved[obj]
+        if not state then state={};saved[obj]=state end
+        if not state[key] then state[key]={old,value} end
+        obj[key]=value
+    end
+    local function simplify(obj)
+        if obj:IsA("BloomEffect") or obj:IsA("SunRaysEffect") or obj:IsA("DepthOfFieldEffect") or obj:IsA("Clouds") then
+            change(obj,"Enabled",false)
+        elseif obj:IsA("Light") then change(obj,"Shadows",false)
+        elseif obj:IsA("ParticleEmitter") or obj:IsA("Smoke") or obj:IsA("Sparkles") then change(obj,"Enabled",false)
+        elseif obj:IsA("Texture") then change(obj,"Transparency",1)
+        elseif obj:IsA("BasePart") and obj.Anchored and obj.Transparency<1 and obj.Material~=Enum.Material.Neon and obj.Material~=Enum.Material.Glass then
+            change(obj,"Material",Enum.Material.SmoothPlastic)
+            change(obj,"Reflectance",0)
+        end
+    end
+    local function watch(signal,fn)
+        wires[#wires+1]=signal:Connect(fn)
+    end
+    local function post(obj)
+        if obj:IsA("PostEffect") or obj:IsA("Clouds") then pcall(simplify,obj) end
+    end
+    local function screen(parent)
+        if not parent then return end
+        for _,obj in ipairs(parent:GetChildren()) do post(obj) end
+        watch(parent.ChildAdded,post)
+    end
+    -- Only traverse scenery containers. Leave characters, NPCs, combat FX,
+    -- prompts, UI and attack previews outside the graphics pass.
+    local scenery={Areas=true,MapKit=true,WorldPolishFX=true,XmasParts=true,Scenery=true,Decor=true,Foliage=true}
+    local function enqueue(obj)
+        if low then work[#work+1]=obj end
+    end
+    local function scene(obj)
+        if scenery[obj.Name] then enqueue(obj) end
+    end
+    local function setBoost(on)
+        on=on==true;if not unloaded then paintSwitch(boost,on) end
+        if on==low then return end
+        low=on
+        if not low then
+            for _,c in ipairs(wires) do c:Disconnect() end
+            table.clear(wires);table.clear(work)
+            for obj,state in pairs(saved) do
+                for key,pair in pairs(state) do
+                    pcall(function() if obj[key]==pair[2] then obj[key]=pair[1] end end)
+                end
+            end
+            table.clear(saved)
+            return
+        end
+        pcall(change,light,"GlobalShadows",false)
+        local terrain=workspace.Terrain
+        pcall(change,terrain,"WaterWaveSize",0)
+        pcall(change,terrain,"WaterReflectance",0)
+        screen(light);screen(terrain);screen(workspace.CurrentCamera)
+        watch(workspace:GetPropertyChangedSignal("CurrentCamera"),function() screen(workspace.CurrentCamera) end)
+        watch(workspace.ChildAdded,scene)
+        for _,obj in ipairs(workspace:GetChildren()) do scene(obj) end
+        watch(Run.Heartbeat,function()
+            if #work==0 then return end
+            local untilTime=os.clock()+.0015
+            for i=1,180 do
+                local obj=table.remove(work)
+                if not obj then break end
+                if obj:IsDescendantOf(workspace) then
+                    pcall(simplify,obj)
+                    if obj.Parent==workspace then
+                        watch(obj.DescendantAdded,function(child) if low then pcall(simplify,child) end end)
+                    end
+                    for _,child in ipairs(obj:GetChildren()) do enqueue(child) end
+                end
+                if os.clock()>=untilTime then break end
+            end
+        end)
+    end
+    connect(boost.Activated,function() setBoost(not low) end)
+    function sprintState.utilitiesSnapshot() return {autoLoot=enabled,fpsBoost=low} end
+    function sprintState.utilitiesLoad(p)
+        p=type(p)=="table" and p or {}
+        setLoot(p.autoLoot);setBoost(p.fpsBoost)
+    end
+    sprintState.utilitiesLoad()
+end)()
+
 startup.stage="Initializing visuals"
 -- Visual overlays, independent settings and explicit cleanup.
 ;(function()
@@ -8677,7 +8851,7 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,690,474)
-    page.CanvasSize=UDim2.fromOffset(0,1515)
+    page.CanvasSize=UDim2.fromOffset(0,1590)
     -- Public Link Start community roles for players in this server.
     local staff={enabled=false,sound=false,seconds=10}
     ;(function()
@@ -11362,7 +11536,7 @@ startup.stage="Loading profiles"
         local kb={}
         for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
         local defense=sprintState.profileDefense()
-        return {npcBounds=sprintState.npcBoundsSnapshot(),expansion=sprintState.expansionSnapshot(),skillTravel=sprintState.skillSnapshot(),
+        return {utilities=sprintState.utilitiesSnapshot(),npcBounds=sprintState.npcBoundsSnapshot(),expansion=sprintState.expansionSnapshot(),skillTravel=sprintState.skillSnapshot(),
             route=sprintState.routeSnapshot(),resources=sprintState.resourceSnapshot(),
             parry=defense.parry,dodge=defense.dodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=defense.ignore,ignoreAllies=ignoreAllies,clash=defense.clash,leoEscape=sprintState.leo.enabled,mixup=table.clone(sprintState.mix.o),gather=autoGather,tame=aurora.tame,feint=defense.feint,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
     end
@@ -11387,6 +11561,7 @@ startup.stage="Loading profiles"
         sprintState.skillLoad(profile.skillTravel)
         sprintState.expansionLoad(profile.expansion)
         sprintState.npcBoundsLoad(profile.npcBounds)
+        sprintState.utilitiesLoad(profile.utilities)
         discoverCallbacks()
         setDefense("parry",profile.parry==true and not (binds.parry.key and binds.parry.mode=="Hold"))
         setDefense("dodge",profile.dodge==true and not (binds.dodge.key and binds.dodge.mode=="Hold"))
@@ -11454,10 +11629,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.52] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.53] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.52 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.53 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -11478,7 +11653,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.52] Starting...")
+print("[Rin Hub V7.53] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
