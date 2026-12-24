@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.48 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.49 | Combat and Gathering | authorized testing use only
+-- V7.49: Keep the chat window anchored at its saved position.
 -- V7.48: Save expansion, skill travel, routes and resource preferences.
 -- V7.47: Chat themes, message effects and local 12-hour time.
 -- V7.46: Resync NPC follow-ups and track late melee turns.
@@ -193,7 +194,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.48",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.49",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -8594,11 +8595,30 @@ startup.stage="Initializing visuals"
             connect(b.Activated,function() chatLog.style(nil,id) end)
         end
         chatLog.style("Kitty","Fade")
+        -- Parent-local offsets avoid screen inset drift. Keep the desired margins
+        -- across transient zero-sized viewports, resizes and minimize/restore.
+        local location={x=18,y=144}
+        local current=Vector2.new(18,144)
         local function place(pos)
             local view=gui.AbsoluteSize
-            scale.Scale=math.min(1,view.X/364,view.Y/300)
-            local x=math.clamp(pos.X,0,math.max(0,view.X-352*scale.Scale))
-            local y=math.clamp(pos.Y,0,math.max(0,view.Y-(folded and 42 or 286)*scale.Scale))
+            if view.X<=0 or view.Y<=0 then return end
+            local factor=math.min(1,view.X/364,view.Y/300)
+            scale.Scale=factor
+            local maxX=math.max(0,view.X-352*factor)
+            local maxY=math.max(0,view.Y-(folded and 42 or 286)*factor)
+            if pos then
+                location={x=pos.X,y=pos.Y}
+            end
+            if location.dx==nil then
+                local x=math.clamp(location.x,0,maxX)
+                local y=math.clamp(location.y,0,maxY)
+                location.right=x>maxX/2;location.bottom=y>maxY/2
+                location.dx=location.right and maxX-x or x
+                location.dy=location.bottom and maxY-y or y
+            end
+            local x=math.clamp(location.right and maxX-location.dx or location.dx,0,maxX)
+            local y=math.clamp(location.bottom and maxY-location.dy or location.dy,0,maxY)
+            current=Vector2.new(x,y)
             box.Position=UDim2.fromOffset(x,y)
         end
         local function refresh()
@@ -8620,19 +8640,25 @@ startup.stage="Initializing visuals"
             chatLog.enabled=on;box.Visible=on
             paintSwitch(button,on)
             if not on then drag=nil;folded=false;reset() end
-            refresh();place(box.AbsolutePosition)
+            refresh();place()
         end
         function chatLog.layout()
-            return {x=box.AbsolutePosition.X,y=box.AbsolutePosition.Y,folded=folded}
+            return {x=current.X,y=current.Y,folded=folded,right=location.right,bottom=location.bottom,
+                dx=location.dx,dy=location.dy}
         end
         function chatLog.restoreLayout(layout)
             if type(layout)~="table" then return end
+            drag=nil
             folded=chatLog.enabled and layout.folded==true
             if not folded then unread=0 end
             refresh()
-            if type(layout.x)=="number" and type(layout.y)=="number" then
-                place(Vector2.new(layout.x,layout.y))
+            local function valid(n) return type(n)=="number" and math.abs(n)<math.huge end
+            if valid(layout.dx) and valid(layout.dy) then
+                location={right=layout.right==true,bottom=layout.bottom==true,dx=layout.dx,dy=layout.dy}
+            elseif valid(layout.x) and valid(layout.y) then
+                location={x=layout.x,y=layout.y}
             end
+            place()
         end
         local function receive(msg)
             if not chatLog.enabled or msg.Status~=Enum.TextChatMessageStatus.Success then return end
@@ -8679,11 +8705,11 @@ startup.stage="Initializing visuals"
         connect(fold.Activated,function()
             folded=not folded
             if not folded then unread=0 end
-            refresh();place(box.AbsolutePosition)
+            refresh();place()
         end)
         connect(header.InputBegan,function(i)
             if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
-                drag=i;start=i.Position;origin=box.AbsolutePosition
+                drag=i;start=i.Position;origin=current
             end
         end)
         connect(UIS.InputChanged,function(i)
@@ -8693,7 +8719,7 @@ startup.stage="Initializing visuals"
         end)
         connect(UIS.InputEnded,function(i) if i==drag then drag=nil end end)
         connect(UIS.WindowFocusReleased,function() drag=nil end)
-        connect(gui:GetPropertyChangedSignal("AbsoluteSize"),function() place(box.AbsolutePosition) end)
+        connect(gui:GetPropertyChangedSignal("AbsoluteSize"),function() place() end)
         chatLog.set(false)
     end)()
 
@@ -11096,10 +11122,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.48] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.49] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.48 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.49 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -11120,7 +11146,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.48] Starting...")
+print("[Rin Hub V7.49] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
