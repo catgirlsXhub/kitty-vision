@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.47 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.48 | Combat and Gathering | authorized testing use only
+-- V7.48: Save expansion, skill travel, routes and resource preferences.
 -- V7.47: Chat themes, message effects and local 12-hour time.
 -- V7.46: Resync NPC follow-ups and track late melee turns.
 -- V7.45: Draggable public chat log under Visuals.
@@ -192,7 +193,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.47",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.48",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -1138,6 +1139,18 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
         wallRetries=0;wallCheckAt=0
         if mount.hallway then goal=nil;lastGoalCheck=0 end
         mount.hallway=false;walk=false;show=false;stopMovement();stopSprint();invalidate();paint();setStatus(s or "Route canceled.")
+    end
+    function sprintState.routeSnapshot()
+        return {boss=boss,guide=show,hallway=mount.hallway==true}
+    end
+    function sprintState.routeLoad(saved)
+        if type(saved)~="table" then return end
+        stop()
+        goal=nil;failed=0;lastGoalCheck=0;lastVisual=0
+        boss=saved.boss==true
+        mount.hallway=saved.hallway==true
+        show=mount.hallway or saved.guide==true
+        paint();setStatus(show and "Locating destination…" or "Route settings loaded.")
     end
     travelStop=stop
     travelCleanup=function()
@@ -3246,6 +3259,27 @@ end
     end)
     connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
     connect(UIS.WindowFocusReleased,finish)
+    local function moveKey(m)
+        return tostring(m.skill.id or m.skill.name)..":"..m.field
+    end
+    function sprintState.skillSnapshot()
+        local distances={}
+        for _,m in ipairs(moves) do distances[moveKey(m)]=m.extra end
+        return {enabled=active,selected=selected and moveKey(selected),distances=distances}
+    end
+    function sprintState.skillLoad(saved)
+        saved=type(saved)=="table" and saved or {}
+        local distances=type(saved.distances)=="table" and saved.distances or {}
+        finish();list.Visible=false;active=saved.enabled==true;selected=moves[1]
+        for _,m in ipairs(moves) do
+            local key=moveKey(m)
+            local n=distances[key]
+            m.extra=type(n)=="number" and n==n and math.round(math.clamp(n,0,limit)*2)/2 or 0
+            if saved.selected==key then selected=m end
+            apply(m)
+        end
+        paint()
+    end
     sprintState.restoreSkillTravel=function()
         active=false
         for _,m in ipairs(moves) do apply(m) end
@@ -3512,6 +3546,36 @@ end)()
         elapsed=elapsed+dt
         if elapsed>=.1 then elapsed=0;sync() end
     end)
+    -- Store the preferences separately from the transient move and character parts.
+    function sprintState.expansionSnapshot()
+        return {enabled=enabled,padding=padding,skipAllies=skipAllies,showOutline=showOutline,
+            specific=specific,selected=selected,sizes=table.clone(sizes),allowed=table.clone(allowedMoves)}
+    end
+    function sprintState.expansionLoad(saved)
+        saved=type(saved)=="table" and saved or {}
+        local function size(n,default)
+            if type(n)~="number" or n~=n then return default end
+            return math.round(math.clamp(n,.5,maxPadding)*2)/2
+        end
+        finish();list.Visible=false;resetMove();prune({});elapsed=0
+        padding=size(saved.padding,2)
+        specific=saved.specific==true
+        selected=names[saved.selected] and saved.selected or "M1"
+        skipAllies=saved.skipAllies~=false
+        showOutline=saved.showOutline~=false
+        table.clear(sizes);table.clear(allowedMoves)
+        for _,key in ipairs(keys) do
+            local n=type(saved.sizes)=="table" and saved.sizes[key]
+            if type(saved.allowed)=="table" and saved.allowed[key]==true then
+                allowedMoves[key]=true
+                sizes[key]=size(n,padding)
+            elseif type(n)=="number" then
+                sizes[key]=size(n,padding)
+            end
+        end
+        enabled=saved.enabled==true
+        paint()
+    end
     sprintState.clearExpansion=function()
         enabled=false;prune({});finish()
     end
@@ -7823,6 +7887,25 @@ startup.stage="Initializing gathering"
         autoResourceActive=false;node=nil;clearRoute();paintResource()
         say(reason or "Auto gather stopped.")
     end
+    function sprintState.resourceSnapshot()
+        local ids={}
+        for id,on in pairs(selected) do if on then table.insert(ids,id) end end
+        table.sort(ids)
+        return ids
+    end
+    function sprintState.resourceLoad(ids)
+        if type(ids)~="table" then return end
+        if autoResourceActive then resourceStop("Profile loaded.") end
+        table.clear(selected)
+        for _,id in ipairs(ids) do
+            local k=type(id)=="string" and resources and resources.node(id)
+            if k and (k.skill=="Mining" or k.skill=="Lumbering" or k.skill=="Alchemy") then
+                selected[id]=true;known[id]=k
+            end
+        end
+        if dropdown.Visible then rebuild() end
+        paintResource()
+    end
     local function hasTool(k)
         if not resources.Tools or not resources.Tools[k.skill] then return true end
         if not inventory or type(resources.bestTool)~="function" then return false end
@@ -8539,6 +8622,18 @@ startup.stage="Initializing visuals"
             if not on then drag=nil;folded=false;reset() end
             refresh();place(box.AbsolutePosition)
         end
+        function chatLog.layout()
+            return {x=box.AbsolutePosition.X,y=box.AbsolutePosition.Y,folded=folded}
+        end
+        function chatLog.restoreLayout(layout)
+            if type(layout)~="table" then return end
+            folded=chatLog.enabled and layout.folded==true
+            if not folded then unread=0 end
+            refresh()
+            if type(layout.x)=="number" and type(layout.y)=="number" then
+                place(Vector2.new(layout.x,layout.y))
+            end
+        end
         local function receive(msg)
             if not chatLog.enabled or msg.Status~=Enum.TextChatMessageStatus.Success then return end
             local source,channel=msg.TextSource,msg.TextChannel
@@ -9059,7 +9154,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={chatTheme=chatLog.theme,chatEffect=chatLog.effect,chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={chatLayout=chatLog.layout(),chatTheme=chatLog.theme,chatEffect=chatLog.effect,chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
@@ -9111,6 +9206,7 @@ startup.stage="Initializing visuals"
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
         chatLog.style(profile.chatTheme,profile.chatEffect)
         if type(profile.chatLog)=="boolean" then chatLog.set(profile.chatLog) end
+        chatLog.restoreLayout(profile.chatLayout)
         if type(profile.bossDoorNotifier)=="boolean" then doorWatch.set(profile.bossDoorNotifier) end
         if type(profile.questCompletionMeow)=="boolean" then questMeow.set(profile.questCompletionMeow) end
         paint()
@@ -10508,7 +10604,7 @@ startup.stage="Initializing auto fight"
     connect(button.Activated,start)
     connect(critBtn.Activated,function() fight.autoCrit=not fight.autoCrit;if not fight.autoCrit then releaseCrit(true) end;paint() end)
     connect(skillBtn.Activated,function() fight.autoSkill=not fight.autoSkill;paint() end)
-    connect(anchor.Activated,function() local r=getRoot();if r then fight.manualAnchor=r.Position;fight.anchor=r.Position;say("Retreat point saved for this session.") end end)
+    connect(anchor.Activated,function() local r=getRoot();if r then fight.manualAnchor=r.Position;fight.anchor=r.Position;say("Retreat point set. Save your profile to keep it on this floor.") end end)
     connect(UIS.InputBegan,function(input,processed)
         if input.KeyCode==Enum.KeyCode.F7 then stop("Stopped with F7.");return end
         if fight.enabled and focus and not processed and (input.KeyCode==Enum.KeyCode.W or input.KeyCode==Enum.KeyCode.A or input.KeyCode==Enum.KeyCode.S or input.KeyCode==Enum.KeyCode.D) then stop("Manual movement — farming stopped.") end
@@ -10780,10 +10876,24 @@ startup.stage="Initializing auto fight"
     function sprintState.fightSnapshot()
         local out={};for id in pairs(fight.selected) do table.insert(out,id) end;table.sort(out);return out
     end
-    function sprintState.fightOptions() return {crit=fight.autoCrit==true,skill=fight.autoSkill==true} end
+    function sprintState.fightOptions()
+        local point=fight.manualAnchor
+        return {crit=fight.autoCrit==true,skill=fight.autoSkill==true,
+            retreat=point and {place=tostring(game.PlaceId),x=point.X,y=point.Y,z=point.Z} or nil}
+    end
+    function sprintState.profileDefense()
+        if fight.enabled and fight.saved then return fight.saved end
+        return {parry=autoParry,dodge=autoDodge,ignore=ignorePlayers,clash=autoClash,feint=feintState.enabled}
+    end
     function sprintState.fightApply(v,options)
         fight.autoCrit=type(options)=="table" and options.crit==true;fight.autoSkill=type(options)=="table" and options.skill==true
         stop("Profile loaded — Auto Fight remains off.");table.clear(fight.selected)
+        local point=type(options)=="table" and options.retreat
+        fight.manualAnchor=nil
+        if type(point)=="table" and point.place==tostring(game.PlaceId) and type(point.x)=="number"
+            and type(point.y)=="number" and type(point.z)=="number" then
+            fight.manualAnchor=Vector3.new(point.x,point.y,point.z)
+        end
         if type(v)=="table" then for _,id in ipairs(v) do if type(id)=="string" and type(data[id])=="table" then fight.selected[id]=true end end end
         paint();if drop.Visible then rebuild() end
     end
@@ -10894,7 +11004,10 @@ startup.stage="Loading profiles"
     local function snapshot()
         local kb={}
         for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
-        return {parry=autoParry,dodge=autoDodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=ignorePlayers,ignoreAllies=ignoreAllies,clash=autoClash,leoEscape=sprintState.leo.enabled,mixup=table.clone(sprintState.mix.o),gather=autoGather,tame=aurora.tame,feint=feintState.enabled,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
+        local defense=sprintState.profileDefense()
+        return {expansion=sprintState.expansionSnapshot(),skillTravel=sprintState.skillSnapshot(),
+            route=sprintState.routeSnapshot(),resources=sprintState.resourceSnapshot(),
+            parry=defense.parry,dodge=defense.dodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=defense.ignore,ignoreAllies=ignoreAllies,clash=defense.clash,leoEscape=sprintState.leo.enabled,mixup=table.clone(sprintState.mix.o),gather=autoGather,tame=aurora.tame,feint=defense.feint,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
     end
     local function apply(profile)
         if type(profile)~="table" then return false end
@@ -10912,6 +11025,10 @@ startup.stage="Loading profiles"
             end
         end
         movementState.apply(profile.movement)
+        sprintState.resourceLoad(profile.resources)
+        sprintState.routeLoad(profile.route)
+        sprintState.skillLoad(profile.skillTravel)
+        sprintState.expansionLoad(profile.expansion)
         discoverCallbacks()
         setDefense("parry",profile.parry==true and not (binds.parry.key and binds.parry.mode=="Hold"))
         setDefense("dodge",profile.dodge==true and not (binds.dodge.key and binds.dodge.mode=="Hold"))
@@ -10937,7 +11054,13 @@ startup.stage="Loading profiles"
     end
     connect(save.Activated,function()
         local n=validName();if not n then return end
-        store.profiles[n]=snapshot();local ok,why=persist();status(ok and ("Saved "..n.." · "..why) or ("Save failed: "..why))
+        local previous=store.profiles[n]
+        local captured,result=pcall(snapshot)
+        if not captured then status("Snapshot failed: "..tostring(result));return end
+        store.profiles[n]=result
+        local ok,why=persist()
+        if not ok then store.profiles[n]=previous end
+        status(ok and ("Saved "..n.." · "..why) or ("Save failed: "..why))
         if open then refreshProfiles() end
     end)
     connect(load.Activated,function()
@@ -10973,10 +11096,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.47] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.48] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.47 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.48 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10997,7 +11120,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.47] Starting...")
+print("[Rin Hub V7.48] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
