@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.40 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.41 | Combat and Gathering | authorized testing use only
+-- V7.41: Extend player hitbox padding to 12 studs per side.
 -- V7.40: Queryable player bounds, outlines and separate ally filter.
 -- V7.39: Experimental player hitbox expander.
 -- V7.38: Blue hallway path with selectable entrance or door.
@@ -185,7 +186,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.40",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.41",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3150,6 +3151,7 @@ end
     local skipAllies=true
     local status=label(page,"",10,1416,470,22,12,false,COLORS.dim)
     local enabled,padding,elapsed=false,2,0
+    local maxPadding=12
     local changed={}
     -- M1 and melee skill prediction query parts under character models.
     -- Use a local query volume instead of resizing a replicated physics root.
@@ -3217,7 +3219,7 @@ end
     local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
     local drag,scroll
     local function paint()
-        local fraction=(padding-.5)/5.5
+        local fraction=(padding-.5)/(maxPadding-.5)
         value.Text=tostring(padding).." studs"
         fill.Size=UDim2.fromScale(fraction,1)
         knob.Position=UDim2.fromScale(fraction,.5)
@@ -3227,7 +3229,7 @@ end
     end
     local function update(x)
         local t=math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
-        local nextValue=.5+math.round(t*11)/2
+        local nextValue=.5+math.round(t*(maxPadding*2-1))/2
         if padding~=nextValue then padding=nextValue;paint() end
     end
     local function finish()
@@ -10319,10 +10321,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.40] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.41] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.40 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.41 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10343,7 +10345,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.40] Starting...")
+print("[Rin Hub V7.41] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
