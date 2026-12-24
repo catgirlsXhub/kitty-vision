@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.42 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.43 | Combat and Gathering | authorized testing use only
+-- V7.43: Per-move player hitbox settings.
 -- V7.42: Independent player hitbox outline switch.
 -- V7.41: Extend player hitbox padding to 12 studs per side.
 -- V7.40: Queryable player bounds, outlines and separate ally filter.
@@ -187,7 +188,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.42",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.43",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -3148,17 +3149,54 @@ end
     local page=pages.Experimental
     heading(page,"PLAYER HITBOXES",4,1180,476)
     local toggle=switch(page,"Hitbox Expander",4,1215,480,"M1 + melee skill queries · server decides hits",58)
-    local allies=switch(page,"Skip Allies",4,1350,480,"Friends, party, guild and team · duel opponent stays eligible",58)
-    local outlineBtn=switch(page,"Show Hitbox Outline",4,1418,480,"Show the border around expanded player hitboxes",58)
+    local allies=switch(page,"Skip Allies",4,1283,480,"Friends, party, guild and team · duel opponent stays eligible",58)
+    local outlineBtn=switch(page,"Show Hitbox Outline",4,1351,480,"Show the border around expanded player hitboxes",58)
     local showOutline=true
     local skipAllies=true
-    local status=label(page,"",10,1484,470,22,12,false,COLORS.dim)
+    local status=label(page,"",10,1416,470,22,12,false,COLORS.dim)
     local enabled,padding,elapsed=false,2,0
     local maxPadding=12
+    local specific=false
+    local selected="M1"
+    local sizes,allowedMoves={},{}
+    local active,expires=nil,0
+    local names,keys={},{}
+    local function add(key,title)
+        if not names[key] then
+            names[key]=title
+            table.insert(keys,key)
+        end
+    end
+    add("M1","M1 · Basic combo")
+    add("Charged","Critical · Charged attack")
+    add("RunSlash","Running slash")
+    add("ShieldBash","Shield bash")
+    local skills={}
+    for id,d in pairs(skillData or {}) do
+        if type(id)=="string" and type(d)=="table" and type(d.name)=="string" and d.id then
+            table.insert(skills,{key="skill:"..tostring(d.id),title=d.name})
+        end
+    end
+    table.sort(skills,function(a,b) return a.title<b.title end)
+    for _,d in ipairs(skills) do add(d.key,d.title) end
+    local modeBtn=switch(page,"Selected Moves Only",4,1486,480,"Off applies one size to all moves",58)
+    local picker=smallButton(page,"",4,1554,480,40,true)
+    local useBtn=switch(page,"Expand This Move",4,1604,480,"Enable each move you want to include",56)
+    local list=new("ScrollingFrame",page,{Position=UDim2.fromOffset(4,1600),Size=UDim2.fromOffset(480,196),BackgroundColor3=COLORS.row,BorderSizePixel=0,Visible=false,ScrollBarThickness=5,CanvasSize=UDim2.fromOffset(0,#keys*38+6)})
+    round(list,9)
+    local rows={}
+    local function resetMove()
+        active=nil;expires=0
+    end
+    local function currentPadding()
+        if not specific then return padding end
+        if active and os.clock()<expires and allowedMoves[active] then return sizes[active] or padding end
+        return nil
+    end
     local changed={}
     -- M1 and melee skill prediction query parts under character models.
     -- Use a local query volume instead of resizing a replicated physics root.
-    local function bounds(root,character)
+    local function bounds(root,character,amount)
         local part=changed[root]
         if not part or part.Parent~=character or not part:FindFirstChild("BoundsWeld") then
             if part then part:Destroy() end
@@ -3172,7 +3210,7 @@ end
                 LineThickness=.025,Color3=COLORS.accentStroke,SurfaceTransparency=1})
             changed[root]=part
         end
-        local size=root.Size+Vector3.new(2*padding,0,2*padding)
+        local size=root.Size+Vector3.new(2*amount,0,2*amount)
         if part.Size~=size then part.Size=size end
         if part.Parent~=character then part.Parent=character end
         return part
@@ -3186,7 +3224,8 @@ end
         end
     end
     local function sync()
-        local here=enabled and getRoot()
+        local amount=currentPadding()
+        local here=enabled and amount and getRoot()
         local keep,count={},0
         if here then
             local duel=tonumber(player:GetAttribute("DuelWith"))
@@ -3204,7 +3243,7 @@ end
                         allowed=not sameTeam and not isAlly(other)
                     end
                     if allowed and h and h.Health>0 then
-                        local part=bounds(root,character)
+                        local part=bounds(root,character,amount)
                         keep[root]=true
                         if part.CanQuery then count=count+1 end
                     end
@@ -3212,18 +3251,37 @@ end
             end
         end
         prune(keep)
+        if enabled and specific then
+            status.Text=amount and (names[active].." · "..amount.." studs · "..count.." targets") or "Waiting for an enabled move"
+            return
+        end
         status.Text=enabled and ("Local hitboxes · "..count.." within 60 studs") or "Off · server hit checks still apply"
     end
-    local value=label(page,"",10,1282,460,20,12,true,COLORS.white,Enum.TextXAlignment.Right)
-    label(page,"Horizontal padding per side",10,1282,300,20,12,true,COLORS.dim)
-    local rail=new("TextButton",page,{Position=UDim2.fromOffset(6,1305),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+    heading(page,"MOVE SETTINGS",4,1450,476)
+    local value=label(page,"",10,1670,460,20,12,true,COLORS.white,Enum.TextXAlignment.Right)
+    local title=label(page,"Horizontal padding per side",10,1670,300,20,12,true,COLORS.dim)
+    local rail=new("TextButton",page,{Position=UDim2.fromOffset(6,1693),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
     local base=line(rail,8,13,454,6);round(base,3)
     local fill=line(base,0,0,1,6);round(fill,3);fill.BackgroundColor3=COLORS.accentStroke
     local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
     local drag,scroll
     local function paint()
-        local fraction=(padding-.5)/(maxPadding-.5)
-        value.Text=tostring(padding).." studs"
+        local amount=specific and (sizes[selected] or padding) or padding
+        local fraction=(amount-.5)/(maxPadding-.5)
+        local open=specific and list.Visible
+        page.CanvasSize=UDim2.fromOffset(0,open and 1820 or specific and 1750 or 1640)
+        picker.Visible=specific
+        picker.Text=names[selected]
+        useBtn.Visible=specific and not open
+        title.Visible=not open;value.Visible=not open;rail.Visible=not open
+        local y=specific and 1670 or 1556
+        title.Position=UDim2.fromOffset(10,y)
+        value.Position=UDim2.fromOffset(10,y)
+        rail.Position=UDim2.fromOffset(6,y+23)
+        title.Text=specific and "Move padding per side" or "All moves · padding per side"
+        paintSwitch(modeBtn,specific)
+        paintSwitch(useBtn,allowedMoves[selected]==true)
+        value.Text=tostring(amount).." studs"
         fill.Size=UDim2.fromScale(fraction,1)
         knob.Position=UDim2.fromScale(fraction,.5)
         paintSwitch(toggle,enabled)
@@ -3234,11 +3292,88 @@ end
     local function update(x)
         local t=math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
         local nextValue=.5+math.round(t*(maxPadding*2-1))/2
-        if padding~=nextValue then padding=nextValue;paint() end
+        if specific then
+            if sizes[selected]==nextValue then return end
+            sizes[selected]=nextValue
+        else
+            if padding==nextValue then return end
+            padding=nextValue
+        end
+        paint()
     end
     local function finish()
         if drag then drag=nil;page.ScrollingEnabled=scroll end
     end
+    -- Only the local character's replicated actions select a move.
+    local function stopMove()
+        resetMove()
+        if enabled and specific then sync() end
+    end
+    connect(player.CharacterRemoving,stopMove)
+    connect(event.OnClientEvent,function(kind,model,mode,id,weapon)
+        if not enabled or not specific or not model or model~=player.Character then return end
+        local key,move
+        if kind=="Action" then
+            if mode=="Skill" then
+                key="skill:"..tostring(id)
+                move=skillData and skillData[id]
+            elseif mode=="Combo" or mode=="Move" then
+                if mode=="Combo" then key="M1"
+                elseif id=="ChargedAlt" then key="Charged"
+                else key=id end
+                local ok,defs=pcall(function()
+                    local typ=weapon or player:GetAttribute("WeaponType")
+                    local item=player:GetAttribute("WeaponId")
+                    if mode=="Combo" then return cfg.comboFor(typ,item,cfg.hasteOf(player),cfg.shieldOf(player)) end
+                    return cfg.movesFor(typ,item,false,cfg.shieldOf(player))
+                end)
+                if ok and defs then move=defs[id] end
+            end
+        elseif kind=="SkillMotion" or kind=="SkillChain" or kind=="SkillFinish" then
+            key="skill:"..tostring(mode)
+            move=skillData and skillData[mode]
+            local follow=move and move.followUp
+            if follow and kind=="SkillChain" then
+                local chain=follow.chain or follow.volley
+                move=chain and chain.steps and chain.steps[id] or move
+            elseif follow and kind=="SkillFinish" then move=follow.finish or move end
+        elseif kind=="Feint" or kind=="Cancel" or kind=="Stagger" or kind=="Break" or kind=="Shatter" then
+            stopMove();return
+        else return end
+        if not key or not allowedMoves[key] then stopMove();return end
+        move=move or {}
+        local duration=tonumber(move.motion) or .55
+        for _,hit in ipairs(move.hits or {}) do duration=math.max(duration,tonumber(hit.at) or 0) end
+        active=key
+        expires=os.clock()+math.clamp((tonumber(move.windup) or .2)+duration+.1,.2,10)
+        sync()
+    end)
+    for index,key in ipairs(keys) do
+        local row=smallButton(list,names[key],5,4+(index-1)*38,462,34)
+        rows[key]=row
+        connect(row.Activated,function()
+            selected=key;list.Visible=false;paint()
+        end)
+    end
+    connect(modeBtn.Activated,function()
+        finish();specific=not specific;list.Visible=false;resetMove();paint()
+    end)
+    connect(picker.Activated,function()
+        finish();list.Visible=not list.Visible
+        if list.Visible then
+            for key,row in pairs(rows) do
+                row.Text=names[key]..(allowedMoves[key] and ("   ·   "..sizes[key].." studs") or "   ·   Off")
+                row.BackgroundColor3=key==selected and COLORS.active or COLORS.surface
+            end
+        end
+        paint()
+    end)
+    connect(useBtn.Activated,function()
+        sizes[selected]=sizes[selected] or padding
+        allowedMoves[selected]=not allowedMoves[selected]
+        if active==selected then resetMove() end
+        paint()
+    end)
     connect(rail.InputBegan,function(i)
         if not drag and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch) then
             drag=i;scroll=page.ScrollingEnabled;page.ScrollingEnabled=false;update(i.Position.X)
@@ -3258,9 +3393,13 @@ end
         end
     end)
     connect(allies.Activated,function() skipAllies=not skipAllies;paint() end)
-    connect(toggle.Activated,function() enabled=not enabled;paint() end)
+    connect(toggle.Activated,function() enabled=not enabled;resetMove();paint() end)
     connect(Run.Heartbeat,function(dt)
         if not enabled or unloaded then return end
+        if specific then
+            if not active then return end
+            if os.clock()>=expires then stopMove();return end
+        end
         elapsed=elapsed+dt
         if elapsed>=.1 then elapsed=0;sync() end
     end)
@@ -10333,10 +10472,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.42] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.43] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.42 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.43 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10357,7 +10496,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.42] Starting...")
+print("[Rin Hub V7.43] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
