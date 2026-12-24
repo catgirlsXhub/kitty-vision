@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.45 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.46 | Combat and Gathering | authorized testing use only
+-- V7.46: Resync NPC follow-ups and track late melee turns.
 -- V7.45: Draggable public chat log under Visuals.
 -- V7.44: Skill travel, boss door alerts and 10-stud hitbox limit.
 -- V7.43: Per-move player hitbox settings.
@@ -190,7 +191,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.45",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.46",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2469,7 +2470,7 @@ function feintState.read(now)
         return {busy=true,fn=move.feint~=false and cd.skill<=now and feintState.heavy or nil,hit=at,kind="skill"}
     end
     if mode=="basic" and now<ends then
-        return {busy=true,fn=now<m1close and cd.m1<=now and feintState.m1 or nil,hit=m1close+(tonumber(cfg.TimingTolerance) or 0)/2,kind="m1"}
+        return {busy=true,ends=ends,fn=now<m1close and cd.m1<=now and feintState.m1 or nil,hit=m1close+(tonumber(cfg.TimingTolerance) or 0)/2,kind="m1"}
     end
     if mode=="skill" and now<ends then return {busy=true} end
     if mode=="feint" and now<ends then return {recovery=ends} end
@@ -4015,6 +4016,41 @@ function sprintState.sproutProjection(e,root)
     end
     return best and root.Position-Vector3.new(0,best,0) or nil
 end
+-- Track changes in the replicated heading, independently of the delayed visual rig.
+-- Positive yaw rotates local forward (-Z) towards -X.
+function sprintState.sampleMeleeTurn(e,now)
+    local track=e.meleeTrack
+    if not track or track.frame==now then return end
+    track.frame=now
+    local pose=flatPose(rawPose(e.handle))
+    if not pose then track.look=nil;track.rate=nil;return end
+    local look=pose.LookVector
+    if track.look then
+        local prev=track.look
+        local angle=math.atan2(prev.Z*look.X-prev.X*look.Z,prev:Dot(look))
+        local dt=now-track.sample
+        if math.abs(angle)<.001 then
+            if dt>.12 then track.rate=nil;track.sample=now end
+            return
+        end
+        track.rate=nil
+        if dt>=.004 and dt<=.16 and math.abs(angle)<math.rad(115) then
+            track.rate=math.clamp(angle/dt,-12,12)
+        end
+    end
+    track.sample=now;track.look=look
+end
+function sprintState.turnPose(e,origin,root,now)
+    local t=e.meleeTrack
+    local left=e.impact-now
+    if not t or not t.rate or now-t.sample>.09 or left<0 or left>.22 then return end
+    local q=origin:PointToObjectSpace(root.Position)
+    local angle=math.atan2(-q.X,-q.Z)
+    if t.rate*angle<=0 or math.abs(angle)>math.rad(115) then return end
+    local arc=math.min(math.abs(angle),math.abs(t.rate)*math.min(.10,left),math.rad(45))
+    if arc<.01 then return end
+    return origin*CFrame.Angles(0,t.rate>0 and arc or -arc,0)
+end
 local function threatened(e,root,action)
     if e.pattern then return e.inPath==true and not e.cancelled end
     if e.other then return sprintState.mix.range(e,root) end
@@ -4053,8 +4089,15 @@ local function threatened(e,root,action)
         -- The visible box is an estimate. Give forward melee strikes a small
         -- detection-only cushion for movement/replication and root-size error.
         -- Gate toward the actual strike direction; Illfang's tail sweep is rear-facing.
-        local q=origin:PointToObjectSpace(root.Position)
         local rear=sprintState.rearStrike(e)
+        if e.meleeTrack and not rear and action=="parry" then
+            local turned=sprintState.turnPose(e,origin,root,os.clock())
+            if turned then
+                cf=turned*origin:ToObjectSpace(cf)
+                origin=turned
+            end
+        end
+        local q=origin:PointToObjectSpace(root.Position)
         local along=rear and q.Z or -q.Z
         local indolentSwat=e.bossData and e.bossData.id=="TheIndolentTreent" and e.name=="Swat"
         local fighting=sprintState.fightActive and sprintState.fightActive()
@@ -4271,21 +4314,21 @@ function feintState.releaseVerifiedGuard()
 end
 function feintState.rapidSent(e,now,at,native)
     feintState.rapidTap=nil
-    if not (e.tempestFrenzy or ((e.other or e.encounter) and (e.swingCount or 1)>1)) or native.block~=false or native.parryStarted==nil then return end
+    if not (e.tempestFrenzy or ((e.other or e.encounter or e.meleeTrack) and (e.swingCount or 1)>1)) or native.block~=false or native.parryStarted==nil then return end
     feintState.rapidTap={entry=e,character=player.Character,at=now,impact=at,handle=e.handle,previousStarted=native.parryStarted}
 end
 function feintState.rapidConfirmed(attacker,best,now)
     local r=feintState.rapidTap
     if not r or r.character~=player.Character or r.confirmed then return end
     if (mobState.handleOf(r.handle) or r.handle)~=attacker then return end
-    if best and best~=r.entry then return end
+    if (best or r.entry.meleeTrack) and best~=r.entry then return end
     if now<r.at or math.abs(now-r.impact)>.17 then return end
     r.confirmed=true
 end
 function feintState.releaseRapidTap(now,native)
     local r=feintState.rapidTap
     if not r then return false end
-    if r.character~=player.Character or (not r.entry.other and not r.entry.encounter and player:GetAttribute("BossFight")~="NeriusTheEvilTreant") or now>r.impact+.35 or r.entry.cancelled then
+    if r.character~=player.Character or (not r.entry.other and not r.entry.encounter and not r.entry.meleeTrack and player:GetAttribute("BossFight")~="NeriusTheEvilTreant") or now>r.impact+.35 or r.entry.cancelled then
         feintState.rapidTap=nil;return false
     end
     if sprintState.mix.guard or not r.confirmed or activeKeys[parryKey] or UIS:IsKeyDown(parryKey) then return false end
@@ -4420,7 +4463,15 @@ local function effectiveAction(e,away,root)
                 if now>=e.impact-dodgeLead-math.max(.14,frameTime*2)-cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) then return "dodge" end
             end
         end
-        -- Only the Auto Fight coordinator opts into this ordinary dodge fallback.
+        -- An actual hit can leave parry on cooldown through the next swing.
+        -- Only fall back if the user has also enabled dodging.
+        if e.followUp and autoParry and autoDodge and not away and not e.need and not e.attack.noAutoDodge
+            and sprintState.combatFocus() then
+            local now=os.clock()
+            local native=feintState.defense(now)
+            if feintState.readyAt("parry",native)>e.impact and feintState.readyAt("dodge",native)<=e.impact then return "dodge" end
+        end
+        -- Auto Fight also supports an ordinary dodge fallback.
         -- Never dodge a deathblow, a required-capacity hit, or a no-dodge attack.
         if sprintState.fightActive and sprintState.fightActive() and sprintState.combatFocus() and autoDodge
             and not away and not e.need and not e.neriusLunge and not (e.attack and e.attack.noAutoDodge) then
@@ -4461,6 +4512,41 @@ local function queue(e)
     if not canQueue(e) then return end
     if #pending>=64 then table.remove(pending,1) end
     table.insert(pending,e)
+end
+-- Keep one timeline per melee tell. Only unanswered, later swings can be
+-- rescheduled; never recreate a cancelled sequence or consume the next swing.
+function feintState.meleeFeedback(info,now,result)
+    local seq=info and info.melee
+    if not seq or #seq<2 or seq.character~=player.Character then return end
+    local gap=seq[1].swingInterval
+    if seq.last and now-seq.last<math.min(.075,gap*.5) then return nil,true end
+    local early=math.min(.085,gap*.32)
+    local late=math.min(.20,gap*.64)
+    for i,e in ipairs(seq) do
+        local drift=now-e.impact
+        if not e.responded and not e.cancelled and drift>=-early and drift<=late then
+            seq.last=now
+            if result=="hit" or result=="blocked" or result=="parried" then
+                -- An input rejected during recovery must not impose a synthetic
+                -- cooldown on the next hit. Keep any real native cooldown.
+                local a=e.attempt
+                if result=="hit" and a and a.action=="parry" and lastParry==a.at then
+                    local n=feintState.defense(now)
+                    if n.parryAt and n.parryAt<=now and not n.block and not n.parrying then lastParry=a.old end
+                end
+                local shift=math.clamp(drift,-.075,.075)
+                for j=i+1,#seq do
+                    local nextHit=seq[j]
+                    if not nextHit.responded and not nextHit.cancelled and not nextHit.attempt and not nextHit.dispatched then
+                        nextHit.impact=e.impact+shift+(j-i)*gap
+                        nextHit.followUp=true
+                        if not table.find(pending,nextHit) and canQueue(nextHit) then queue(nextHit) end
+                    end
+                end
+            end
+            return e,true
+        end
+    end
 end
 ;(function(m)
     local o=m.o
@@ -6415,8 +6501,16 @@ connect(event.OnClientEvent,function(kind,...)
         local count=not charge and math.clamp(math.floor(tonumber(a.hits) or 1),1,20) or 1
         local interval=positive(a.interval)
         if not interval then count=1 end
+        local track=not charge and {} or nil
+        local seq={character=player.Character}
+        if count>1 then
+            lastTell[key].melee=seq
+            lastTell[key].expires=firstImpact+(count-1)*interval+.4
+        end
         for swing=1,count do
-            queue({handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,swingCount=count,swingInterval=interval,sequenceStart=firstImpact,natoAttack=nato,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil})
+            local entry={meleeTrack=track,handle=handle,attack=a,action=action,need=need,deathblowBoss=isBoss==true,tell=tell,impact=firstImpact+(swing-1)*(interval or 0),name=id,charge=charge,duration=duration,swing=swing,swingCount=count,swingInterval=interval,sequenceStart=firstImpact,natoAttack=nato,mobData=mob,bossData=(isBoss or (mob and mob.id=="TheIndolentTreent")) and mob or nil}
+            seq[swing]=entry
+            queue(entry)
         end
     elseif kind=="NPCThrow" then
         -- Verified native MobClient -> ThrownRing.play payload.
@@ -6610,6 +6704,8 @@ connect(event.OnClientEvent,function(kind,...)
                 local receivedAt=os.clock()
                 local sequenceActive=false
                 sprintState.encounter.feedback(attacker,receivedAt)
+                local matched,handled=feintState.meleeFeedback(lastTell[attacker],receivedAt,hit.result)
+                if handled then best=matched;delta=0 end
                 for _,e in ipairs(pending) do
                     if e.handle and (mobState.handleOf(e.handle) or e.handle)==attacker and e.swingCount and e.swingCount>1 then
                         sequenceActive=true;break
@@ -6691,6 +6787,7 @@ connect(Run.Heartbeat,function(dt)
     local root=getRoot()
     sprintState.mix.tick(now,root)
     local function lockCharge(e)
+        if e.meleeTrack and e.handle.Parent then sprintState.sampleMeleeTurn(e,now);return end
         if e.pattern then sprintState.encounter.update(e,root,now);return end
         if e.special=="whirl" then sprintState.sampleWhirl(e,now);return end
         if e.lobFlight and not e.lobOrigin and now>=e.launchAt and e.handle and e.handle.Parent then
@@ -6758,7 +6855,9 @@ connect(Run.Heartbeat,function(dt)
                 end
                 if accepted==false then
                     if sprintState.mix.guard and sprintState.mix.guard.entry==e then sprintState.mix.release() end
-                    if a.action=="parry" then lastParry=a.old else lastDodge=a.old end
+                    if a.action=="parry" then
+                        if lastParry==a.at then lastParry=a.old end
+                    elseif lastDodge==a.at then lastDodge=a.old end
                     e.attempt=nil
                     if e.special=="whirl" then
                         -- One retry for this crossing only, if the game rejected the tap.
@@ -6814,6 +6913,10 @@ connect(Run.Heartbeat,function(dt)
                 end
                 local cooldown=action=="parry" and cfg.Block.parryCooldown or cfg.Dodge.cooldown
                 local last=action=="parry" and lastParry or lastDodge
+                if e.meleeTrack and e.swingCount>1 and e.swingInterval and action=="parry" then
+                    -- Don't spend a later tap before the preceding hit.
+                    lead=math.min(lead,math.max(.035,e.swingInterval-.025))
+                end
                 local inDanger=at and threatened(e,root,action) and (fighting or action~="parry" or facingForParry(e,root))
                 local nearFeint=false
                 if fighting and at and e.handle and not e.center and not e.other then
@@ -6822,6 +6925,7 @@ connect(Run.Heartbeat,function(dt)
                 end
                 local readyAt=feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
+                if e.meleeTrack and action=="parry" and native.block then canRespond=false end
                 if e.other and now>=at-lead then
                     e.skip=not inDanger and "outside attack hitbox" or now<readyAt and "cooldown"
                         or native.block and "already blocking" or "input unavailable"
@@ -6832,11 +6936,16 @@ connect(Run.Heartbeat,function(dt)
                 if not defendSwing and (inDanger or nearFeint) and own and own.fn and not feintState.enabled and e.mixFeint==nil then
                     e.mixFeint=((e.other and sprintState.mix.active()) or (not e.other and sprintState.mix.o.pve)) and sprintState.mix.roll(sprintState.mix.o.feintChance)
                 end
-                if (defendSwing or feintState.enabled or e.mixFeint) and (inDanger or nearFeint) and own and own.fn and own.hit and (defendSwing or fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
+                -- A basic can land first but still leave us in recovery at impact.
+                -- Only spend a feint if enabled and there's time for the next frame.
+                local mobRecovery=e.meleeTrack and inDanger and action=="parry" and feintState.enabled
+                    and own and own.kind=="m1" and own.ends and own.ends>at-lead
+                    and readyAt<=at and at-now>math.max(.025,frameTime*1.5)
+                if (defendSwing or feintState.enabled or e.mixFeint) and (inDanger or nearFeint) and own and own.fn and own.hit and (defendSwing or mobRecovery or fighting or nerius or own.hit>=at-.015) and now>=readyAt-math.max(0,at-now-lead) then
                     local recovery=action=="dodge" and cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) or 0
                     local extra=math.max(defendSwing and .075 or fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
-                    local early=(defendSwing or nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
-                    if (not defendSwing or (now<at-.025 and readyAt<=at)) and (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
+                    local early=(defendSwing or mobRecovery or nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
+                    if (not e.meleeTrack or at-now>math.max(.025,frameTime*1.5)) and (not defendSwing or (now<at-.025 and readyAt<=at)) and (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
                 end
                 if canRespond and now>=at-lead and now<=at+.015 then
                     if not chosen or at<chosenAt then chosen=e;chosenAt=at;chosenAction=action end
@@ -6853,7 +6962,7 @@ connect(Run.Heartbeat,function(dt)
         -- Re-read the original combat state next heartbeat before defending.
         return
     end
-    if not chosen or now-lastAction<(chosen.other and .055 or chosen.retryAfter and .065 or (fighting and .075 or .12)) or not threatened(chosen,root,chosenAction) then return end
+    if not chosen or now-lastAction<((chosen.other or chosen.followUp) and .055 or chosen.retryAfter and .065 or (fighting and .075 or .12)) or not threatened(chosen,root,chosenAction) then return end
     -- Native block can queue during basic/skill recovery. Never block that
     -- request solely because the high-level feint state reports busy.
     if own and chosenAction=="dodge" and (own.busy or (own.recovery and now<own.recovery)) then return end
@@ -10772,10 +10881,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.45] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.46] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.45 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.46 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10796,7 +10905,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.45] Starting...")
+print("[Rin Hub V7.46] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
