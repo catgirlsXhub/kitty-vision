@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.41 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.42 | Combat and Gathering | authorized testing use only
+-- V7.42: Independent player hitbox outline switch.
 -- V7.41: Extend player hitbox padding to 12 studs per side.
 -- V7.40: Queryable player bounds, outlines and separate ally filter.
 -- V7.39: Experimental player hitbox expander.
@@ -186,7 +187,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.41",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.42",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -660,7 +661,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,1460)
+    experimental.CanvasSize=UDim2.fromOffset(0,1528)
     ;(function()
         local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
             [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
@@ -3148,8 +3149,10 @@ end
     heading(page,"PLAYER HITBOXES",4,1180,476)
     local toggle=switch(page,"Hitbox Expander",4,1215,480,"M1 + melee skill queries · server decides hits",58)
     local allies=switch(page,"Skip Allies",4,1350,480,"Friends, party, guild and team · duel opponent stays eligible",58)
+    local outlineBtn=switch(page,"Show Hitbox Outline",4,1418,480,"Show the border around expanded player hitboxes",58)
+    local showOutline=true
     local skipAllies=true
-    local status=label(page,"",10,1416,470,22,12,false,COLORS.dim)
+    local status=label(page,"",10,1484,470,22,12,false,COLORS.dim)
     local enabled,padding,elapsed=false,2,0
     local maxPadding=12
     local changed={}
@@ -3165,7 +3168,7 @@ end
             part.CanTouch=false
             part.CanQuery=true
             new("WeldConstraint",part,{Name="BoundsWeld",Part0=root,Part1=part})
-            new("SelectionBox",part,{Name="LocalOutline",Adornee=part,
+            new("SelectionBox",part,{Name="LocalOutline",Adornee=part,Visible=showOutline,
                 LineThickness=.025,Color3=COLORS.accentStroke,SurfaceTransparency=1})
             changed[root]=part
         end
@@ -3225,6 +3228,7 @@ end
         knob.Position=UDim2.fromScale(fraction,.5)
         paintSwitch(toggle,enabled)
         paintSwitch(allies,skipAllies)
+        paintSwitch(outlineBtn,showOutline)
         sync()
     end
     local function update(x)
@@ -3245,6 +3249,14 @@ end
     end)
     connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
     connect(UIS.WindowFocusReleased,finish)
+    connect(outlineBtn.Activated,function()
+        showOutline=not showOutline
+        paintSwitch(outlineBtn,showOutline)
+        for _,part in pairs(changed) do
+            local outline=part:FindFirstChild("LocalOutline")
+            if outline then outline.Visible=showOutline end
+        end
+    end)
     connect(allies.Activated,function() skipAllies=not skipAllies;paint() end)
     connect(toggle.Activated,function() enabled=not enabled;paint() end)
     connect(Run.Heartbeat,function(dt)
@@ -10321,10 +10333,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.41] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.42] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.41 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.42 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10345,7 +10357,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.41] Starting...")
+print("[Rin Hub V7.42] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
