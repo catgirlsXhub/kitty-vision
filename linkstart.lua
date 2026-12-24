@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.38 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.39 | Combat and Gathering | authorized testing use only
+-- V7.39: Experimental player hitbox expander.
 -- V7.38: Blue hallway path with selectable entrance or door.
 -- V7.37: Single straight line to the current destination.
 -- V7.36: Mounted Floor 2 guidance and travel.
@@ -183,7 +184,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.38",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.39",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -657,7 +658,7 @@ sprintState.button=switch(combat,"Auto sprint",260,340,224)
     local PathfindingService=game:GetService("PathfindingService")
     local experimental=pages.Experimental
     label(experimental,"Experimental",0,0,480,28,19,true)
-    experimental.CanvasSize=UDim2.fromOffset(0,1178)
+    experimental.CanvasSize=UDim2.fromOffset(0,1385)
     ;(function()
         local floors={[126607615038559]=1,[79696697291467]=2,[95274786237968]=3,
             [79592993776638]=4,[111863299469979]=35,[74081841333631]=55}
@@ -2092,6 +2093,7 @@ local function unload(destroying)
     if unloaded then return end
     if sprintState.fightStop then pcall(sprintState.fightStop,"Unloaded") end
     unloaded=true; autoParry=false;autoDodge=false;showHitboxes=false;clearPreviews()
+    if sprintState.clearExpansion then sprintState.clearExpansion() end
     if espCleanup then pcall(espCleanup) end
     if resourceStop then pcall(resourceStop,"Unloaded") end
     if travelCleanup then pcall(travelCleanup) end
@@ -3138,6 +3140,103 @@ local function getRoot()
     if not h or h.Health<=0 then return nil end
     return c:FindFirstChild("HumanoidRootPart")
 end
+-- Experimental client-side player hitboxes. Never write to the local character.
+;(function()
+    local page=pages.Experimental
+    heading(page,"PLAYER HITBOXES",4,1180,476)
+    local toggle=switch(page,"Hitbox Expander",4,1215,480,"Nearby opponents only · client-side · skips allies",58)
+    local status=label(page,"",10,1342,470,22,12,false,COLORS.dim)
+    local enabled,padding,elapsed=false,2,0
+    local changed={}
+    local function restore(part,record)
+        if part.Size==record.applied then part.Size=record.original end
+        if not part.CanCollide then part.CanCollide=record.collision end
+    end
+    local function prune(keep)
+        for part,record in pairs(changed) do
+            if not keep[part] then
+                pcall(restore,part,record)
+                changed[part]=nil
+            end
+        end
+    end
+    local function sync()
+        local here=enabled and getRoot()
+        local keep,count={},0
+        if here then
+            local duel=tonumber(player:GetAttribute("DuelWith"))
+            for _,other in ipairs(Players:GetPlayers()) do
+                local character=other.Character
+                local root=character and character:FindFirstChild("HumanoidRootPart")
+                if other~=player and root and root:IsA("BasePart") and root:IsDescendantOf(workspace)
+                    and (here.Position-root.Position).Magnitude<=60 then
+                    local h=character:FindFirstChildOfClass("Humanoid")
+                    local allowed=duel and duel==other.UserId or (not duel and not isAlly(other)
+                        and (not player.Team or player.Neutral or other.Neutral or player.Team~=other.Team))
+                    if allowed and h and h.Health>0 then
+                        local record=changed[root]
+                        if not record then
+                            record={original=root.Size,collision=root.CanCollide}
+                            changed[root]=record
+                        elseif root.Size~=record.applied then
+                            record.original=root.Size
+                        end
+                        record.applied=record.original+Vector3.new(2*padding,0,2*padding)
+                        if root.CanCollide then root.CanCollide=false end
+                        if root.Size~=record.applied then root.Size=record.applied end
+                        keep[root]=true
+                        count=count+1
+                    end
+                end
+            end
+        end
+        prune(keep)
+        status.Text=enabled and ("Expanded players · "..count.." within 60 studs") or "Off · server hit checks still apply"
+    end
+    local value=label(page,"",10,1282,460,20,12,true,COLORS.white,Enum.TextXAlignment.Right)
+    label(page,"Extra reach per side",10,1282,300,20,12,true,COLORS.dim)
+    local rail=new("TextButton",page,{Position=UDim2.fromOffset(6,1305),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+    local base=line(rail,8,13,454,6);round(base,3)
+    local fill=line(base,0,0,1,6);round(fill,3);fill.BackgroundColor3=COLORS.accentStroke
+    local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
+    local drag,scroll
+    local function paint()
+        local fraction=(padding-.5)/5.5
+        value.Text=tostring(padding).." studs"
+        fill.Size=UDim2.fromScale(fraction,1)
+        knob.Position=UDim2.fromScale(fraction,.5)
+        paintSwitch(toggle,enabled)
+        sync()
+    end
+    local function update(x)
+        local t=math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
+        local nextValue=.5+math.round(t*11)/2
+        if padding~=nextValue then padding=nextValue;paint() end
+    end
+    local function finish()
+        if drag then drag=nil;page.ScrollingEnabled=scroll end
+    end
+    connect(rail.InputBegan,function(i)
+        if not drag and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch) then
+            drag=i;scroll=page.ScrollingEnabled;page.ScrollingEnabled=false;update(i.Position.X)
+        end
+    end)
+    connect(UIS.InputChanged,function(i)
+        if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then update(i.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
+    connect(UIS.WindowFocusReleased,finish)
+    connect(toggle.Activated,function() enabled=not enabled;paint() end)
+    connect(Run.Heartbeat,function(dt)
+        if not enabled or unloaded then return end
+        elapsed=elapsed+dt
+        if elapsed>=.1 then elapsed=0;sync() end
+    end)
+    sprintState.clearExpansion=function()
+        enabled=false;prune({});finish()
+    end
+    paint()
+end)()
 local function capacity()
     -- Match the Patch 3.2 character sheet: trained Parry + gear (including
     -- shields), then the trait modifier. Never assume the legacy 1/2 rule.
@@ -10202,10 +10301,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.38] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.39] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.38 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.39 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10226,7 +10325,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.38] Starting...")
+print("[Rin Hub V7.39] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
