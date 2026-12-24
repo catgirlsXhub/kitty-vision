@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.43 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.44 | Combat and Gathering | authorized testing use only
+-- V7.44: Skill travel, boss door alerts and 10-stud hitbox limit.
 -- V7.43: Per-move player hitbox settings.
 -- V7.42: Independent player hitbox outline switch.
 -- V7.41: Extend player hitbox padding to 12 studs per side.
@@ -188,7 +189,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.43",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.44",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2097,6 +2098,7 @@ local function unload(destroying)
     if unloaded then return end
     if sprintState.fightStop then pcall(sprintState.fightStop,"Unloaded") end
     unloaded=true; autoParry=false;autoDodge=false;showHitboxes=false;clearPreviews()
+    if sprintState.restoreSkillTravel then pcall(sprintState.restoreSkillTravel) end
     if sprintState.clearExpansion then sprintState.clearExpansion() end
     if espCleanup then pcall(espCleanup) end
     if resourceStop then pcall(resourceStop,"Unloaded") end
@@ -3144,6 +3146,110 @@ local function getRoot()
     if not h or h.Health<=0 then return nil end
     return c:FindFirstChild("HumanoidRootPart")
 end
+-- Per-skill travel distances. Preserve timings, damage areas and vertical motion.
+;(function()
+    local page=pages.Movement
+    local moves={}
+    local function register(skill,field,labelText)
+        local d=skill[field]
+        if type(d)~="table" or type(d.speed)~="number" or d.speed<=0 then return end
+        local duration=d.duration
+        if field=="leap" then
+            if not (d.rise and d.hang and d.fall and d.speedMax) then return end
+            duration=d.rise+d.hang+d.fall
+        end
+        if type(duration)~="number" or duration<=0 then return end
+        table.insert(moves,{skill=skill,field=field,name=skill.name.." · "..labelText,
+            original=d,duration=duration,extra=0})
+    end
+    local seen={}
+    for _,skill in pairs(skillData or {}) do
+        if type(skill)=="table" and type(skill.name)=="string" and not seen[skill] then
+            seen[skill]=true
+            register(skill,"dash","Dash")
+            register(skill,"dashBack","Backstep")
+            register(skill,"leap","Leap")
+        end
+    end
+    table.sort(moves,function(a,b) return a.name<b.name end)
+    local active=false
+    local function apply(m)
+        local current=m.skill[m.field]
+        if current~=m.original and current~=m.applied then return end
+        local value=m.original
+        if active and m.extra>0 then
+            value=table.clone(m.original)
+            local increase=m.extra/m.duration
+            value.speed=value.speed+increase
+            if m.field=="leap" then value.speedMax=value.speedMax+increase end
+        end
+        if current~=value then m.skill[m.field]=value end
+        m.applied=value
+    end
+    heading(page,"SKILL TRAVEL",4,442,476)
+    local toggle=switch(page,"Skill Distance Spoofer",4,476,476,"Extra travel per move · local movement only",56)
+    local pick=smallButton(page,"Select a skill",4,542,476,40,true)
+    local list=new("ScrollingFrame",page,{Position=UDim2.fromOffset(4,588),Size=UDim2.fromOffset(476,205),BackgroundColor3=COLORS.row,BorderSizePixel=0,Visible=false,ScrollBarThickness=5,CanvasSize=UDim2.fromOffset(0,#moves*38+6)})
+    local value=label(page,"",10,593,460,24,12,true)
+    local rail=new("TextButton",page,{Position=UDim2.fromOffset(6,621),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+    local base=line(rail,8,13,454,6);round(base,3)
+    local fill=line(base,0,0,1,6);round(fill,3);fill.BackgroundColor3=COLORS.accentStroke
+    local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
+    local reset=smallButton(page,"Reset selected",4,663,230,34)
+    local clear=smallButton(page,"Reset all",244,663,236,34)
+    local selected=moves[1]
+    local drag,scroll
+    local limit=20
+    local function paint()
+        paintSwitch(toggle,active)
+        page.CanvasSize=UDim2.fromOffset(0,list.Visible and 814 or 720)
+        for _,node in ipairs({rail,value,reset,clear}) do node.Visible=not list.Visible end
+        if not selected then pick.Text="No supported skills available";return end
+        pick.Text=selected.name
+        local t=selected.extra/limit
+        fill.Size=UDim2.fromScale(t,1);knob.Position=UDim2.fromScale(t,.5)
+        value.Text=string.format("Extra distance   +%g studs     ·     0 to %d",selected.extra,limit)
+        for _,m in ipairs(moves) do
+            m.row.Text=m.name..(m.extra>0 and ("   +"..m.extra.." studs") or "")
+            m.row.BackgroundColor3=m==selected and COLORS.active or COLORS.surface
+        end
+    end
+    local function finish()
+        if drag then drag=nil;page.ScrollingEnabled=scroll end
+    end
+    local function update(x)
+        local n=math.round(math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)*limit*2)/2
+        if selected and n~=selected.extra then selected.extra=n;apply(selected);paint() end
+    end
+    for i,m in ipairs(moves) do
+        m.row=smallButton(list,m.name,5,4+(i-1)*38,458,34)
+        connect(m.row.Activated,function() selected=m;list.Visible=false;paint() end)
+    end
+    connect(toggle.Activated,function()
+        active=not active
+        for _,m in ipairs(moves) do apply(m) end
+        paint()
+    end)
+    connect(pick.Activated,function() finish();list.Visible=not list.Visible;paint() end)
+    connect(reset.Activated,function() if selected then selected.extra=0;apply(selected);paint() end end)
+    connect(clear.Activated,function() for _,m in ipairs(moves) do m.extra=0;apply(m) end;paint() end)
+    connect(rail.InputBegan,function(i)
+        if not drag and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch) then
+            drag=i;scroll=page.ScrollingEnabled;page.ScrollingEnabled=false;update(i.Position.X)
+        end
+    end)
+    connect(UIS.InputChanged,function(i)
+        if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then update(i.Position.X) end
+    end)
+    connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
+    connect(UIS.WindowFocusReleased,finish)
+    sprintState.restoreSkillTravel=function()
+        active=false
+        for _,m in ipairs(moves) do apply(m) end
+        finish()
+    end
+    paint()
+end)()
 -- Experimental client-side player hitboxes. Never write to the local character.
 ;(function()
     local page=pages.Experimental
@@ -3155,7 +3261,7 @@ end
     local skipAllies=true
     local status=label(page,"",10,1416,470,22,12,false,COLORS.dim)
     local enabled,padding,elapsed=false,2,0
-    local maxPadding=12
+    local maxPadding=10
     local specific=false
     local selected="M1"
     local sizes,allowedMoves={},{}
@@ -8182,7 +8288,86 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,690,474)
-    page.CanvasSize=UDim2.fromOffset(0,1082)
+    page.CanvasSize=UDim2.fromOffset(0,1120)
+    -- Track the entrance independently of player ESP, even while the menu is closed.
+    local doorWatch={enabled=false}
+    ;(function()
+        local button=switch(page,"Boss Door Notifier",6,1048,474,"Show players within 30 studs outside your boss room",54)
+        local banner=new("TextLabel",gui,{Name="BossDoorAlert",Visible=false,AnchorPoint=Vector2.new(.5,0),
+            Position=UDim2.new(.5,0,0,82),Size=UDim2.fromOffset(350,54),BackgroundColor3=COLORS.surface,
+            BackgroundTransparency=.08,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=14,
+            TextColor3=Color3.fromRGB(255,213,125),TextWrapped=true,ZIndex=12})
+        round(banner,10);stroke(banner,Color3.fromRGB(244,175,78))
+        local cached={}
+        local function remember(model)
+            if not model:IsDescendantOf(workspace) then return end
+            local door=model:FindFirstChild("Door") or model:FindFirstChild("Trim")
+            if not (door and door:IsA("BasePart")) then
+                door=model:IsA("BasePart") and model or model:FindFirstChildWhichIsA("BasePart",true)
+            end
+            if not door then return end
+            local boss=model:GetAttribute("Boss")
+            local key=type(boss)=="string" and boss or model.Name
+            local p=door.Position
+            local left,right=model:FindFirstChild("DoorL"),model:FindFirstChild("DoorR")
+            if left and right and left:IsA("BasePart") and right:IsA("BasePart") then
+                p=(left.Position+right.Position)*.5
+            end
+            cached[key]={position=p,height=math.max(15,door.Size.Y*.5+8),room=model:GetAttribute("RoomId")}
+        end
+        for _,door in ipairs(cs:GetTagged("BossDoor")) do remember(door) end
+        connect(cs:GetInstanceAddedSignal("BossDoor"),remember)
+        local function scan()
+            local room=player:GetAttribute("BossRoom")
+            local boss=player:GetAttribute("BossFight")
+            if not room and not boss then banner.Visible=false;return end
+            for _,door in ipairs(cs:GetTagged("BossDoor")) do remember(door) end
+            local target=cached[boss] or cached[room]
+            if not target then
+                local first,second=next(cached)
+                if first and not next(cached,first) then target=second
+                elseif room then
+                    for _,entry in pairs(cached) do if entry.room==room then target=entry;break end end
+                end
+            end
+            if not target then banner.Visible=false;return end
+            local names={}
+            for _,other in ipairs(Players:GetPlayers()) do
+                if other~=player and not other:GetAttribute("BossRoom") and not other:GetAttribute("BossFight") then
+                    local c=other.Character
+                    local root=c and c:FindFirstChild("HumanoidRootPart")
+                    local h=c and c:FindFirstChildOfClass("Humanoid")
+                    if root and h and h.Health>0 and root:IsDescendantOf(workspace) then
+                        local d=root.Position-target.position
+                        if d.X*d.X+d.Z*d.Z<=900 and math.abs(d.Y)<=target.height then
+                            table.insert(names,other.Name)
+                        end
+                    end
+                end
+            end
+            local n=#names
+            banner.Visible=n>0
+            if n>0 then
+                table.sort(names)
+                banner.Text=string.format("%d %s outside the boss door\n%s%s",n,n==1 and "player" or "players",
+                    table.concat(names,", ",1,math.min(n,2)),n>2 and (" +"..(n-2)) or "")
+            end
+        end
+        function doorWatch.set(on)
+            doorWatch.enabled=on
+            paintSwitch(button,on)
+            if on then scan() else banner.Visible=false end
+        end
+        doorWatch.set(false)
+        connect(button.Activated,function() doorWatch.set(not doorWatch.enabled) end)
+        local elapsed=0
+        connect(Run.Heartbeat,function(dt)
+            if not doorWatch.enabled then return end
+            elapsed=elapsed+dt
+            if elapsed>=.4 then elapsed=0;scan() end
+        end)
+    end)()
+
     heading(page,"ENVIRONMENT",6,816,474)
     local nightBtn=switch(page,"Night Mode",6,846,474,"Local night sky and darker lighting",46)
     local playerList={hidden=false,target=nil,property=nil,saved=nil,watch=nil,nextScan=0}
@@ -8561,7 +8746,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
@@ -8611,6 +8796,7 @@ startup.stage="Initializing visuals"
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
+        if type(profile.bossDoorNotifier)=="boolean" then doorWatch.set(profile.bossDoorNotifier) end
         if type(profile.questCompletionMeow)=="boolean" then questMeow.set(profile.questCompletionMeow) end
         paint()
     end
@@ -10472,10 +10658,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.43] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.44] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.43 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.44 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10496,7 +10682,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.43] Starting...")
+print("[Rin Hub V7.44] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
