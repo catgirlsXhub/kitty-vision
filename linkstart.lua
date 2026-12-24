@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.49 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.50 | Combat and Gathering | authorized testing use only
+-- V7.50: Configurable Link Start group role alerts.
 -- V7.49: Keep the chat window anchored at its saved position.
 -- V7.48: Save expansion, skill travel, routes and resource preferences.
 -- V7.47: Chat themes, message effects and local 12-hour time.
@@ -194,7 +195,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.49",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.50",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -8483,7 +8484,142 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,690,474)
-    page.CanvasSize=UDim2.fromOffset(0,1324)
+    page.CanvasSize=UDim2.fromOffset(0,1515)
+    -- Public Link Start community roles for players in this server.
+    local staff={enabled=false,sound=false,seconds=10}
+    ;(function()
+        local groups=game:GetService("GroupService")
+        local groupId=708463589
+        heading(page,"STAFF ALERTS",6,1316,474)
+        local detect=switch(page,"Mod Detector",6,1350,231,"Link Start group roles",54)
+        local audio=switch(page,"Alert Sound",245,1350,235,"Kitty meow",54)
+        label(page,"Notification duration",10,1413,320,21,12,true,COLORS.dim)
+        local duration=label(page,"",335,1413,135,21,12,true,COLORS.white,Enum.TextXAlignment.Right)
+        local rail=new("TextButton",page,{Position=UDim2.fromOffset(6,1437),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+        local base=line(rail,8,13,454,6);round(base,3)
+        local fill=line(base,0,0,1,6);round(fill,3);fill.BackgroundColor3=COLORS.accentStroke
+        local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
+        local note=label(page,"",10,1471,460,24,12,false,COLORS.dim)
+        local sound=new("Sound",gui,{Name="RinStaffAlert",SoundId="rbxassetid://96600830616146",Volume=.65,Looped=false})
+        local banner=new("TextLabel",gui,{Name="StaffAlert",Visible=false,AnchorPoint=Vector2.new(.5,0),
+            Position=UDim2.new(.5,0,0,12),Size=UDim2.fromOffset(380,58),BackgroundColor3=COLORS.panel,
+            BackgroundTransparency=.04,BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=14,
+            TextColor3=Color3.fromRGB(255,204,220),TextWrapped=true,ZIndex=30})
+        round(banner,12);stroke(banner,Color3.fromRGB(255,139,180))
+        local tracked,alerts={},{}
+        local function draw()
+            local latest=alerts[#alerts]
+            banner.Visible=latest~=nil
+            if latest then
+                local extra=#alerts>1 and ("   +"..(#alerts-1).." more") or ""
+                banner.Text="LINK START   ·   "..latest.action..extra.."\n@"..latest.name.."   ·   "..latest.role
+            end
+            local pending,failed,found=0,0,0
+            for _,item in pairs(tracked) do
+                if not item.done then pending=pending+1
+                elseif item.failed then failed=failed+1
+                elseif item.role then found=found+1 end
+            end
+            note.Text=staff.enabled and string.format("%d staff present   ·   %d checking   ·   %d unavailable",found,pending,failed) or "Checks current players and new joins when enabled."
+        end
+        local titles={mod=true,moderator=true,admin=true,administrator=true,owner=true,developer=true,dev=true,coowner=true}
+        local function matches(name)
+            if type(name)~="string" then return false end
+            local words=name:gsub("(%l)(%u)","%1 %2"):lower()
+            for word in words:gmatch("%a+") do if titles[word] then return true end end
+            return false
+        end
+        local function lookup(p)
+            local ok,result=pcall(function() return groups:GetRolesInGroupAsync(p.UserId,groupId) end)
+            if ok and type(result)=="table" and (result.IsMember==false or type(result.Roles)=="table") then
+                local best,rank=nil,-1
+                for _,role in ipairs(result.Roles or {}) do
+                    local n=tonumber(role.Rank) or 0
+                    if (n==255 or matches(role.Name)) and n>rank then best=role.Name or "Owner";rank=n end
+                end
+                return true,best
+            end
+            local success,name=pcall(function() return p:GetRoleInGroup(groupId) end)
+            return success,success and matches(name) and name or nil
+        end
+        local function check(p,joined,delay)
+            if not staff.enabled or p==player or tracked[p] then return end
+            local item={name=p.Name,action=joined and "STAFF JOINED" or "STAFF PRESENT"}
+            tracked[p]=item
+            local function valid() return not unloaded and staff.enabled and tracked[p]==item and p.Parent==Players end
+            task.delay(delay,function()
+                if not valid() then return end
+                local ok,role=lookup(p)
+                if not ok and valid() then
+                    task.wait(2)
+                    if not valid() then return end
+                    ok,role=lookup(p)
+                end
+                if not valid() then return end
+                item.done=true;item.failed=not ok;item.role=role
+                if role then
+                    table.insert(alerts,item)
+                    if staff.sound then sound:Stop();sound:Play() end
+                    task.delay(staff.seconds,function()
+                        if unloaded then return end
+                        local index=table.find(alerts,item)
+                        if index then table.remove(alerts,index);draw() end
+                    end)
+                end
+                draw()
+            end)
+        end
+        local function paint()
+            paintSwitch(detect,staff.enabled);paintSwitch(audio,staff.sound)
+            local t=(staff.seconds-1)/59
+            duration.Text=staff.seconds.." sec"
+            fill.Size=UDim2.fromScale(t,1);knob.Position=UDim2.fromScale(t,.5)
+        end
+        local drag,scroll
+        local function finish()
+            if drag then drag=nil;page.ScrollingEnabled=scroll end
+        end
+        function staff.set(enabled,play,seconds)
+            finish()
+            staff.seconds=type(seconds)=="number" and seconds==seconds and math.clamp(math.round(seconds),1,60) or 10
+            staff.sound=play==true
+            local starting=enabled==true and not staff.enabled
+            staff.enabled=enabled==true
+            if not staff.sound or not staff.enabled then sound:Stop() end
+            if not staff.enabled then table.clear(tracked);table.clear(alerts)
+            elseif starting then
+                for i,p in ipairs(Players:GetPlayers()) do check(p,false,(i-1)*.12) end
+            end
+            paint();draw()
+        end
+        connect(Players.PlayerAdded,function(p) if staff.enabled then check(p,true,0);draw() end end)
+        connect(Players.PlayerRemoving,function(p)
+            local item=tracked[p]
+            if not item then return end
+            tracked[p]=nil
+            local index=table.find(alerts,item)
+            if index then table.remove(alerts,index) end
+            draw()
+        end)
+        connect(detect.Activated,function() staff.set(not staff.enabled,staff.sound,staff.seconds) end)
+        connect(audio.Activated,function() staff.set(staff.enabled,not staff.sound,staff.seconds) end)
+        local function update(x)
+            local ratio=math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
+            staff.seconds=1+math.round(ratio*59);paint()
+        end
+        connect(rail.InputBegan,function(i)
+            if not drag and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch) then
+                drag=i;scroll=page.ScrollingEnabled;page.ScrollingEnabled=false;update(i.Position.X)
+            end
+        end)
+        connect(UIS.InputChanged,function(i)
+            if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then update(i.Position.X) end
+        end)
+        connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
+        connect(UIS.WindowFocusReleased,finish)
+        paint();draw()
+    end)()
+
     -- Local, session-only log of delivered public player messages.
     local chatLog={enabled=false}
     ;(function()
@@ -9180,7 +9316,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={chatLayout=chatLog.layout(),chatTheme=chatLog.theme,chatEffect=chatLog.effect,chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={staffAlerts={enabled=staff.enabled,sound=staff.sound,seconds=staff.seconds},chatLayout=chatLog.layout(),chatTheme=chatLog.theme,chatEffect=chatLog.effect,chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
@@ -9230,6 +9366,8 @@ startup.stage="Initializing visuals"
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
+        local alerts=type(profile.staffAlerts)=="table" and profile.staffAlerts or {}
+        staff.set(alerts.enabled,alerts.sound,alerts.seconds)
         chatLog.style(profile.chatTheme,profile.chatEffect)
         if type(profile.chatLog)=="boolean" then chatLog.set(profile.chatLog) end
         chatLog.restoreLayout(profile.chatLayout)
@@ -11122,10 +11260,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.49] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.50] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.49 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.50 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -11146,7 +11284,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.49] Starting...")
+print("[Rin Hub V7.50] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
