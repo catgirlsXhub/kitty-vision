@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.51 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.52 | Combat and Gathering | authorized testing use only
+-- V7.52: Protect NPC landing warnings and isolate follow-up hit feedback.
 -- V7.51: Track Whirl returns, refresh Tempest timings and separate PvE bounds.
 -- V7.50: Configurable Link Start group role alerts.
 -- V7.49: Keep the chat window anchored at its saved position.
@@ -196,7 +197,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.51",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.52",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -4034,11 +4035,35 @@ end
 -- Lobbed AoE attacks use the launch direction for Auto Fight facing.
 -- The client FX schedules the lob in the final min(lob.flight, duration)
 -- seconds of the AoE warning. Keep the impact deadline from that warning.
+-- Recover an anonymous floor warning only when a single ordinary attack fits.
+-- A previous melee tell is not evidence that the circle is part of that melee.
+function sprintState.areaMatch(mob,radius)
+    if not mob or mob.boss or mob.phase or not positive(radius) then return end
+    local match
+    for _,a in pairs(mob.attacks or {}) do
+        if type(a)=="table" and positive(a.radius) and math.abs(radius-a.radius)<.1 then
+            if match or a.kind~="aoe" or not a.id or a.feint or a.deathblow or a.noAutoParry then return end
+            match=a
+        end
+    end
+    return match
+end
+function sprintState.liveLanding(e,now)
+    return e.lobFlight and e.center and not e.cancelled and not e.responded
+        and e.launchAt<=now and now<=e.impact+.035
+end
+function sprintState.npcFeedback(e,now)
+    -- Poison and gas ticks share the attacker's handle. They cannot confirm
+    -- an unattempted future strike, even when its windup is shorter than .7s.
+    if e.other or e.bossData or e.encounter or e.natoAttack or not e.mobData then return true end
+    if not (e.center or e.meleeTrack) or (e.swingCount or 1)>1 then return true end
+    return now>=e.impact-.025 and now<=e.impact+.30
+end
 function sprintState.markLob(e)
     local flight=e.attack and e.attack.lob and positive(e.attack.lob.flight)
     if not (e.center and flight) then return end
-    e.lobFlight=flight
-    e.launchAt=e.impact-flight
+    e.lobFlight=math.min(flight,e.warningDuration or flight)
+    e.launchAt=e.impact-e.lobFlight
 end
 function sprintState.leo.inside(e,root)
     if e.predicted and e.leoDrop and e.sampleAt and os.clock()-e.sampleAt>.145 then return false end
@@ -4491,11 +4516,12 @@ function feintState.releaseRapidTap(now,native)
     feintState.rapidTap=nil
     return true
 end
-local function clearFor(handle,keepUnresolvedSequence)
+local function clearFor(handle,keepUnresolvedSequence,interrupted)
     local model=mobState.resolve(handle)
     local now=os.clock()
     local function same(e)
         if e.ringProjectile or not (e.handle==handle or (model and e.handle and mobState.resolve(e.handle)==model)) then return false end
+        if interrupted and sprintState.liveLanding(e,now) then return false end
         -- A player-involved stagger does not establish that the NPC itself stopped attacking.
         if e.phaseTwo and (keepUnresolvedSequence or (not e.phaseTwo.estimate and e.phaseTwo.kind=="wave")) then return false end
         if e.growth or e.ensnare or e.lifeRing or e.pulseRing then return false end
@@ -6684,7 +6710,7 @@ connect(event.OnClientEvent,function(kind,...)
             -- strike while it is still filling. Do not delete that live warning.
             local function oldAttack(e)
                 if e.phaseTwo or e.ringProjectile or e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin then return false end
-                if (isBoss or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
+                if (isBoss or e.lobFlight or (e.attack and e.attack.kind=="aoe") or (sprintState.fightActive and sprintState.fightActive())) and e.center and not e.responded and e.impact>os.clock() then return false end
                 return not sameArea(e) and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model))
             end
             for i=#pending,1,-1 do if oldAttack(pending[i]) then table.remove(pending,i) end end
@@ -6783,6 +6809,12 @@ connect(event.OnClientEvent,function(kind,...)
         if sprintState.encounter.purple(handle,mob,id,warningColor,center,radius,receivedAt+math.max(0,duration),follow) then return end
         local recent=lastTell[key]
         local tell
+        if id==nil and mob and not feintState.isBoss(handle,mob) and not sprintState.isNato(mob,handle) then
+            local candidate=sprintState.areaMatch(mob,radius)
+            if candidate and not (recent and recent.expires>=receivedAt and recent.attack and recent.attack.feint) then
+                a=candidate;id=a.id
+            end
+        end
         if recent and recent.expires>=os.clock() and (id==nil or recent.id==id) then
             a=a or recent.attack;tell=recent.tell
             -- Bind anonymous warnings to the attack that actually classified
@@ -6834,7 +6866,7 @@ connect(event.OnClientEvent,function(kind,...)
         end
         -- Normal area attacks use their explicit fill duration, not melee windup.
         -- Unknown, persistent, and excess-capacity attacks remain manual.
-        local entry={center=center,radius=radius,impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=nato or feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob,natoAttack=nato}
+        local entry={center=center,radius=radius,warningDuration=math.max(0,duration),impact=receivedAt+math.max(0,duration),handle=handle,follow=typeof(follow)=="Vector3" and follow or nil,sphere=shape=="sphere",action=action,need=need,deathblowBoss=nato or feintState.isBoss(handle,mob),attack=a,name=id,tell=tell,mobData=mob,natoAttack=nato}
         if sprintState.isHelm(mob,a) then entry.helm=true end
         if mob and mob.id=="MistboughLeo" and id=="Drop" and a and a.parryable~=false then
             entry.leoDrop=true;entry.action="parry";entry.follow=nil
@@ -6847,11 +6879,19 @@ connect(event.OnClientEvent,function(kind,...)
             end
         end
         sprintState.markLob(entry)
+        if entry.lobFlight and model then
+            -- Both model and handle can report the same projectile.
+            for _,old in ipairs(previews) do
+                if old.lobFlight and old.name==id and old.handle and not old.cancelled
+                    and (old.handle==handle or mobState.resolve(old.handle)==model)
+                    and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.06 then return end
+            end
+        end
         if neriusGuide.isNerius(handle) then
             entry.bossCircle=true
             entry.bossData=mob or data.NeriusTheEvilTreant
         end
-        if nato or entry.bossCircle or (mob and (tonumber(mob.hipHeight) or 0)>=3.5) then
+        if nato or entry.bossCircle or entry.lobFlight or (mob and (tonumber(mob.hipHeight) or 0)>=3.5) then
             if not entry.sphere then
                 -- The game's showArea grounds its rings with a downward raycast.
                 -- One bounded query at receipt, never repeated on Heartbeat.
@@ -6894,7 +6934,7 @@ connect(event.OnClientEvent,function(kind,...)
             local keep=(involvesLocal and handle~=character) or ((ambiguous or kind=="NPCSkid") and (neriusGuide.tempestActive(handle) or neriusGuide.finaleActive(handle) or neriusGuide.lowSpinActive(handle)))
             if not keep then neriusGuide.cancelTempest(handle) end
             sprintState.encounter.cancel(handle,keep)
-            clearFor(handle,keep)
+            clearFor(handle,keep,ambiguous)
             if not keep then
                 local model=mobState.resolve(handle);lastTell[(model and mobState.handleOf(model)) or handle]=nil
             end
@@ -6902,7 +6942,7 @@ connect(event.OnClientEvent,function(kind,...)
         if ambiguous and typeof(other)=="Instance" then
             local keep=(involvesLocal and other~=character) or (ambiguous and (neriusGuide.tempestActive(other) or neriusGuide.finaleActive(other) or neriusGuide.lowSpinActive(other)))
             if not keep then neriusGuide.cancelTempest(other) end
-            clearFor(other,keep)
+            clearFor(other,keep,true)
             if not keep then
                 local model=mobState.resolve(other);lastTell[(model and mobState.handleOf(model)) or other]=nil
             end
@@ -6939,7 +6979,7 @@ connect(event.OnClientEvent,function(kind,...)
                         if (e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestSequence) and not (e.attempt or e.dispatched) then deadline=nil end
                         if e.ensnare and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.3) then deadline=nil end
                         if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
-                        if deadline and not e.responded then
+                        if deadline and not e.responded and sprintState.npcFeedback(e,receivedAt) then
                             local d=math.abs(receivedAt-deadline)
                             if e.swingCount and e.swingCount>1 then
                                 -- Never spend an upcoming swing on feedback from a previous swing.
@@ -11414,10 +11454,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.51] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.52] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.51 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.52 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -11438,7 +11478,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.51] Starting...")
+print("[Rin Hub V7.52] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
