@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.46 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.47 | Combat and Gathering | authorized testing use only
+-- V7.47: Chat themes, message effects and local 12-hour time.
 -- V7.46: Resync NPC follow-ups and track late melee turns.
 -- V7.45: Draggable public chat log under Visuals.
 -- V7.44: Skill travel, boss door alerts and 10-stud hitbox limit.
@@ -191,7 +192,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.46",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.47",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -8398,7 +8399,7 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,690,474)
-    page.CanvasSize=UDim2.fromOffset(0,1184)
+    page.CanvasSize=UDim2.fromOffset(0,1324)
     -- Local, session-only log of delivered public player messages.
     local chatLog={enabled=false}
     ;(function()
@@ -8408,7 +8409,7 @@ startup.stage="Initializing visuals"
         local box=new("Frame",gui,{Name="PublicChatLog",Visible=false,Active=true,ClipsDescendants=true,
             Size=UDim2.fromOffset(352,286),Position=UDim2.fromOffset(18,144),BackgroundColor3=COLORS.panel,
             BorderSizePixel=0,BackgroundTransparency=.04})
-        round(box,12);stroke(box,COLORS.accentStroke)
+        round(box,12);local rim=stroke(box,COLORS.accentStroke)
         local scale=new("UIScale",box,{Scale=1})
         local header=label(box,"",14,0,187,42,13,true,COLORS.white)
         header.Active=true
@@ -8423,6 +8424,93 @@ startup.stage="Initializing visuals"
         local rows,seen={},{}
         local serial,height,unread=0,0,0
         local folded,drag,start,origin=false,nil,nil,nil
+        local function paletteOf(panel,row,accent,other,dim)
+            return {panel=Color3.fromHex(panel),row=Color3.fromHex(row),accent=Color3.fromHex(accent),
+                other=Color3.fromHex(other),dim=Color3.fromHex(dim)}
+        end
+        local themes={
+            Kitty=paletteOf("271629","422640","ffacd6","e0c3ff","e4bcd4"),
+            Noir=paletteOf("111214","242529","ffffff","dedee5","babac3"),
+            Aurora=paletteOf("091c23","13343d","74f4cf","90dcff","abd0d9"),
+            Ember=paletteOf("241616","402525","ffad72","ffd78d","e7bfb4"),
+            Midnight=paletteOf("0c101d","182134","82f0e4","c3cbff","acbed7")
+        }
+        local themeButtons,effectButtons={},{}
+        local cat=new("Frame",box,{Position=UDim2.fromOffset(9,7),Size=UDim2.fromOffset(30,28),BackgroundTransparency=1})
+        local function mark(x,y,w,h,r,color,angle)
+            local piece=line(cat,x,y,w,h)
+            piece.BackgroundColor3=color;piece.Rotation=angle or 0;round(piece,r)
+        end
+        local pink=themes.Kitty.accent
+        local ink=themes.Kitty.panel
+        for _,x in ipairs({5,17}) do mark(x,4,9,9,2,pink,45) end
+        mark(3,7,24,18,9,pink)
+        for _,x in ipairs({9,19}) do mark(x,13,2,4,1,ink) end
+        mark(14,17,2,2,1,ink,45)
+        for _,x in ipairs({0,24}) do
+            mark(x,17,6,1,0,themes.Kitty.other)
+            mark(x,20,6,1,0,themes.Kitty.other,x==0 and -15 or 15)
+        end
+        local function clockText(t)
+            return string.format("%d:%02d:%02d %s",(t.Hour+11)%12+1,t.Minute,t.Second,t.Hour<12 and "AM" or "PM")
+        end
+        local function styleRow(r,p)
+            r.node.BackgroundColor3=p.row
+            r.name.TextColor3=r.mine and p.accent or p.other
+            r.time.TextColor3=p.dim
+        end
+        local function animate(r)
+            if folded or chatLog.effect=="Off" then return end
+            local info=TweenInfo.new(.26,Enum.EasingStyle.Quad,Enum.EasingDirection.Out)
+            if chatLog.effect=="Glow" then
+                local edge=stroke(r.node,themes[chatLog.theme].accent)
+                tweenService:Create(edge,info,{Transparency=1}):Play()
+                task.delay(.32,function() if edge.Parent then edge:Destroy() end end)
+                return
+            end
+            for _,item in ipairs({r.name,r.time,r.body}) do
+                local goal={TextTransparency=0}
+                if chatLog.effect=="Slide" then
+                    goal.Position=item.Position
+                    item.Position=item.Position+UDim2.fromOffset(8,0)
+                end
+                item.TextTransparency=1
+                tweenService:Create(item,info,goal):Play()
+            end
+        end
+        function chatLog.style(theme,effect)
+            if themes[theme] then chatLog.theme=theme end
+            if effectButtons[effect] then chatLog.effect=effect end
+            local p=themes[chatLog.theme]
+            cat.Visible=chatLog.theme=="Kitty"
+            header.Position=UDim2.fromOffset(cat.Visible and 44 or 14,0)
+            header.Size=UDim2.fromOffset(cat.Visible and 156 or 187,42)
+            header.TextColor3=p.accent;empty.TextColor3=p.dim
+            box.BackgroundColor3=p.panel;rim.Color=p.accent;list.ScrollBarImageColor3=p.accent
+            for _,b in ipairs({clear,fold,close}) do b.BackgroundColor3=p.row;b.TextColor3=p.accent end
+            for id,b in pairs(themeButtons) do
+                b.BackgroundColor3=id==chatLog.theme and themes[id].accent or themes[id].row
+                b.TextColor3=id==chatLog.theme and themes[id].panel or themes[id].accent
+            end
+            for id,b in pairs(effectButtons) do
+                b.BackgroundColor3=id==chatLog.effect and p.accent or p.row
+                b.TextColor3=id==chatLog.effect and p.panel or p.other
+            end
+            for _,r in ipairs(rows) do styleRow(r,p) end
+        end
+        label(page,"Chat theme",10,1174,462,22,12,true,COLORS.dim)
+        for i,id in ipairs({"Kitty","Noir","Aurora","Ember","Midnight"}) do
+            local b=smallButton(page,id,6+(i-1)*96,1200,90,34)
+            themeButtons[id]=b
+            connect(b.Activated,function() chatLog.style(id,nil) end)
+        end
+        label(page,"New message effect",10,1242,462,22,12,true,COLORS.dim)
+        for i,id in ipairs({"Off","Fade","Slide","Glow"}) do
+            local b=smallButton(page,id,6+(i-1)*120,1268,114,34)
+            effectButtons[id]=b
+            connect(b.Activated,function() chatLog.style(nil,id) end)
+        end
+        chatLog.style("Kitty","Fade")
         local function place(pos)
             local view=gui.AbsoluteSize
             scale.Scale=math.min(1,view.X/364,view.Y/300)
@@ -8468,12 +8556,15 @@ startup.stage="Initializing visuals"
             serial=serial+1
             local node=new("Frame",list,{LayoutOrder=serial,Size=UDim2.fromOffset(328,h+30),BorderSizePixel=0,BackgroundColor3=COLORS.row})
             round(node,7)
-            local name=label(node,prefix,10,4,232,18,12,true,source.UserId==player.UserId and COLORS.white or COLORS.text)
+            local name=label(node,prefix,10,4,207,18,12,true,source.UserId==player.UserId and COLORS.white or COLORS.text)
             name.TextWrapped=false;name.TextTruncate=Enum.TextTruncate.AtEnd
-            label(node,os.date("%H:%M:%S"),244,4,74,18,11,false,COLORS.dim,Enum.TextXAlignment.Right)
-            label(node,text,10,23,308,h,13,false,COLORS.text)
+            local stamp=label(node,clockText((msg.Timestamp or DateTime.now()):ToLocalTime()),220,4,98,18,11,false,COLORS.dim,Enum.TextXAlignment.Right)
+            local body=label(node,text,10,23,308,h,13,false,COLORS.text)
             local size=h+34
-            table.insert(rows,{node=node,size=size,id=id})
+            local row={node=node,size=size,id=id,name=name,time=stamp,body=body,mine=source.UserId==player.UserId}
+            styleRow(row,themes[chatLog.theme])
+            table.insert(rows,row)
+            if follow then animate(row) end
             if id then seen[id]=true end
             height=height+size
             if #rows>150 then
@@ -8968,7 +9059,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={chatTheme=chatLog.theme,chatEffect=chatLog.effect,chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
@@ -9018,6 +9109,7 @@ startup.stage="Initializing visuals"
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
+        chatLog.style(profile.chatTheme,profile.chatEffect)
         if type(profile.chatLog)=="boolean" then chatLog.set(profile.chatLog) end
         if type(profile.bossDoorNotifier)=="boolean" then doorWatch.set(profile.bossDoorNotifier) end
         if type(profile.questCompletionMeow)=="boolean" then questMeow.set(profile.questCompletionMeow) end
@@ -10881,10 +10973,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.46] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.47] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.46 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.47 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10905,7 +10997,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.46] Starting...")
+print("[Rin Hub V7.47] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
