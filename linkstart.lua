@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.50 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.51 | Combat and Gathering | authorized testing use only
+-- V7.51: Track Whirl returns, refresh Tempest timings and separate PvE bounds.
 -- V7.50: Configurable Link Start group role alerts.
 -- V7.49: Keep the chat window anchored at its saved position.
 -- V7.48: Save expansion, skill travel, routes and resource preferences.
@@ -195,7 +196,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.50",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.51",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -2117,6 +2118,7 @@ local function unload(destroying)
     if sprintState.fightStop then pcall(sprintState.fightStop,"Unloaded") end
     unloaded=true; autoParry=false;autoDodge=false;showHitboxes=false;clearPreviews()
     if sprintState.restoreSkillTravel then pcall(sprintState.restoreSkillTravel) end
+    if sprintState.stopNpcBounds then pcall(sprintState.stopNpcBounds) end
     if sprintState.clearExpansion then sprintState.clearExpansion() end
     if espCleanup then pcall(espCleanup) end
     if resourceStop then pcall(resourceStop,"Unloaded") end
@@ -3301,6 +3303,80 @@ end)()
     local status=label(page,"",10,1416,470,22,12,false,COLORS.dim)
     local enabled,padding,elapsed=false,2,0
     local maxPadding=10
+    -- The client uses MobState.boxOf for NPC overlaps, separate from player parts.
+    local npcBase=1640
+    local npcCard=new("Frame",page,{BackgroundTransparency=1,Size=UDim2.fromOffset(484,194),Position=UDim2.fromOffset(0,npcBase)})
+    ;(function()
+        heading(npcCard,"MOBS & BOSSES",4,0,476)
+        local control=switch(npcCard,"Mob & Boss Hitbox Expander",4,34,480,"Local target bounds · excludes friendly NPCs",56)
+        label(npcCard,"Horizontal padding per side",10,98,310,22,12,true,COLORS.dim)
+        local value=label(npcCard,"",324,98,146,22,12,true,COLORS.white,Enum.TextXAlignment.Right)
+        local rail=new("TextButton",npcCard,{Position=UDim2.fromOffset(6,123),Size=UDim2.fromOffset(470,32),Text="",BackgroundTransparency=1,AutoButtonColor=false})
+        local base=line(rail,8,13,454,6);round(base,3)
+        local fill=line(base,0,0,1,6);round(fill,3);fill.BackgroundColor3=COLORS.accentStroke
+        local knob=line(base,0,0,14,14);round(knob,7);knob.AnchorPoint=Vector2.new(.5,.5);knob.BackgroundColor3=COLORS.white
+        local status=label(npcCard,"",10,158,462,24,12,false,COLORS.dim)
+        local on,amount,original=false,2,nil
+        local drag,scroll
+        function sprintState.baseMobBox(handle) return (on and original or mobState.boxOf)(handle) end
+        local function expanded(handle)
+            local cf,size=original(handle)
+            if not on or unloaded or typeof(size)~="Vector3" or typeof(handle)~="Instance"
+                or not handle.Parent or handle:GetAttribute("Dead") or handle:GetAttribute("Untouchable")
+                or handle:GetAttribute("Burrowed") or handle:GetAttribute("Warded") then return cf,size end
+            local id=handle:GetAttribute("MobId")
+            if not (id and data[id]) or sprintState.friendlyNPC(handle) then return cf,size end
+            return cf,Vector3.new(size.X+2*amount,size.Y,size.Z+2*amount)
+        end
+        local function finish()
+            if drag then drag=nil;page.ScrollingEnabled=scroll end
+        end
+        local function paint()
+            local t=(amount-.5)/(maxPadding-.5)
+            value.Text=amount.." studs"
+            fill.Size=UDim2.fromScale(t,1);knob.Position=UDim2.fromScale(t,.5)
+            paintSwitch(control,on)
+        end
+        local function set(wanted)
+            finish()
+            if not wanted then
+                on=false
+                if mobState.boxOf==expanded then mobState.boxOf=original end
+                status.Text="Off"
+            elseif mobState.boxOf~=expanded then
+                original=mobState.boxOf
+                on=type(original)=="function" and pcall(function() mobState.boxOf=expanded end) and mobState.boxOf==expanded
+                status.Text=on and "Active locally · server hit checks still apply" or "Unavailable · target bounds could not be updated"
+            end
+            paint()
+        end
+        local function update(x)
+            local t=math.clamp((x-base.AbsolutePosition.X)/math.max(1,base.AbsoluteSize.X),0,1)
+            amount=.5+math.round(t*(maxPadding*2-1))/2;paint()
+        end
+        connect(control.Activated,function() set(not on) end)
+        connect(rail.InputBegan,function(i)
+            if not drag and (i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch) then
+                drag=i;scroll=page.ScrollingEnabled;page.ScrollingEnabled=false;update(i.Position.X)
+            end
+        end)
+        connect(UIS.InputChanged,function(i)
+            if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then update(i.Position.X) end
+        end)
+        connect(UIS.InputEnded,function(i) if drag==i then finish() end end)
+        connect(UIS.WindowFocusReleased,finish)
+        function sprintState.npcBoundsSnapshot() return {enabled=on,padding=amount} end
+        function sprintState.npcBoundsLoad(saved)
+            local v=type(saved)=="table" and saved.padding
+            amount=type(v)=="number" and v==v and math.round(math.clamp(v,.5,maxPadding)*2)/2 or 2
+            set(type(saved)=="table" and saved.enabled==true)
+        end
+        function sprintState.stopNpcBounds()
+            on=false
+            if mobState.boxOf==expanded then mobState.boxOf=original end
+        end
+        set(false)
+    end)()
     local specific=false
     local selected="M1"
     local sizes,allowedMoves={},{}
@@ -3414,7 +3490,9 @@ end)()
         local amount=specific and (sizes[selected] or padding) or padding
         local fraction=(amount-.5)/(maxPadding-.5)
         local open=specific and list.Visible
-        page.CanvasSize=UDim2.fromOffset(0,open and 1820 or specific and 1750 or 1640)
+        npcBase=open and 1820 or specific and 1750 or 1640
+        npcCard.Position=UDim2.fromOffset(0,npcBase)
+        page.CanvasSize=UDim2.fromOffset(0,npcBase+202)
         picker.Visible=specific
         picker.Text=names[selected]
         useBtn.Visible=specific and not open
@@ -3749,7 +3827,7 @@ function sprintState.rearStrike(e)
     if not mob then return false end
     local function normalized(value) return (string.lower(tostring(value or "")):gsub("[^%w]","")) end
     local bossId=normalized(mob.id)
-    if bossId=="rednose" and e.attack and e.attack.behind then return true end
+    if (bossId=="rednose" or (bossId=="neriustheeviltreant" and e.name=="SwordTurnCut")) and e.attack and e.attack.behind then return true end
     local bossName=normalized(mob.name)
     if not string.find(bossId,"illfang",1,true) and not string.find(bossName,"illfang",1,true) then return false end
     local id=normalized(e.name or (e.attack and e.attack.id))
@@ -3980,6 +4058,7 @@ end
 -- Directional parry checks the character's horizontal facing, not camera aim.
 -- Ordinary radial AoE circles remain exempt; lobbed AoE is directional in Auto Fight.
 local function facingForParry(e,root)
+    if e.special=="whirl" and os.clock()<=e.impact+.04 then return true end
     if e.pattern and (e.pattern.radius or e.pattern.ring) then return true end
     -- PvP still checks the attacker's hitbox in mix.range.
     if e.other then return true end
@@ -4119,6 +4198,7 @@ function sprintState.turnPose(e,origin,root,now)
     return origin*CFrame.Angles(0,t.rate>0 and arc or -arc,0)
 end
 local function threatened(e,root,action)
+    if e.special=="whirl" and e.contact then return not e.cancelled and e.contact(e,root,os.clock())~=nil end
     if e.pattern then return e.inPath==true and not e.cancelled end
     if e.other then return sprintState.mix.range(e,root) end
     if e.leoDrop then return sprintState.leo.inside(e,root) end
@@ -4381,7 +4461,7 @@ function feintState.releaseVerifiedGuard()
 end
 function feintState.rapidSent(e,now,at,native)
     feintState.rapidTap=nil
-    if not (e.tempestFrenzy or ((e.other or e.encounter or e.meleeTrack) and (e.swingCount or 1)>1)) or native.block~=false or native.parryStarted==nil then return end
+    if not (e.tempestSequence or ((e.other or e.encounter or e.meleeTrack) and (e.swingCount or 1)>1)) or native.block~=false or native.parryStarted==nil then return end
     feintState.rapidTap={entry=e,character=player.Character,at=now,impact=at,handle=e.handle,previousStarted=native.parryStarted}
 end
 function feintState.rapidConfirmed(attacker,best,now)
@@ -5309,7 +5389,11 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
     end
     function g.tempestSubstep(handle,id)
         if not g.tempestActive(handle) then return false end
-        for _,step in ipairs(g.tempest.steps) do if step.clip==id then return true end end
+        -- Don't swallow a new standalone attack with the same clip after the finale.
+        local t=g.tempest
+        local last=t.entries[#t.entries]
+        if last and (last.responded or os.clock()>last.impact+.12) then return false end
+        for _,step in ipairs(t.steps) do if step.clip==id then return true end end
         return false
     end
     function g.startTempest(handle,a,mob,start)
@@ -5431,6 +5515,17 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
             g.alert(low and "TEMPEST / FIRST SPIN" or "TEMPEST / FINAL SLASH","Parry the spinning AoE",math.max(.35,dt+.35),3)
         end
     end
+    -- Carry a measured timing correction into later estimates only. Explicit
+    -- circles and clips stay authoritative even if packets arrive out of order.
+    function g.shiftTempest(t,step,shift,now)
+        if math.abs(shift)<.005 then return end
+        for _,e in ipairs(t.entries) do
+            if e.step and e.step>step and e.tempestEstimate and (e.finaleCue or 0)==0 and not t.seen[e.step]
+                and not (e.cancelled or e.responded or e.dispatched or e.attempt) and e.impact>now then
+                e.impact=e.impact+shift
+            end
+        end
+    end
     function g.tempestClip(handle,clip,options)
         if clip=="TempestFinale" or clip=="TempestSpinLow" then g.finaleClip(handle,options,clip=="TempestSpinLow");return end
         if not g.tempestActive(handle) or type(clip)~="string" then return end
@@ -5440,12 +5535,17 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
         local now=os.clock()
         local index,dist
         for i,step in ipairs(t.steps) do
-            local d=math.abs(now-(t.start+step.at))
+            local d=math.abs(now-(t.start+step.at+(t.drift or 0)))
             if step.clip==clip and not t.seen[i] and d<1.25 and (not dist or d<dist) then index=i;dist=d end
         end
         if not index then return end
         t.seen[index]=true
         local step=t.steps[index]
+        if index>(t.latest or 0) then
+            local drift=math.clamp(now-t.start-step.at,-.65,.65)
+            g.shiftTempest(t,index,drift-(t.drift or 0),now)
+            t.drift=drift;t.latest=index
+        end
         if clip=="SwordFrenzy" then
             -- Rebase the final estimate to the last real animation start, even
             -- if the initial telegraph clock drifted across the three leaps.
@@ -5458,7 +5558,7 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
         for _,e in ipairs(t.entries) do
             if e.step==index and e.tempestEstimate and not (e.cancelled or e.attempt or e.dispatched or e.responded) then
                 local target=(step.from or 0)+e.blow.t
-                local dt=math.max(0,target-(tonumber(options.from) or 0))
+                local dt=target-(tonumber(options.from) or step.from or 0)
                 if type(options.knots)=="table" and #options.knots>0 then
                     local last=options.knots[1]
                     if type(last)=="table" and type(last.clip)=="number" and type(last.real)=="number" then
@@ -5473,8 +5573,12 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
                         end
                     end
                 end
-                e.impact=now+math.clamp(dt,0,3)
-                if not table.find(pending,e) and canQueue(e) then queue(e) end
+                if dt>=-.02 and dt<=3 then
+                    e.impact=now+math.max(0,dt)
+                    if not table.find(pending,e) and canQueue(e) then queue(e) end
+                else
+                    e.cancelled=true
+                end
             end
         end
     end
@@ -5491,7 +5595,9 @@ local neriusGuide={branches={},rings={},lifeRings={},snares={},alertUntil=0,prio
         local best,gap
         for _,e in ipairs(g.tempest.entries) do
             local d=math.abs(e.impact-entry.impact)
-            if (e.tempestRadial or e.center) and d<.35 and (not gap or d<gap) then best=e;gap=d end
+            local step=g.tempest.steps[e.step]
+            if (entry.name=="SwordTempest" or (step and step.clip==entry.name)) and not e.cancelled
+                and (e.tempestRadial or e.center) and d<.35 and (not gap or d<gap) then best=e;gap=d end
         end
         if not best then return false end
         if not (best.attempt or best.dispatched or best.responded) then
@@ -5758,10 +5864,18 @@ function sprintState.sampleWhirl(e,now)
         if d.Magnitude<.015 then return end
         local dt=now-e.sampleAt
         local speed=e.attack.whirl.speed
-        if dt>0 and d.Magnitude<=speed*math.min(dt,.2)+5 then
-            -- First movement after a pause can be a single partial update.
-            local rate=dt>.13 and speed or math.clamp(d.Magnitude/dt,speed*.65,speed)
-            e.spinVelocity=d.Unit*rate
+        local bounce=e.attack.whirl.bounce
+        local cap=math.max(speed,tonumber(bounce and bounce.speed) or speed)
+        if dt>=.004 and dt<=.2 and d.Magnitude<=cap*dt+2 then
+            local measured=math.min(cap,d.Magnitude/dt)
+            local prior=e.spinVelocity
+            local same=prior and prior.Magnitude>.1 and prior.Unit:Dot(d.Unit)>.75
+            -- A single batched update must not create a high-speed incoming leg.
+            -- Discard the outbound direction immediately when the boss reverses.
+            if same then measured=math.min(measured,prior.Magnitude*.35+measured*.65)
+            else measured=math.min(measured,speed) end
+            e.spinVelocity=d.Unit*measured
+            e.spinSampleGap=dt
         else
             e.spinVelocity=nil
         end
@@ -5778,6 +5892,20 @@ function sprintState.spinContact(e,root,now)
         if now<(e.nextTry or -math.huge) then return nil end
     end
     sprintState.sampleWhirl(e,now)
+    -- Opening circle is active before a travel vector exists.
+    if now<=e.impact+.04 and (e.windupCenter or e.samplePos) then
+        local center=e.windupCenter or e.samplePos
+        local _,base=geometry(e,true)
+        local dy=math.abs(root.Position.Y-(base and base.Position.Y or center.Y))
+        local limit=base and w.top*.5+root.Size.Y*.5 or w.top
+        local pad=math.clamp(math.max(root.Size.X,root.Size.Z)*.5,.25,1.5)
+        local r=(e.windupRadius or w.radius)+pad
+        local d=root.Position-center
+        local p=d+root.AssemblyLinearVelocity*math.clamp(e.impact-now,0,.15)
+        if dy<=limit and math.min(d.X*d.X+d.Z*d.Z,p.X*p.X+p.Z*p.Z)<=r*r then
+            return math.max(now,e.impact)
+        end
+    end
     if not e.samplePos then return nil end
     local d=root.Position-e.samplePos
     local _,base=geometry(e,true)
@@ -5792,23 +5920,18 @@ function sprintState.spinContact(e,root,now)
     local delay=start-now
     local radius=w.radius+math.clamp(root.Size.X*.25,.25,.75)
     local age=now-e.sampleAt
-    local moving=e.spinVelocity and age<=.135 and e.sampleAt>=e.impact-.055
+    local fresh=math.clamp((e.spinSampleGap or .05)*1.6,.045,.105)
+    local moving=e.spinVelocity and age<=fresh and e.sampleAt>=e.impact-.015
     local velocity=moving and e.spinVelocity or Vector3.zero
     if moving then
         -- Extrapolate the inbound leg once. The scheduler covers outbound latency.
         local inbound=smoothedPing and now-lastGoodPing<=3 and smoothedPing*.5 or 0
-        rel=rel-velocity*math.min(.14,age+inbound,math.max(0,now-e.impact))
+        rel=rel-velocity*math.min(.10,age+inbound,math.max(0,now-e.impact))
     end
     if rel.Magnitude<=radius and delay<=.2 then return start end
     rel=rel+pv*delay
     if rel.Magnitude<=radius then return start end
-    if not moving and now<=e.impact+.21 and rel.Magnitude<=radius+w.speed*.28 then
-        -- Just outside the opener: allow for travel from the edge, not a tap
-        -- at the same instant as someone already inside the spin.
-        velocity=rel.Unit*w.speed
-        rel=rel-velocity*math.max(0,now-e.impact)
-        if rel.Magnitude<=radius then return start end
-    end
+    -- Outside the radius, require observed closing motion from either side.
     local v=pv-velocity
     local vv=v:Dot(v)
     local dot=rel:Dot(v)
@@ -5825,7 +5948,28 @@ function sprintState.spinLead(e,at,now)
     -- Keep the tap near the middle of the actual window. Only a provisional
     -- windup has both network legs outstanding; live motion is extrapolated.
     local inbound=e.provisional and at and at<=e.impact+.11 and ping*.5 or 0
-    return window*.45+math.min(window*.13,frameTime*.65+jitter*.25)+ping*.5+inbound
+    local opening=at and at<=e.impact+.04
+    return window*(opening and .45 or .29)+math.min(window*.10,frameTime*.6+jitter*.2)+ping*.5+inbound
+end
+function sprintState.whirlWarning(handle,a,mob,at,center,radius,follow)
+    local model=mobState.resolve(handle)
+    local e
+    for _,old in ipairs(previews) do
+        if old.special=="whirl" and not old.cancelled and old.handle
+            and (old.handle==handle or (model and mobState.resolve(old.handle)==model))
+            and math.abs(old.impact-at)<1 then e=old;break end
+    end
+    if not e then
+        e={handle=handle,attack=a,bossData=mob,action="parry",name="Whirl",special="whirl",
+            impact=at,duration=math.min(tonumber(a.whirl.time) or 8,15),charge=true,
+            chargeStarted=true,contact=sprintState.spinContact,provisional=true}
+    end
+    if center and e.provisional and not (e.attempt or e.spinDeadline) then
+        e.impact=at;e.windupRadius=radius
+        if not follow then e.windupCenter=center end
+    end
+    if not table.find(pending,e) then queue(e) end
+    return e
 end
 local function indolentContact(entry,root,t)
     if entry.special=="whirl" then return sprintState.spinContact(entry,root,t) end
@@ -6241,7 +6385,10 @@ connect(event.OnClientEvent,function(kind,...)
             -- local Hit confirmation resets the local parry cooldown below.
             for _,list in ipairs({pending,previews}) do
                 for _,e in ipairs(list) do
-                    if same(e,"Whirl") and e.special=="whirl" then e.duration=math.max(e.duration,os.clock()-e.impact+(a.whirl.time or 8)) end
+                    if same(e,"Whirl") and e.special=="whirl" then
+                        e.duration=math.max(e.duration,os.clock()-e.impact+(a.whirl.time or 8))
+                        e.spinVelocity=nil;e.samplePos=nil;e.sampleFrame=nil
+                    end
                 end
             end
             return
@@ -6262,6 +6409,7 @@ connect(event.OnClientEvent,function(kind,...)
             if same(old,attackId) then
                 if mode=="whirl" and old.special=="whirl" and old.provisional and math.abs(old.impact-at)<1 then
                     old.impact=at;old.duration=duration;old.timestamped=true;old.provisional=false
+                    if not table.find(pending,old) and canQueue(old) then queue(old) end
                     return
                 end
                 if mode=="snore" and old.responded and math.abs(old.impact-at)<.35 then return end
@@ -6454,13 +6602,7 @@ connect(event.OnClientEvent,function(kind,...)
         end
         if mob and mob.id=="TheIndolentTreent" and a and id=="Whirl" and a.whirl then
             local at=os.clock()+math.max(0,windup+(tonumber(hold) or 0))
-            local existing=false
-            for _,old in ipairs(previews) do
-                if old.special=="whirl" and old.handle and (old.handle==handle or (model and mobState.resolve(old.handle)==model)) and math.abs(old.impact-at)<1 then existing=true;break end
-            end
-            if not existing then
-                queue({handle=handle,attack=a,bossData=mob,action="parry",name=id,special="whirl",impact=at,duration=math.min(tonumber(a.whirl.time) or 8,15),charge=true,chargeStarted=true,contact=indolentContact,provisional=true})
-            end
+            sprintState.whirlWarning(handle,a,mob,at)
         end
         if mob and mob.id=="NeriusTheEvilTreant" and a and (id=="SwordSkewer" or id=="SwordTempest") then
             -- Native telegraph is the anchor; every scheduled strike has its own entry.
@@ -6653,6 +6795,10 @@ connect(event.OnClientEvent,function(kind,...)
             return
         end
         if a and (a.feint or a.id=="BlightBrand" or a.id=="HeartbeatPulse" or a.id=="SwordLunge" and a.kind=="lunge") then return end
+        if a and a.id=="Whirl" and a.whirl and mob and mob.id=="TheIndolentTreent" then
+            sprintState.whirlWarning(handle,a,mob,receivedAt+math.max(0,duration),center,radius,follow)
+            return
+        end
         if a and (a.id=="Snore" or a.id=="LogRoll" or a.id=="Whirl") then
             for _,e in ipairs(previews) do
                 if e.special and e.name==a.id and e.handle and (e.handle==handle or (model and mobState.resolve(e.handle)==model)) then return end
@@ -6724,7 +6870,7 @@ connect(event.OnClientEvent,function(kind,...)
                 if ok then entry.groundY=y end
             end
             if entry.bossCircle and id=="Trample" and neriusGuide.matchStomp(entry) then return end
-            if entry.bossCircle and (id=="SwordTempest" or id=="TempestFinale" or id=="TempestSpinLow") and neriusGuide.tempestArea(entry) then return end
+            if entry.bossCircle and (id=="SwordTempest" or id=="TempestFinale" or id=="TempestSpinLow" or id=="TempestSpinRise" or id=="TempestLeap") and neriusGuide.tempestArea(entry) then return end
             -- Ignore retransmissions of the same warning, but retain distinct hits.
             for _,old in ipairs(previews) do
                 if (old.bossCircle or old.mobData==mob) and old.handle==handle and old.name==id and old.center and (old.center-center).Magnitude<.5 and math.abs(old.impact-entry.impact)<.045 and math.abs(old.radius-radius)<.1 then return end
@@ -6786,11 +6932,11 @@ connect(event.OnClientEvent,function(kind,...)
                         if e.ringProjectile then deadline=e.ringDispatchedAt or e.ringContactAt end
                         -- An older hit from this mob cannot consume a future Whirl.
                         if e.special=="whirl" then
-                            deadline=e.attempt and e.attempt.contact
+                            deadline=e.spinDeadline
                             if deadline and receivedAt<deadline-.035 then deadline=nil end
                         end
                         -- Feedback from the slam itself must not consume its traveling wave.
-                        if (e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestFinale or e.tempestLowSpin or e.tempestFrenzy) and not (e.attempt or e.dispatched) then deadline=nil end
+                        if (e.growth or e.ensnare or e.lifeRing or e.pulseRing or e.tempestSequence) and not (e.attempt or e.dispatched) then deadline=nil end
                         if e.ensnare and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.3) then deadline=nil end
                         if e.lifeRing and deadline and (receivedAt<deadline-.035 or receivedAt>deadline+.25) then deadline=nil end
                         if deadline and not e.responded then
@@ -6819,7 +6965,9 @@ connect(event.OnClientEvent,function(kind,...)
                 if best then
                     best.dispatched=best.dispatched or (best.attempt and best.attempt.action);best.responded=true;best.attempt=nil
                     if best.special=="whirl" then
-                        best.dispatched=nil;best.retryUntil=nil;best.retryAfter=nil
+                        best.dispatched=nil;best.retryUntil=nil;best.retryAfter=nil;best.spinDeadline=nil
+                        local again=math.max(.25,tonumber(best.attack.whirl.again) or .6)
+                        best.nextTry=receivedAt+again-sprintState.spinLead(best,receivedAt,receivedAt)-math.min(.12,(smoothedPing or 0)*.5)
                     end
                     if fighting and best.lobFlight and sprintState.fightDefenseNote then
                         local root=getRoot()
@@ -6945,7 +7093,7 @@ connect(Run.Heartbeat,function(dt)
                 else
                     -- Unknown controller layouts are not blindly spammed.
                     if e.special=="whirl" then
-                        e.responded=true;e.retryAfter=nil
+                        e.retryAfter=nil -- await actual Whirl contact feedback
                     else
                         e.dispatched=a.action
                     end
@@ -6965,7 +7113,11 @@ connect(Run.Heartbeat,function(dt)
                 elseif (e.neriusLunge or e.timestamped) and smoothedPing and now-lastGoodPing<=3 then
                     lead=math.max(.015,lead-smoothedPing*.5)
                 end
-                if action=="parry" and e.other then
+                if action=="parry" and e.tempestSequence then
+                    local ping=smoothedPing and now-lastGoodPing<=3 and smoothedPing or 0
+                    local window=tonumber(cfg.Block.parryWindow) or .2
+                    lead=math.min((e.swingInterval or .35)-.035,ping+window*.40+math.min(.025,frameTime+jitter*.35))
+                elseif action=="parry" and e.other then
                     lead=sprintState.mix.lead(e,now)
                 elseif action=="parry" and e.special=="whirl" then
                     lead=sprintState.spinLead(e,at,now)
@@ -6992,7 +7144,7 @@ connect(Run.Heartbeat,function(dt)
                 end
                 local readyAt=feintState.readyAt(action,native)
                 local canRespond=inDanger and now>=readyAt
-                if e.meleeTrack and action=="parry" and native.block then canRespond=false end
+                if (e.meleeTrack or e.tempestSequence or e.special=="whirl") and action=="parry" and native.block then canRespond=false end
                 if e.other and now>=at-lead then
                     e.skip=not inDanger and "outside attack hitbox" or now<readyAt and "cooldown"
                         or native.block and "already blocking" or "input unavailable"
@@ -7012,7 +7164,7 @@ connect(Run.Heartbeat,function(dt)
                     local recovery=action=="dodge" and cfg.feintRecoveryFor(player:GetAttribute("WeaponType")) or 0
                     local extra=math.max(defendSwing and .075 or fighting and .24 or (nerius and .14 or .035),frameTime*2)+recovery
                     local early=(defendSwing or mobRecovery or nerius or fighting) and own.kind=="m1" and own.hit-now<=.12 and at-now<=lead+extra+.12
-                    if (not e.meleeTrack or at-now>math.max(.025,frameTime*1.5)) and (not defendSwing or (now<at-.025 and readyAt<=at)) and (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
+                    if (not (e.meleeTrack or e.tempestSequence or e.special=="whirl") or at-now>math.max(.025,frameTime*1.5)) and (not defendSwing or (now<at-.025 and readyAt<=at)) and (now>=at-lead-extra or early) and now<=at+.015 and (not feintAt or at<feintAt) then feintCandidate=e;feintAt=at end
                 end
                 if canRespond and now>=at-lead and now<=at+.015 then
                     if not chosen or at<chosenAt then chosen=e;chosenAt=at;chosenAction=action end
@@ -7078,7 +7230,8 @@ connect(Run.Heartbeat,function(dt)
         else chosen.responded=true end
         if chosen.special=="whirl" then
             chosen.retryUntil=nil;chosen.retryAfter=nil
-            chosen.nextTry=now+math.max(.25,tonumber(chosen.attack.whirl.again) or .6)
+            chosen.spinDeadline=chosenAt
+            chosen.nextTry=chosenAt+math.max(.25,tonumber(chosen.attack.whirl.again) or .6)-sprintState.spinLead(chosen,chosenAt,now)
         elseif chosenIndex and chosen.special and not fighting then table.remove(pending,chosenIndex) end
         lastAction=now
         if chosenAction=="parry" then lastParry=now else lastDodge=now end
@@ -9977,7 +10130,7 @@ startup.stage="Initializing auto fight"
     -- oriented combat box. Keep ordinary targets and missing box data unchanged.
     function fight.meleePoint(handle,origin,fallback)
         if not mobState.boxOf then return fallback,true end
-        local ok,box,size=pcall(mobState.boxOf,handle)
+        local ok,box,size=pcall(sprintState.baseMobBox or mobState.boxOf,handle)
         if not ok or typeof(box)~="CFrame" or typeof(size)~="Vector3"
             or size.X<=0 or size.Z<=0 or size.Y<=0 or math.max(size.X,size.Z)<8 then
             return fallback,true
@@ -11169,7 +11322,7 @@ startup.stage="Loading profiles"
         local kb={}
         for k,v in pairs(binds) do kb[k]={key=v.key and v.key.Name or "",mode=v.mode} end
         local defense=sprintState.profileDefense()
-        return {expansion=sprintState.expansionSnapshot(),skillTravel=sprintState.skillSnapshot(),
+        return {npcBounds=sprintState.npcBoundsSnapshot(),expansion=sprintState.expansionSnapshot(),skillTravel=sprintState.skillSnapshot(),
             route=sprintState.routeSnapshot(),resources=sprintState.resourceSnapshot(),
             parry=defense.parry,dodge=defense.dodge,hitboxes=showHitboxes,background=backgroundParry,teamDeathblows=feintState.teamDeathblows,ignorePlayers=defense.ignore,ignoreAllies=ignoreAllies,clash=defense.clash,leoEscape=sprintState.leo.enabled,mixup=table.clone(sprintState.mix.o),gather=autoGather,tame=aurora.tame,feint=defense.feint,sprint=sprintState.enabled,agility={value=agilityState.value,enabled=agilityState.enabled},binds=kb,movement=movementState.snapshot(),visuals=visualProfiles.snapshot(),fightMobs=sprintState.fightSnapshot(),fightOptions=sprintState.fightOptions()}
     end
@@ -11193,6 +11346,7 @@ startup.stage="Loading profiles"
         sprintState.routeLoad(profile.route)
         sprintState.skillLoad(profile.skillTravel)
         sprintState.expansionLoad(profile.expansion)
+        sprintState.npcBoundsLoad(profile.npcBounds)
         discoverCallbacks()
         setDefense("parry",profile.parry==true and not (binds.parry.key and binds.parry.mode=="Hold"))
         setDefense("dodge",profile.dodge==true and not (binds.dodge.key and binds.dodge.mode=="Hold"))
@@ -11260,10 +11414,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.50] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.51] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.50 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.51 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -11284,7 +11438,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.50] Starting...")
+print("[Rin Hub V7.51] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
