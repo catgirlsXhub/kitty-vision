@@ -3,7 +3,8 @@ if game.GameId ~= 10773025436 then
     warn("[Rin Hub] Link Start universe required.")
     return
 end
--- Rin Hub V7.44 | Combat and Gathering | authorized testing use only
+-- Rin Hub V7.45 | Combat and Gathering | authorized testing use only
+-- V7.45: Draggable public chat log under Visuals.
 -- V7.44: Skill travel, boss door alerts and 10-stud hitbox limit.
 -- V7.43: Per-move player hitbox settings.
 -- V7.42: Independent player hitbox outline switch.
@@ -189,7 +190,7 @@ do
     ramp(word,white,ice,iris)
     label(topBar,"A U R O R A",89,45,136,17,10,true,ice)
     label(topBar,"LINK START",549,17,110,20,11,true,COLORS.text,Enum.TextXAlignment.Right)
-    label(topBar,"V7.44",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
+    label(topBar,"V7.45",549,38,110,20,11,true,ice,Enum.TextXAlignment.Right)
     function aurora.reveal()
         local tween=game:GetService("TweenService")
         for i,v in ipairs({mark,moon,orbit}) do
@@ -8288,7 +8289,119 @@ startup.stage="Initializing visuals"
     -- Use the game's visible leaderboard rows; resolve a fresh identity on every
     -- click because the leaderboard reuses its rows while scrolling.
     heading(page,"CAMERA",6,690,474)
-    page.CanvasSize=UDim2.fromOffset(0,1120)
+    page.CanvasSize=UDim2.fromOffset(0,1184)
+    -- Local, session-only log of delivered public player messages.
+    local chatLog={enabled=false}
+    ;(function()
+        local button=switch(page,"Chat Log",6,1112,474,"Public messages · minimize to keep collecting",54)
+        local chat=game:GetService("TextChatService")
+        local measure=game:GetService("TextService")
+        local box=new("Frame",gui,{Name="PublicChatLog",Visible=false,Active=true,ClipsDescendants=true,
+            Size=UDim2.fromOffset(352,286),Position=UDim2.fromOffset(18,144),BackgroundColor3=COLORS.panel,
+            BorderSizePixel=0,BackgroundTransparency=.04})
+        round(box,12);stroke(box,COLORS.accentStroke)
+        local scale=new("UIScale",box,{Scale=1})
+        local header=label(box,"",14,0,187,42,13,true,COLORS.white)
+        header.Active=true
+        local clear=smallButton(box,"Clear",203,7,62,28)
+        local fold=smallButton(box,"−",271,7,32,28)
+        local close=smallButton(box,"×",309,7,32,28)
+        local list=new("ScrollingFrame",box,{Position=UDim2.fromOffset(8,44),Size=UDim2.fromOffset(336,232),
+            CanvasSize=UDim2.fromOffset(0,0),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,
+            ScrollBarImageColor3=COLORS.accentStroke,ScrollingDirection=Enum.ScrollingDirection.Y})
+        new("UIListLayout",list,{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)})
+        local empty=label(box,"Waiting for public chat…",14,118,324,42,13,false,COLORS.dim,Enum.TextXAlignment.Center)
+        local rows,seen={},{}
+        local serial,height,unread=0,0,0
+        local folded,drag,start,origin=false,nil,nil,nil
+        local function place(pos)
+            local view=gui.AbsoluteSize
+            scale.Scale=math.min(1,view.X/364,view.Y/300)
+            local x=math.clamp(pos.X,0,math.max(0,view.X-352*scale.Scale))
+            local y=math.clamp(pos.Y,0,math.max(0,view.Y-(folded and 42 or 286)*scale.Scale))
+            box.Position=UDim2.fromOffset(x,y)
+        end
+        local function refresh()
+            header.Text="Chat Log  ·  "..#rows..(unread>0 and ("  (+"..unread..")") or "")
+            empty.Visible=#rows==0 and not folded
+            list.Visible=not folded
+            fold.Text=folded and "+" or "−"
+            box.Size=UDim2.fromOffset(352,folded and 42 or 286)
+        end
+        local function reset()
+            for _,r in ipairs(rows) do r.node:Destroy() end
+            table.clear(rows);table.clear(seen)
+            serial,height,unread=0,0,0
+            list.CanvasSize=UDim2.fromOffset(0,0)
+            list.CanvasPosition=Vector2.new(0,0)
+            refresh()
+        end
+        function chatLog.set(on)
+            chatLog.enabled=on;box.Visible=on
+            paintSwitch(button,on)
+            if not on then drag=nil;folded=false;reset() end
+            refresh();place(box.AbsolutePosition)
+        end
+        local function receive(msg)
+            if not chatLog.enabled or msg.Status~=Enum.TextChatMessageStatus.Success then return end
+            local source,channel=msg.TextSource,msg.TextChannel
+            if not source or not channel or channel.Name~="RBXGeneral" then return end
+            local text=msg.Text
+            if not text or not text:find("%S") then return end
+            local id=msg.MessageId
+            if id=="" then id=nil end
+            if id and seen[id] then return end
+            local prefix=(msg.PrefixText or ""):gsub("<[^>]*>",""):gsub("%s*:%s*$","")
+            if prefix=="" then prefix=source.Name end
+            local y=list.CanvasPosition.Y
+            local follow=y>=height-232-10
+            local h=math.max(18,measure:GetTextSize(text,13,Enum.Font.Gotham,Vector2.new(304,10000)).Y+4)
+            serial=serial+1
+            local node=new("Frame",list,{LayoutOrder=serial,Size=UDim2.fromOffset(328,h+30),BorderSizePixel=0,BackgroundColor3=COLORS.row})
+            round(node,7)
+            local name=label(node,prefix,10,4,232,18,12,true,source.UserId==player.UserId and COLORS.white or COLORS.text)
+            name.TextWrapped=false;name.TextTruncate=Enum.TextTruncate.AtEnd
+            label(node,os.date("%H:%M:%S"),244,4,74,18,11,false,COLORS.dim,Enum.TextXAlignment.Right)
+            label(node,text,10,23,308,h,13,false,COLORS.text)
+            local size=h+34
+            table.insert(rows,{node=node,size=size,id=id})
+            if id then seen[id]=true end
+            height=height+size
+            if #rows>150 then
+                local old=table.remove(rows,1)
+                if old.id then seen[old.id]=nil end
+                old.node:Destroy();height=height-old.size;y=math.max(0,y-old.size)
+            end
+            if folded then unread=unread+1 end
+            list.CanvasSize=UDim2.fromOffset(0,height)
+            list.CanvasPosition=Vector2.new(0,follow and math.max(0,height-232) or y)
+            refresh()
+        end
+        connect(chat.MessageReceived,receive)
+        connect(button.Activated,function() chatLog.set(not chatLog.enabled) end)
+        connect(close.Activated,function() chatLog.set(false) end)
+        connect(clear.Activated,reset)
+        connect(fold.Activated,function()
+            folded=not folded
+            if not folded then unread=0 end
+            refresh();place(box.AbsolutePosition)
+        end)
+        connect(header.InputBegan,function(i)
+            if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
+                drag=i;start=i.Position;origin=box.AbsolutePosition
+            end
+        end)
+        connect(UIS.InputChanged,function(i)
+            if drag and (i==drag or (drag.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then
+                place(Vector2.new(origin.X+i.Position.X-start.X,origin.Y+i.Position.Y-start.Y))
+            end
+        end)
+        connect(UIS.InputEnded,function(i) if i==drag then drag=nil end end)
+        connect(UIS.WindowFocusReleased,function() drag=nil end)
+        connect(gui:GetPropertyChangedSignal("AbsoluteSize"),function() place(box.AbsolutePosition) end)
+        chatLog.set(false)
+    end)()
+
     -- Track the entrance independently of player ESP, even while the menu is closed.
     local doorWatch={enabled=false}
     ;(function()
@@ -8746,7 +8859,7 @@ startup.stage="Initializing visuals"
     end
     connect(spectateBtn.Activated,function() setSpectate(not spectateEnabled) end)
     function visualProfiles.snapshot()
-        local result={bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
+        local result={chatLog=chatLog.enabled,bossDoorNotifier=doorWatch.enabled,spectate=spectateEnabled,nightMode=night.enabled,hidePlayerList=playerList.hidden,questCompletionMeow=questMeow.enabled,esp={},oreFilter={default=ore.default,overrides=table.clone(ore.overrides)},ingredientFilter={default=ingredients.default,overrides=table.clone(ingredients.overrides)},treeFilter={default=trees.default,overrides=table.clone(trees.overrides)}}
         result.mobFilter={default=mobs.default,overrides=table.clone(mobs.overrides)}
         for _,name in ipairs(categories) do
             local st=settings[name]
@@ -8796,6 +8909,7 @@ startup.stage="Initializing visuals"
         if type(profile.spectate)=="boolean" then setSpectate(profile.spectate) end
         if type(profile.nightMode)=="boolean" then setNight(profile.nightMode) end
         if type(profile.hidePlayerList)=="boolean" then playerList.set(profile.hidePlayerList) end
+        if type(profile.chatLog)=="boolean" then chatLog.set(profile.chatLog) end
         if type(profile.bossDoorNotifier)=="boolean" then doorWatch.set(profile.bossDoorNotifier) end
         if type(profile.questCompletionMeow)=="boolean" then questMeow.set(profile.questCompletionMeow) end
         paint()
@@ -10658,10 +10772,10 @@ aurora.reveal()
 connect(panel:GetPropertyChangedSignal("Visible"),function()
     if panel.Visible then aurora.reveal() end
 end)
-print("[Rin Hub V7.44] Startup complete. Right Shift toggles menu.")
+print("[Rin Hub V7.45] Startup complete. Right Shift toggles menu.")
 end
 local function reportStartupFailure(reason)
-    local message="Rin Hub V7.44 startup failed during "..startup.stage..": "..tostring(reason)
+    local message="Rin Hub V7.45 startup failed during "..startup.stage..": "..tostring(reason)
     warn("[Rin Hub] "..message)
     -- Preserve a visible diagnostic instead of silently removing the only UI.
     local ok,reportError=pcall(function()
@@ -10682,7 +10796,7 @@ local function reportStartupFailure(reason)
     end)
     if not ok then warn("[Rin Hub] Diagnostic display unavailable: "..tostring(reportError)) end
 end
-print("[Rin Hub V7.44] Starting...")
+print("[Rin Hub V7.45] Starting...")
 local success, startupError = xpcall(startRinHub, function(err)
     if debug and type(debug.traceback)=="function" then return debug.traceback(tostring(err),2) end
     return tostring(err)
