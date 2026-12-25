@@ -1,4 +1,5 @@
 -- Kitty Hub X | Mafia Edition - standalone Roblox LocalScript
+-- V18.1: Snowman ESP, night gaze attribution and packed pointing updates.
 -- V18.0: Velvet dashboard, role nameplates and lobby-aware startup.
 -- V17.32: experimental Harbinger dwell scoring, repeat attention, and optional role-selection head dip.
 -- V17.31: opt-in experimental discussion head-gaze correlation with explicit Omen targets.
@@ -184,7 +185,7 @@ function skin.brand(nav)
  local face=frame(tile,UDim2.fromOffset(7,13),UDim2.fromOffset(24,17),'shell',9)
  for _,x in ipairs({6,15}) do skin.line(face,x,6,3,5,'accent') end
  label(nav,'Kitty Hub X',UDim2.fromOffset(58,15),UDim2.fromOffset(110,23),'ink',16,true)
- label(nav,'MAFIA   /   18.0',UDim2.fromOffset(59,37),UDim2.fromOffset(109,18),'accent',10,true)
+ label(nav,'MAFIA   /   18.1',UDim2.fromOffset(59,37),UDim2.fromOffset(109,18),'accent',10,true)
  skin.line(nav,14,69,142,1,'line')
  label(nav,'WORKSPACE',UDim2.fromOffset(16,76),UDim2.fromOffset(144,18),'muted',10,true)
 end
@@ -2074,7 +2075,7 @@ end
 local function setupOverlay()
  local CS=game:GetService('CollectionService')
  local Run=game:GetService('RunService')
- local opts={players=true,medkits=false,votes=false,boxes=true}
+ local opts={players=true,medkits=false,snowmen=false,votes=false,boxes=true}
  local appearance={playerSize=100,medkitSize=100,playerFill=45,medkitFill=45,sliders={},ranges={},drag=nil}
  local factions={mafia='mafia',witch='mafia',harbinger='veil',mirage='veil',poisoner='veil',saboteur='veil',civilian='town',detective='town',doctor='town',detainer='town',judge='town',suppressor='town',vigilante='town',janitor='town',jester='neutral',bodyguard='dynamic',veil='veil'}
  local factionColors={mafia=rgb('FF3333'),veil=rgb('FFDD00'),town=rgb('44DD77'),neutral=rgb('BB77FF'),dynamic=rgb('AAAAAA')};local doctorColor=rgb('429DFF');local vigilanteColor=rgb('B66BFF')
@@ -2100,7 +2101,7 @@ local function setupOverlay()
   local side=factions[key] or key
   local custom=appearance.roleRGB[key] or appearance.roleRGB[side]
   if custom then return custom end
-  if appearance.theme=='Basic' then return base end
+  if key=='snowman' or appearance.theme=='Basic' then return base end
   local palette=appearance.getTheme().colors
   local color=rgb(palette[key] or palette[side] or palette.unknown)
   local shades={witch=.26,harbinger=.05,mirage=.22,poisoner=-.17,saboteur=-.06,detective=.18,detainer=-.12,judge=.28,suppressor=-.05,bodyguard=.12,jester=.15}
@@ -2127,7 +2128,7 @@ local function setupOverlay()
   table.clear(self.queue);table.clear(self.recent)
   for _,entry in ipairs(self.visible) do entry:Destroy() end
   table.clear(self.visible)
-  if reset then self.harbGaze={};self.harbLabels={};self.harbPhase=nil;self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.guardHistory={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
+  if reset then self.redSample=nil;self.pendingHex=nil;self.harbGaze={};self.harbLabels={};self.harbPhase=nil;self.corpseModels={};self.bodyWatch={};self.witchConverted={};self.witchLabels={};self.witchHistory={};self.witchRosterKillers={};self.witchActors={};self.witchFrame=nil;self.witchObserved={};table.clear(self.seen);table.clear(self.guns);table.clear(self.terror);table.clear(self.haunts);table.clear(self.hauntFacing);self.lastHaunt=-math.huge;self.lastHauntActor=nil;self.lastHauntText=nil;table.clear(self.deduced);if self.deducedSides then table.clear(self.deducedSides) end;self.roster=nil;self.rosterUsers=nil;self.rosterChanged=false;self.veilActions={};self.veilLiving={};self.omenPair=nil;self.veilLoss=false;self.omenReasons={};self.soloOmen=nil;self.veilPhaseName=nil;self.nightVeil=nil;self.witchLeft=false;self.mafiaDeparted={};self.guardHistory={};self.mafiaHighlightPeak=0;self.lastMafia=nil;self.lastMafiaCandidate=nil end
  end
  function notices:pump()
   if not alive or (not self.enabled and not (self.queue[1] and self.queue[1].force)) then return end
@@ -2222,7 +2223,7 @@ local function setupOverlay()
  function voteState:reset()
   self.previous=nil;self.source=nil;self.phase=nil;self.signature=nil;self.public=nil;self.received=false
   table.clear(self.changes);table.clear(self.counts);table.clear(self.leaders);table.clear(self.rows);table.clear(self.looks);table.clear(self.guesses);table.clear(self.pointPositions)
-  if self.layer then self.layer:Destroy();self.layer=nil end
+  if self.layer then self.layer:Destroy();self.layer=nil;self.counter=nil end
  end
  function voteState:observeLooks(players,phase,now)
   if phase~='Voting' then table.clear(self.looks);table.clear(self.guesses);table.clear(self.pointPositions);return end
@@ -2259,14 +2260,14 @@ local function setupOverlay()
     local c=v.char
     local entry=self.pointPositions[uid]
     if entry and entry.character~=c then self.pointPositions[uid]=nil;entry=nil end
-    local target,aimPoint
+    local target
     if entry then
      -- Native pointingService.updateArmPointing is the same world position
      -- used by pointingController to animate the remote arm. 'r' means release.
-     if entry.position then target=pickEndpoint(uid,entry.position);aimPoint=entry.position end
+     if entry.position then target=pickEndpoint(uid,entry.position) end
     end
-    if not target and (not entry or entry.position~=nil) then
-     -- If the public endpoint does not resolve, retry the visible arm ray.
+    if not target and not entry then
+     -- Arm rays are only a fallback before the first native pose arrives.
      -- Do not substitute head direction or infer a target from nearby angles.
      local arm=c:FindFirstChild('RightUpperArm');local lower=c:FindFirstChild('RightLowerArm');local hand=c:FindFirstChild('RightHand')
      local joint=arm and arm:FindFirstChild('RightShoulder')
@@ -2284,10 +2285,10 @@ local function setupOverlay()
          end
         end
        end
-       local first,firstPoint=trace(fore.Unit)
-       local second,secondPoint=trace(av.Unit)
-       if first and (not second or first==second) then target=first;aimPoint=firstPoint
-       elseif second and not first then target=second;aimPoint=secondPoint end
+       local first=trace(fore.Unit)
+       local second=trace(av.Unit)
+       if first and (not second or first==second) then target=first
+       elseif second and not first then target=second end
       end
      end
     end
@@ -2295,15 +2296,9 @@ local function setupOverlay()
      local old=self.looks[uid];local dest=roster[target]
      local continuous=old and old.target==target and old.char==c and old.targetChar==dest.char and now-old.last<=1.2
      local since=continuous and old.since or now
-     local stable=now-since>=.12
-     -- A steady visible point is an estimated lock, not a submitted ballot.
-      local relativeAim=aimPoint and dest.root.CFrame:PointToObjectSpace(aimPoint) or nil
-      local steady=continuous and relativeAim and old.aimAnchor and (relativeAim-old.aimAnchor).Magnitude<=.35
-      local aimSince=steady and old.aimSince or now
-      local aimAnchor=steady and old.aimAnchor or relativeAim
-      local held=relativeAim~=nil and now-aimSince>=1.5
-     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.player==player and 'YOU' or dest.name,since=since,last=now,stable=stable,held=held,aimAnchor=aimAnchor,aimSince=aimSince}
-     if held then nextCounts[target]=(nextCounts[target] or 0)+1 end
+     local stable=entry~=nil or now-since>=.16
+     nextLooks[uid]={target=target,char=c,targetChar=dest.char,name=dest.player==player and 'YOU' or dest.name,since=since,last=now,stable=stable}
+     if stable then nextCounts[target]=(nextCounts[target] or 0)+1 end
     end
    end
   end
@@ -2330,7 +2325,7 @@ local function setupOverlay()
     if source=='public' then n=n or 0
     else
      local billboard=char and char:FindFirstChild('voteBillboard')
-     local text=billboard and billboard:FindFirstChild('Votes')
+     local text=billboard and billboard:FindFirstChild('Votes',true)
      n=text and (text:IsA('TextLabel') or text:IsA('TextButton')) and tonumber(text.Text) or nil
      if n and n>=0 and n<math.huge and n%1==0 then counts[uid]=n else n=nil end
     end
@@ -2355,19 +2350,26 @@ local function setupOverlay()
   end
   for uid,ch in pairs(self.changes) do if ch.untilAt<=now or counts[uid]==nil then self.changes[uid]=nil end end
   self.previous=table.clone(counts);self.counts=counts;self.tied=leaders>1
-  table.sort(entries,function(x,y) if x.count==y.count then return x.uid<y.uid end;return x.count>y.count end)
+  -- The local player has no overhead ESP. Display personal counts separately.
+  local watching=self.guesses[player.UserId] or 0
+  local mine=counts[player.UserId]
+  if (mine or 0)>0 or watching>0 then
+   if not self.layer then
+    self.layer=new('ScreenGui',{Name='KittyMeetingVotes',ResetOnSpawn=false,DisplayOrder=12},pg)
+    self.counter=new('TextLabel',{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,8),Size=UDim2.fromOffset(244,28),
+     BackgroundColor3=rgb('151826'),BackgroundTransparency=.14,BorderSizePixel=0,TextColor3=rgb('FFE7EE'),TextSize=12,Font=Enum.Font.GothamBold},self.layer)
+    new('UICorner',{CornerRadius=UDim.new(0,8)},self.counter)
+   end
+   self.counter.Text=string.format('EYEING YOU  %d   ·   VOTES ON YOU  %s',watching,mine~=nil and tostring(mine) or '—')
+  elseif self.layer then self.layer:Destroy();self.layer=nil;self.counter=nil end
 
  end
  function voteState:label(plr)
   local lines={};local uid=plr.UserId;local n=self.counts[uid];local look=self.looks[uid]
-  if look and look.stable then lines[#lines+1]=(look.held and 'VOTED ' or 'EYEING ')..look.name end
-  local estimated=self.phase=='Voting' and (self.guesses[uid] or 0) or 0
-  if n~=nil then
-   lines[#lines+1]=string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')
-   if estimated>0 and estimated~=n then lines[#lines+1]=string.format('%d EST. %s',estimated,estimated==1 and 'VOTE' or 'VOTES') end
-  elseif estimated>0 then
-   lines[#lines+1]=string.format('%d %s (EST.)',estimated,estimated==1 and 'VOTE' or 'VOTES')
-  end
+  if look and look.stable then lines[#lines+1]='EYEING '..look.name end
+  local eyes=self.phase=='Voting' and (self.guesses[uid] or 0) or 0
+  if n~=nil then lines[#lines+1]=string.format('%d %s',n,n==1 and 'VOTE' or 'VOTES')
+  elseif eyes>0 then lines[#lines+1]=string.format('%d EYEING',eyes) end
   return #lines>0 and table.concat(lines,'\n') or nil
  end
  local function clearClues()
@@ -2422,7 +2424,7 @@ local function setupOverlay()
   if worldOverlay then pcall(function() worldOverlay:Destroy() end);worldOverlay=nil end
   svc=nil;hl=nil;empBus=nil;roleCtrl=nil;ownRoleCache=nil;roleServiceCache=nil;table.clear(roleDiagnostics);resolvingCore=false;resolvingOptional=false;lastError=nil
  end
- local function any() return opts.players or opts.medkits end
+ local function any() return opts.players or opts.medkits or opts.snowmen end
  local function readRound()
   if not svc then return false,'Waiting for game services' end
   local ok,started,phase,blackout=pcall(function()
@@ -2560,16 +2562,34 @@ local function setupOverlay()
   if opts.votes then
    bindRoleSource('nativePointing',function()
     local sourceEpoch=epoch
+    local ok,codec=pcall(function() return require(RS.shared.modules.armPoseCodec) end)
     return existingService('pointingService').updateArmPointing:connect(function(data)
-     if not alive or epoch~=sourceEpoch or not opts.players or not opts.votes or type(data)~='table' then return end
-     local ok,phase=pcall(function() return svc.gamePhase:get() end)
-     if not ok or phase~='Voting' then return end
-     for key,value in pairs(data) do
-      local uid=tonumber(key);local p=uid and Players:GetPlayerByUserId(uid)
-      if p and p~=player and p.Character then
-       if value=='r' then voteState.pointPositions[uid]={character=p.Character,position=nil};voteState.looks[uid]=nil
-       elseif typeof(value)=='Vector3' and value.X==value.X and value.Y==value.Y and value.Z==value.Z and value.Magnitude<math.huge then voteState.pointPositions[uid]={character=p.Character,position=value} end
+     if not alive or epoch~=sourceEpoch or not opts.players or not opts.votes then return end
+     local success,phase=pcall(function() return svc.gamePhase:get() end)
+     if not success or phase~='Voting' then return end
+     local function record(uid,value)
+      local p=uid and Players:GetPlayerByUserId(uid)
+      if not p or p==player or not p.Character then return end
+      if value==nil or value=='r' then
+       voteState.pointPositions[uid]={character=p.Character};voteState.looks[uid]=nil
+      elseif typeof(value)=='Vector3' and value.Magnitude<math.huge then
+       voteState.pointPositions[uid]={character=p.Character,position=value}
       end
+     end
+     if typeof(data)=='buffer' and ok then
+      for i=1,codec.count(data) do
+       local uid,point=codec.read(data,i)
+       record(uid,point)
+      end
+     elseif typeof(data)=='buffer' and buffer.len(data)%21==0 then
+      -- Same layout as the uploaded armPoseCodec, if the module is unavailable.
+      for offset=0,buffer.len(data)-21,21 do
+       local flag=buffer.readu8(data,offset+8)
+       local point=flag~=0 and Vector3.new(buffer.readf32(data,offset+9),buffer.readf32(data,offset+13),buffer.readf32(data,offset+17)) or nil
+       record(buffer.readf64(data,offset),point)
+      end
+     elseif type(data)=='table' then
+      for key,value in pairs(data) do record(tonumber(key),value) end
      end
     end)
    end)
@@ -3395,93 +3415,118 @@ local function setupOverlay()
    if side=='mafia' and roleCandidate(p,'mafia',counts,own) then return 'mafia' end
   end
  end
- -- Correlation is separate from native silence detection. Count only base Mafia ESP members.
+ -- Only sample the red roster during play. Never infer the caster from meeting seating.
+ function notices:sampleRed(list,red,now)
+  local roots={}
+  for _,p in ipairs(list) do
+   local r,c=livingRoot(p)
+   if r then
+    local h=c:FindFirstChild('Head')
+    if not h or not h:IsA('BasePart') then h=r end
+    roots[p]={char=c,pos=r.Position,head=h.Position,look=h.CFrame.LookVector,body=r.CFrame.LookVector}
+   end
+  end
+  local frame={at=now,targets={}}
+  for victim,v in pairs(roots) do
+   local nearest
+   for actor,char in pairs(red) do
+    local a=roots[actor]
+    if a and actor~=victim and a.char==char then
+     local d=v.pos-a.pos
+     local distance=d.Magnitude
+     if distance<=15 and distance>.05 then
+      local head=v.head-a.head
+      local flat=Vector3.new(d.X,0,d.Z)
+      local body=Vector3.new(a.body.X,0,a.body.Z)
+      local gaze=head.Magnitude>.05 and a.look:Dot(head.Unit) or -1
+      local facing=flat.Magnitude>.05 and body.Magnitude>.05 and body.Unit:Dot(flat.Unit) or -1
+      if (gaze>=.87 or (facing>=.94 and gaze>=.55)) and
+       (not nearest or distance<nearest.distance or (distance==nearest.distance and gaze>nearest.gaze)) then
+       nearest={actor=actor,actorCharacter=char,character=v.char,distance=distance,gaze=gaze,at=now}
+      end
+     end
+    end
+   end
+   frame.targets[victim]=nearest
+  end
+  local history=self.witchHistory
+  history[#history+1]=frame
+  while #history>8 or (#history>0 and now-history[1].at>.65) do table.remove(history,1) end
+  self.witchFrame=frame
+ end
  function notices:witchSilenceTick(list,counts,own,phase,now,explicit,notes)
   self.witchActors=self.witchActors or {}
   self.witchObserved=self.witchObserved or {}
   self.witchHistory=self.witchHistory or {}
-  if not notes.experimental or not opts.players then
-   self.witchFrame=nil;table.clear(self.witchObserved);table.clear(self.witchHistory);return
+  if not notes.experimental or not opts.players or own=='witch' or self.witchLeft or RS:GetAttribute('GangWarFamilies') then
+   self.redSample=nil;self.pendingHex=nil;self.witchFrame=nil;table.clear(self.witchObserved);table.clear(self.witchHistory);return
   end
   if self.witchSerial~=notes.serial then
-   self.witchSerial=notes.serial;self.witchFrame=nil;table.clear(self.witchObserved);table.clear(self.witchHistory)
+   self.witchSerial=notes.serial;self.pendingHex=nil;table.clear(self.witchObserved)
+   if not notes.selfSilenced then self.witchFrame=nil;table.clear(self.witchHistory) end
+  end
+  local red,confirmed,identified={},0,false
+  for _,p in ipairs(list) do
+   local r,c=livingRoot(p)
+   if r and p~=player then
+    local _,color,known=roleFor(p,counts,own)
+    if color==factionColors.mafia then
+     local role=self:exactMafiaRole(p,counts,own) or known
+     local w=weaponEvidence[p]
+     local stab=appearance.stab.testRoles[p]
+     if role=='witch' then identified=true
+     elseif role=='mafia' or (stab and stab.character==c) then confirmed=confirmed+1
+     elseif not role and not (w and w.character==c and (w.kind=='equipped' or w.kind=='shot' or w.kind=='aimed'))
+      and not (self.guardHistory and self.guardHistory[p.UserId]) and not (self.witchConverted and self.witchConverted[p]==c)
+      and not p:GetAttribute('Downed') and not c:GetAttribute('Downed') and not p:GetAttribute('Detained') and not c:GetAttribute('Detained') then
+      red[p]=c
+     end
+    end
+   end
   end
   local previous=self.witchFrame
-  local frame={at=now,phase=phase,targets={}}
-  local roots,red={},{}
-  for _,p in ipairs(list) do
-   local root,char=livingRoot(p)
-   if root then
-    local head=char:FindFirstChild('Head')
-    if not head or not head:IsA('BasePart') then head=root end
-    roots[p]={char=char,pos=root.Position,head=head.Position,look=head.CFrame.LookVector,bodyLook=root.CFrame.LookVector}
-    if p~=player then
-     local _,color,known=roleFor(p,counts,own)
-     if color==factionColors.mafia then red[p]={known=known} end
-    end
-   end
+  self.redSample=nil
+  if phase=='Night' and not identified then
+   self.redSample={list=list,red=red}
+   self:sampleRed(list,red,now)
   end
-  for victim,v in pairs(roots) do
-   local obs={character=v.char,count=0}
-   for actor in pairs(red) do
-    if actor~=victim then
-     local a=roots[actor]
-     if (a.pos-v.pos).Magnitude<=18 then
-      obs.count+=1
-      if obs.count==1 then
-       local delta=v.head-a.head
-       local flat=Vector3.new(v.pos.X-a.pos.X,0,v.pos.Z-a.pos.Z)
-       local body=Vector3.new(a.bodyLook.X,0,a.bodyLook.Z)
-       local facing=delta.Magnitude>.1 and a.look:Dot(delta.Unit)>=.87
-       local bodyFacing=flat.Magnitude>.1 and body.Magnitude>.1 and body.Unit:Dot(flat.Unit)>=.94
-       obs.actor=actor;obs.actorCharacter=a.char;obs.facing=facing or bodyFacing
-      else obs.actor=nil;obs.facing=false end
-     end
-    end
-   end
-   frame.targets[victim]=obs
-   local history=self.witchHistory[victim]
-   if not history or history.character~=v.char or history.phase~=phase then history={character=v.char,phase=phase,samples={}};self.witchHistory[victim]=history end
-   for i=#history.samples,1,-1 do if now-history.samples[i].at>2.5 then table.remove(history.samples,i) end end
-   if obs.count>0 then
-    history.samples[#history.samples+1]={at=now,count=obs.count,actor=obs.actor,actorCharacter=obs.actorCharacter,facing=obs.facing}
-    if #history.samples>40 then table.remove(history.samples,1) end
-   end
-   if explicit[victim.UserId]=='explicit' and self.witchObserved[victim]~=v.char then
-    self.witchObserved[victim]=v.char
-    local prior=previous and now-previous.at<=1.5 and previous.targets[victim] or nil
-    -- No attribution for a pre-existing silence on the first scan.
-    if prior and prior.character==v.char and own~='witch' then
-     local chosen=nil
-     if obs.count==1 and obs.facing and (prior.count==0 or (prior.count==1 and prior.actor==obs.actor)) then chosen=obs
-     elseif obs.count==0 and prior.count==1 and prior.facing then chosen=prior end
-     if not chosen and obs.count<=1 then
-      local candidate,conflict,hits=nil,false,0
-      for _,h in ipairs(history.samples) do
-       if h.count>1 or (h.actor and candidate and h.actor~=candidate.actor) then conflict=true;break end
-       if h.actor then candidate=candidate or h;if h.facing then hits+=1 end end
-      end
-      if not conflict and candidate and hits>=2 and (not obs.actor or obs.actor==candidate.actor) and (not prior.actor or prior.actor==candidate.actor) then chosen=candidate end
-     end
-     local actor=chosen and chosen.actor
-     if actor and red[actor] and roots[actor].char==chosen.actorCharacter and not (self.witchConverted and self.witchConverted[actor]==actor.Character) and not actor:GetAttribute('Downed') and not actor.Character:GetAttribute('Downed') and not actor:GetAttribute('Detained') and not actor.Character:GetAttribute('Detained') then
-      local known=red[actor].known
-      local exact=self:exactMafiaRole(actor,counts,own)
-      local stab=appearance.stab.testRoles[actor]
-      local w=weaponEvidence[actor]
-      local killer=(stab and stab.character==actor.Character) or (w and w.character==actor.Character and (w.kind=='equipped' or w.kind=='aimed' or w.kind=='shot'))
-      if (not known or known=='witch') and (not exact or exact=='witch') and not killer then
-       local record=self.witchActors[actor]
-       if not record or record.character~=actor.Character then
-        self.witchActors[actor]={character=actor.Character}
-        self:push('role:witch-silence:'..actor.UserId,'WITCH IDENTIFIED',self:name(actor)..' was the only nearby highlighted Mafia member facing '..self:name(victim)..' at or just before silence detection.',factionColors.mafia)
-       end
+  if identified then self.pendingHex=nil;return end
+  local function assign(actor,victim,reason)
+   self.witchActors[actor]={character=actor.Character}
+   self.pendingHex=nil;self.redSample=nil
+   self:push('role:witch-silence:'..actor.UserId,'WITCH IDENTIFIED',self:name(actor)..' '..reason..self:name(victim)..'.',factionColors.mafia)
+  end
+  for _,victim in ipairs(list) do
+   local char=victim.Character
+   if char and (explicit[victim.UserId]=='explicit' or (victim==player and notes.selfSilenced)) and self.witchObserved[victim]~=char then
+    self.witchObserved[victim]=char
+    self.pendingHex={victim=victim,character=char,roster=red}
+    if previous and now-previous.at<=.65 then
+     for i=#self.witchHistory,1,-1 do
+      local frame=self.witchHistory[i]
+      if now-frame.at>.45 then break end
+      local hit=frame.targets[victim]
+      if hit and hit.character==char and red[hit.actor]==hit.actorCharacter then
+       assign(hit.actor,victim,'was the closest red Mafia member facing ');return
       end
      end
     end
    end
   end
-  self.witchFrame=frame
+  -- Revisit only this silence's roster as further killer confirmations arrive.
+  local hex=self.pendingHex
+  if not hex or hex.victim.Character~=hex.character or confirmed<1 then return end
+  local last
+  for p,c in pairs(red) do
+   if p~=hex.victim then
+    if last or hex.roster[p]~=c then return end
+    last=p
+   end
+  end
+  for p,c in pairs(hex.roster) do
+   if p~=last and p~=hex.victim and (p.Character~=c or self:exactMafiaRole(p,counts,own)~='mafia') then return end
+  end
+  if last then assign(last,hex.victim,'was the last unidentified red Mafia member after the silence of ') end
  end
  function notices:rememberMafiaDeparture(p)
   if not lastRoundStarted then return end
@@ -4768,8 +4813,8 @@ local function setupOverlay()
    local ok,started=pcall(function() return svc.gameStarted:get() end)
    if ok and started==true then refreshOwnTeam(phase);if notices.enabled then notices:team(Players:GetPlayers(),currentOwnRole()) end end
   end
-  if not ready then notices.harbGaze={};notices.harbLabels={};notices.harbPhase=nil;notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
-  if not opts.players then notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
+  if not ready then notices.harbGaze={};notices.harbLabels={};notices.harbPhase=nil;notices.pendingHex=nil;notices.redSample=nil;notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};notices.lastMafia=nil;notices.lastMafiaCandidate=nil;appearance.stab:pause();if voteState.phase or voteState.layer then voteState:reset() end;table.clear(recoveryStates);table.clear(doorPositions);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Waiting for active round...' end;clearMarks();return end
+  if not opts.players then notices.pendingHex=nil;notices.redSample=nil;notices.witchFrame=nil;notices.witchObserved={};notices.witchHistory={};appearance.stab:pause();table.clear(recoveryStates);table.clear(silenceNotes.marked);table.clear(silenceNotes.samples);silenceNotes.scanPhase=nil;if silenceNotes.experimental and silenceNotes.diagnostic then silenceNotes.diagnostic.Text='Enable Player ESP to observe' end end
   if not camera then return end
   local wanted={};local candidates={};local highlightCount=0
   if opts.players then
@@ -4990,13 +5035,12 @@ local function setupOverlay()
    -- gameController.onTalliedVotes reads gameService.talliedVotes.votes (target UID -> count).
    -- Use only the public tally or visible native vote counters.
    local meetingVotes=nil
-   local showMeetingVotes=opts.votes and (phase=='Discussion' or phase=='Voting')
+   local showMeetingVotes=opts.votes and phase=='Voting'
    if showMeetingVotes then
-    if voteState.received and type(voteState.public)=='table' then meetingVotes=voteState.public
-    else
-     local ok,tally=pcall(function() return svc.talliedVotes:get() end)
-     if ok and type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
-    end
+    local ok,tally=pcall(function() return svc.talliedVotes:get() end)
+    if ok then
+     if type(tally)=='table' and type(tally.votes)=='table' then meetingVotes=tally.votes end
+    elseif voteState.received then meetingVotes=voteState.public end
    end
    voteState:tick(showMeetingVotes,meetingVotes,playerList,phase)
    local channelOK=pcall(refreshChannelEvidence)
@@ -5186,6 +5230,28 @@ local function setupOverlay()
     end
    end
   end
+  if opts.snowmen then
+   local folder=workspace:FindFirstChild('Snowmen')
+   if folder then
+    for _,model in ipairs(folder:GetChildren()) do
+     local a=model:IsA('Model') and anchorFor(model)
+     if a then
+      local origin=player.Character and player.Character:FindFirstChild('HumanoidRootPart')
+      local distance=(a.Position-(origin and origin.Position or camera.CFrame.Position)).Magnitude
+      local done=false
+      local items=model:FindFirstChild('Decorations')
+      if items then
+       for _,item in ipairs(items:GetChildren()) do
+        if item:GetAttribute('Decorator')==player.UserId then done=true;break end
+       end
+      end
+      local text=string.format('Snowman%s\n%d studs%s',done and ' ✓' or '',math.floor(distance+.5),done and ' · Decorated' or '')
+      if not lightweight then highlightCount=highlightCount+1 end
+      table.insert(candidates,{target=model,model=model,anchor=a,color=done and rgb('84EAC4') or rgb('82DEFF'),roleColorKey='snowman',text=text,shade=not lightweight,distance=distance})
+     end
+    end
+   end
+  end
   if opts.medkits then
    for o in pairs(medkits) do
     if o:IsDescendantOf(workspace) then
@@ -5233,7 +5299,8 @@ local function setupOverlay()
   -- Remove switched-off categories immediately without affecting the other ESP.
   for target in pairs(marks) do
    local isPlayer=target:IsA('Player') or (notices.corpseModels and notices.corpseModels[target]~=nil)
-   if (isPlayer and not opts.players) or (not isPlayer and not opts.medkits) then clearMark(target) end
+   local snow=target.Parent and target.Parent.Name=='Snowmen'
+   if (isPlayer and not opts.players) or (not isPlayer and ((snow and not opts.snowmen) or (not snow and not opts.medkits))) then clearMark(target) end
   end
   lastResolve=-math.huge;lastClueResolve=-math.huge
   if tickConnection then return end
@@ -5242,7 +5309,7 @@ local function setupOverlay()
   for _,o in ipairs(CS:GetTagged('MedkitPickup')) do medkits[o]=true end
   table.insert(hooks,CS:GetInstanceAddedSignal('MedkitPickup'):Connect(function(o) medkits[o]=true end))
   table.insert(hooks,CS:GetInstanceRemovedSignal('MedkitPickup'):Connect(function(o) medkits[o]=nil;clearMark(o) end))
-  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) notices:rememberMafiaDeparture(plr);if notices.witchHistory then notices.witchHistory[plr]=nil end;if notices.witchLabels then notices.witchLabels[plr]=nil end;if notices.witchConverted then notices.witchConverted[plr]=nil end;if notices.bodyWatch then notices.bodyWatch[plr]=nil end;if notices.witchActors then notices.witchActors[plr]=nil end;if notices.witchObserved then notices.witchObserved[plr]=nil end;if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;appearance.stab.testRoles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.haunts[plr]=nil;notices.hauntFacing[plr]=nil;if notices.lastHauntActor==plr then notices.lastHauntActor=nil;notices.lastHauntText=nil end;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
+  table.insert(hooks,Players.PlayerRemoving:Connect(function(plr) notices:rememberMafiaDeparture(plr);if notices.witchObserved then notices.witchObserved[plr]=nil end;if notices.witchLabels then notices.witchLabels[plr]=nil end;if notices.witchConverted then notices.witchConverted[plr]=nil end;if notices.bodyWatch then notices.bodyWatch[plr]=nil end;if notices.witchActors then notices.witchActors[plr]=nil end;if notices.witchObserved then notices.witchObserved[plr]=nil end;if lastRoundStarted==true or notices.rosterUsers then notices.rosterChanged=true end;appearance.stab.samples[plr]=nil;appearance.stab.pending[plr]=nil;appearance.stab.roles[plr]=nil;appearance.stab.testRoles[plr]=nil;clearMark(plr);clues[plr]=nil;notices.guns[plr]=nil;notices.terror[plr]=nil;notices.haunts[plr]=nil;notices.hauntFacing[plr]=nil;if notices.lastHauntActor==plr then notices.lastHauntActor=nil;notices.lastHauntText=nil end;notices.deduced[plr]=nil;recoveryStates[plr]=nil;doorPositions[plr]=nil;inferred[plr]=nil;weaponEvidence[plr]=nil;empEvidence[plr]=nil;channelEvidence[plr.UserId]=nil;teamRoles[plr.UserId]=nil;ownTeamRoles[plr.UserId]=nil;nativeRoleState[plr.UserId]=nil end))
   table.insert(hooks,workspace.ChildRemoved:Connect(function(o) if o.Name=='Map' then stopDoors();table.clear(recoveryStates);clearMarks();local ok,started=pcall(function() return svc.gameStarted:get() end);if not ok or started~=true then clearRoleData() end end end))
   lastResolve=-math.huge
   local elapsed=.5;local busy=false
@@ -5253,7 +5320,14 @@ local function setupOverlay()
     local ok=pcall(function() appearance.stab:sampleKnifeAnimation(Players:GetPlayers(),os.clock()) end)
     if not ok then appearance.stab.nextScan=os.clock()+.25 end
    end
-   elapsed+=dt;if elapsed<(lightweight and .65 or .4) or busy then return end;elapsed=0;busy=true
+   local sample=notices.redSample
+   local now=os.clock()
+   if sample and activeNight and opts.players and silenceNotes.experimental and silenceNotes.phase=='Night' and now>=(notices.nextRed or 0) then
+    notices.nextRed=now+.10
+    pcall(notices.sampleRed,notices,sample.list,sample.red,now)
+   end
+   local fast=opts.votes and voteState.phase=='Voting'
+   elapsed+=dt;if elapsed<(fast and (lightweight and .28 or .16) or (lightweight and .65 or .4)) or busy then return end;elapsed=0;busy=true
    local ok,err=pcall(update);busy=false
    if not ok and alive and tickEpoch==epoch then
     local message=tostring(err);statusText.Text='ESP retrying; see Output'
@@ -5261,9 +5335,9 @@ local function setupOverlay()
    else lastError=nil end
   end)
  end
- local c=card('ESP','Player & item overlay','',143)
- statusText=label(c,'All overlays off',UDim2.fromOffset(12,110),UDim2.new(1,-24,0,24),'muted',12)
- for i,d in ipairs({{'players','Player ESP'},{'medkits','Medkit ESP'}}) do
+ local c=card('ESP','Player & item overlay','',180)
+ statusText=label(c,'All overlays off',UDim2.fromOffset(12,147),UDim2.new(1,-24,0,24),'muted',12)
+ for i,d in ipairs({{'players','Player ESP'},{'medkits','Medkit ESP'},{'snowmen','Snowman ESP'}}) do
   local key,name=d[1],d[2];local b
   b=button(c,name..(opts[key] and ': ON' or ': OFF'),UDim2.fromOffset(12,36+(i-1)*37),UDim2.new(1,-24,0,32),function() opts[key]=not opts[key];b.Text=name..(opts[key] and ': ON' or ': OFF');sync() end)
   buttons[key]={b,name}
@@ -5273,7 +5347,7 @@ local function setupOverlay()
   local c=card('ESP','Witch Silence','Detect silenced players and identify the Witch.',138)
   local b
   local function apply(value)
-   notes.experimental=value==true;notices.witchFrame=nil;notices.witchObserved={};table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
+   notes.experimental=value==true;notices.pendingHex=nil;notices.redSample=nil;notices.witchFrame=nil;notices.witchObserved={};table.clear(notes.marked);table.clear(notes.history);table.clear(notes.samples);table.clear(notes.lastPublic);table.clear(notes.flags);table.clear(notes.speakers);notes.meetingMessages=0;notes.scanPhase=nil;notes.meetingAt=nil
    b.Text='Witch Silence: '..(notes.experimental and 'ON' or 'OFF')
    notes.diagnostic.Text=notes.experimental and 'Waiting for discussion...' or 'Detection off'
    if notes.localDiagnostic then notes.localDiagnostic.Text=notes.experimental and 'Waiting for local chat sample...' or 'Local chat detection off' end
@@ -5572,7 +5646,7 @@ local function setupOverlay()
   end}
  end
  -- Team channel evidence remains enabled; no separate UI switch.
- configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
+ configHooks.esp={get=function() return {players=opts.players,medkits=opts.medkits,snowmen=opts.snowmen,votes=opts.votes,boxes=opts.boxes,playerSize=appearance.playerSize,medkitSize=appearance.medkitSize,playerFill=appearance.playerFill,medkitFill=appearance.medkitFill} end,apply=function(data)
   if type(data)~='table' then return end
   for key,entry in pairs(buttons) do if type(data[key])=='boolean' then opts[key]=data[key];entry[1].Text=entry[2]..(opts[key] and ': ON' or ': OFF') end end
   for id,render in pairs(appearance.sliders) do
@@ -5584,7 +5658,7 @@ local function setupOverlay()
   sync();appearance.refresh()
  end}
  onUnload(function()
-  opts.players=false;opts.medkits=false;opts.votes=false;notices.enabled=false;table.clear(appearance.stab.testRoles)
+  opts.players=false;opts.medkits=false;opts.snowmen=false;opts.votes=false;notices.enabled=false;table.clear(appearance.stab.testRoles)
   pcall(stop);pcall(function() notices:clear(true) end)
   if notices.layer then pcall(function() notices.layer:Destroy() end);notices.layer=nil;notices.holder=nil end
  end)
