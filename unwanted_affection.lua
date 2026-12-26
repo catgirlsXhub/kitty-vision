@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.2.0
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.0
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -654,7 +654,7 @@ local palettes={
     Lilac={"D4A8FF","FF2946","FFBD63","87F5DA"}
 }
 local styles={Classic={22,100},Outline={0,100},Solid={65,95},Ghost={12,45},Tags={0,0}}
--- Session controls belong to this window. No stored preferences or downloads.
+-- Music controls belong to this window; saved preferences are managed separately.
 do
     local soundService=game:GetService("SoundService")
     local tags=game:GetService("CollectionService")
@@ -834,18 +834,19 @@ local detailLine=textBox(band,"",14,29,352,24,11)
 detailLine.TextWrapped=true
 detailLine.TextTruncate=Enum.TextTruncate.None
 local navTitle=textBox(panel,"GAMEPLAY",22,87,135,20,11,bold)
-menu.settings=textBox(panel,"PERSONALIZE",22,335,135,20,11,bold)
+menu.settings=textBox(panel,"PERSONALIZE",22,310,135,20,11,bold)
 menu.heading=textBox(panel,"",185,152,367,34,19,bold)
 menu.rail=rect(panel,171,91,1,380)
 menu.indicator=rect(panel,9,118,4,23,2)
-menu.names={"Visuals","Assist","Appearance","Colors","People","Keybinds","World","Wrestling"}
+menu.names={"Visuals","Assist","Appearance","Colors","People","Keybinds","World","Wrestling","Configs"}
 menu.icons={}
 -- Seven-pixel glyphs, drawn in runs so no external images are required.
 menu.bitmaps={
     {0,28,34,73,34,28,0},{8,62,65,93,65,62,8},
     {8,8,28,127,28,8,8},{28,34,85,65,78,32,28},
     {28,34,34,28,0,62,65},{0,127,85,127,65,127,0},
-    {28,42,73,127,73,42,28},{65,99,54,28,54,99,65}
+    {28,42,73,127,73,42,28},{65,99,54,28,54,99,65},
+    {127,73,73,127,65,93,127}
 }
 function menu.slide(obj,goal)
     if menu.motion and panel.Visible then
@@ -864,6 +865,8 @@ local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCod
 
 local defaults={}
 for name,key in pairs(keys) do defaults[name]=key end
+local defaultOpt={}
+for name,value in pairs(opt) do defaultOpt[name]=value end
 local function keyName(key)
     if not key then return "OFF" end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
@@ -956,8 +959,10 @@ local function refresh()
         for _,b in ipairs(item.extra) do b.BackgroundColor3=bg b.TextColor3=ink end
     end
     if menu.paintRoster then menu.paintRoster(bg,row,ink,muted,accent) end
+    if menu.paintConfigs then menu.paintConfigs(bg,row,ink,muted,accent) end
 end
 local function showTab(i)
+    if menu.cancelConfigDelete then menu.cancelConfigDelete() end
     menu.capture=nil
     selected=i
     qa.aimHeld=false
@@ -980,8 +985,8 @@ local function toggleMenu()
 end
 listen(close.Activated,toggleMenu)
 listen(open.Activated,toggleMenu)
-local function toggleMusic()
-    menu.music(not menu.muted)
+local function setMusic(on,quiet)
+    menu.music(on)
     for j,bar in ipairs(meters) do
         local height=menu.muted and 4 or ({7,14,23,11,28,17,9})[j]
         local target={Size=size(4,height),Position=size(256+j*8,33-math.floor(height/2))}
@@ -990,17 +995,18 @@ local function toggleMusic()
         else bar.Size=target.Size bar.Position=target.Position end
     end
     local count=menu.musicCount()
-    notify(not menu.muted and "Music restored" or count==0 and "Mute on • Waiting for music" or ("Muted "..count.." music track"..(count~=1 and "s" or "")))
+    if not quiet then notify(not menu.muted and "Music restored" or count==0 and "Mute on • Waiting for music" or ("Muted "..count.." music track"..(count~=1 and "s" or ""))) end
     refresh()
 end
+local function toggleMusic() setMusic(not menu.muted) end
 listen(muteButton.Activated,toggleMusic)
 for i,name in ipairs(menu.names) do
     local idx=i
-    local position=({3,1,6,7,4,8,5,2})[idx]
-    local y=position<=5 and 111+(position-1)*44 or 359+(position-6)*41
-    local b=button(panel,"",18,y,144,38)
+    local position=({3,1,6,7,4,8,5,2,9})[idx]
+    local y=position<=5 and 111+(position-1)*39 or 338+(position-6)*35
+    local b=button(panel,"",18,y,144,33)
     b.Name=name
-    local caption=textBox(b,name,36,0,106,38,13,bold)
+    local caption=textBox(b,name,36,0,106,33,13,bold)
     caption.Name="Caption"
     b.AutoButtonColor=false
     menu.icons[idx]={}
@@ -1109,15 +1115,17 @@ local function staminaChanged(on)
         notify("Jump cost needs native Movement settings or server bridge")
     end
 end
+toggle(2,"Throw aimlock (hold key)","throwAim",function(on)
+    if not on then qa.aimHeld=false qa.clearAim() end
+end)
+row(2,"Throw aimlock key",function() return menu.capture=="throw" and "Press key" or keyName(keys.throw) end,
+    function() qa.aimHeld=false qa.clearAim() if menu.capture=="throw" then menu.capture=nil else menu.capture="throw" end end)
 toggle(2,"Infinite sprint + jump","sprint",staminaChanged)
 toggle(8,"Auto wrestle","auto",function(on)
     if not on then release() else opt.ring=true notify("Start or accept a match to activate") end
 end)
 toggle(2,"Auto inner circle","ring",function(on) if not on then opt.ringFast=false end end)
 toggle(2,"Turbo inner circle","ringFast",function(on) if on then opt.ring=true end end)
-toggle(2,"Throw aimlock (hold key)","throwAim",function(on)
-    if not on then qa.aimHeld=false qa.clearAim() end
-end)
 toggle(8,"Approach opponent","steer")
 toggle(8,"Face opponent","aim")
 toggle(8,"Match status on HUD","roster")
@@ -1316,6 +1324,289 @@ do
         end
     end)
 end
+-- Config profiles: only explicit settings, never session role data or player identities.
+do
+    local Http=game:GetService("HttpService")
+    local page=pages[9]
+    local cfg={slot=1,bank={version=1,slots={},auto=0},storage="Session",deleteArmed=false}
+    local fileName="KittyHubUA-Configs-v1.json"
+    local persistent=type(readfile)=="function" and type(writefile)=="function"
+    local cache=pg:FindFirstChild("KittyUA_ConfigCache")
+    if not cache then cache=create("StringValue",pg,{Name="KittyUA_ConfigCache"}) end
+    local limits={range={100,5000},radius={5,200},fill={0,100},outline={0,100}}
+    local hexFields={normal=true,killer=true,suspect=true,rival=true,poiColor=true}
+    local bannedKeys={Unknown=true,Delete=true,Escape=true,Return=true,Tab=true,Slash=true}
+    local function validName(name)
+        if type(name)~="string" then return nil end
+        local clean=name:match("^%s*(.-)%s*$")
+        if #clean<1 or #clean>24 or not clean:match("^[%w _%-]+$") then return nil end
+        return clean
+    end
+    local function snapshot()
+        local data={version=1,options={},keys={},menu={muted=menu.muted,motion=menu.motion}}
+        for k in pairs(defaultOpt) do data.options[k]=opt[k] end
+        for k in pairs(defaults) do data.keys[k]=keys[k] and keys[k].Name or false end
+        return data
+    end
+    local function normalize(data)
+        if type(data)~="table" or data.version~=1 or type(data.options)~="table"
+            or type(data.keys)~="table" or type(data.menu)~="table" then return nil end
+        local result={version=1,options={},keys={},menu={}}
+        for k,base in pairs(defaultOpt) do
+            local value=data.options[k]
+            if value==nil then value=base end
+            if type(value)~=type(base) then return nil end
+            if limits[k] then
+                if value~=value or value==math.huge or value==-math.huge then return nil end
+                value=math.clamp(math.floor(value+.5),limits[k][1],limits[k][2])
+            elseif hexFields[k] then
+                if not value:match("^%x%x%x%x%x%x$") then return nil end
+                value=value:upper()
+            elseif k=="theme" and not themes[value] then return nil
+            elseif k=="style" and value~="Custom" and not styles[value] then return nil
+            elseif k=="palette" and value~="Custom" and not palettes[value] then return nil end
+            result.options[k]=value
+        end
+        if result.options.ringFast then result.options.ring=true end
+        local used={}
+        for name,base in pairs(defaults) do
+            local value=data.keys[name]
+            if value==nil then value=base.Name end
+            if value~=false then
+                if type(value)~="string" or #value>50 or bannedKeys[value] then return nil end
+                local ok,key=pcall(function() return Enum.KeyCode[value] end)
+                if not ok or not key or key.Name~=value or used[value] then return nil end
+                used[value]=true
+            end
+            result.keys[name]=value
+        end
+        for _,field in ipairs({"muted","motion"}) do
+            local value=data.menu[field]
+            if value==nil then value=field=="motion" end
+            if type(value)~="boolean" then return nil end
+            result.menu[field]=value
+        end
+        return result
+    end
+    local function decode(text,max)
+        if type(text)~="string" or #text==0 or #text>max then return nil end
+        local ok,data=pcall(function() return Http:JSONDecode(text) end)
+        return ok and data or nil
+    end
+    local function decodeBank(raw)
+        local data=decode(raw,65000)
+        if type(data)~="table" or data.version~=1 or type(data.slots)~="table" then return nil end
+        local bank={version=1,slots={},auto=0}
+        for i=1,5 do
+            local entry=data.slots[tostring(i)] or data.slots[i]
+            if type(entry)=="table" then
+                local name=validName(entry.name)
+                local saved=normalize(entry.data)
+                if name and saved then bank.slots[tostring(i)]={name=name,data=saved} end
+            end
+        end
+        if type(data.auto)=="number" and data.auto>=1 and data.auto<=5 and data.auto%1==0
+            and bank.slots[tostring(data.auto)] then bank.auto=data.auto end
+        return bank
+    end
+    local function persist()
+        local ok,raw=pcall(function() return Http:JSONEncode(cfg.bank) end)
+        if not ok then return false end
+        if cache and cache:IsA("StringValue") then cache.Value=raw end
+        if persistent then
+            local saved=pcall(writefile,fileName,raw)
+            cfg.storage=saved and "Device" or "Session (file unavailable)"
+        end
+        return true
+    end
+    if cache and cache:IsA("StringValue") then cfg.bank=decodeBank(cache.Value) or cfg.bank end
+    if persistent then
+        local ok,raw=pcall(readfile,fileName)
+        local disk=ok and decodeBank(raw)
+        -- Session cache is newer if a previous disk write failed.
+        if disk and not (cache and cache:IsA("StringValue") and decodeBank(cache.Value)) then cfg.bank=disk end
+        if disk then cfg.storage="Device" end
+    end
+    local function apply(data)
+        local nextConfig=normalize(data)
+        if not nextConfig then return false end
+        -- Stop any held action before changing bindings, and resync native costs/roles.
+        qa.aimHeld=false
+        qa.clearAim()
+        release()
+        menu.capture=nil
+        for k in pairs(defaultOpt) do opt[k]=nextConfig.options[k] end
+        for k in pairs(defaults) do
+            local name=nextConfig.keys[k]
+            keys[k]=name~=false and Enum.KeyCode[name] or nil
+        end
+        if not opt.early then qa.stalker=nil end
+        sprint(opt.sprint)
+        qa.request()
+        menu.motion=nextConfig.menu.motion
+        if menu.muted~=nextConfig.menu.muted then setMusic(nextConfig.menu.muted,true) end
+        refresh()
+        return true
+    end
+    local function factory(preset)
+        local data=snapshot()
+        if preset=="Defaults" then
+            for k,v in pairs(defaultOpt) do data.options[k]=v end
+            for k,v in pairs(defaults) do data.keys[k]=v.Name end
+            data.menu={muted=false,motion=true}
+            return data
+        end
+        -- Visual presets leave all gameplay and shortcut settings alone.
+        for _,k in ipairs({"theme","palette","style","fill","outline","normal","killer","suspect","rival","poiColor","pulse"}) do
+            data.options[k]=defaultOpt[k]
+        end
+        if preset=="Minimal" then
+            data.options.style="Outline"
+            data.options.fill=0
+            data.options.hp=false
+            data.options.showDistance=false
+            data.options.pulse=false
+        elseif preset=="Neon" then
+            data.options.theme="Violet"
+            data.options.palette="Neon"
+            local p=palettes.Neon
+            data.options.normal,data.options.killer,data.options.suspect,data.options.rival=p[1],p[2],p[3],p[4]
+            data.options.pulse=true
+        end
+        return data
+    end
+
+    -- Keep the nine-tab layout compact, with a scrollable management panel.
+    page.CanvasSize=size(0,435)
+    local statusLine=textBox(page,"",3,0,369,24,11,bold)
+    local slots=rect(page,0,28,375,41,10)
+    local slotButtons={}
+    local nameBox=create("TextBox",page,{Name="ProfileName",Position=size(0,77),Size=size(375,34),
+        Font=font,TextSize=13,BorderSizePixel=0,ClearTextOnFocus=false,PlaceholderText="Profile name",Text=""})
+    round(nameBox,8)
+    local save=button(page,"Save",0,119,119,34)
+    local load=button(page,"Load",127,119,119,34)
+    local erase=button(page,"Delete",254,119,121,34)
+    local auto=button(page,"Auto-load: OFF",0,161,375,34)
+    local presets=textBox(page,"PRESETS",3,204,369,20,11,bold)
+    local factoryButtons={}
+    for i,name in ipairs({"Sakura","Minimal","Neon"}) do
+        local preset=name
+        local b=button(page,name,(i-1)*127,227,121,33)
+        factoryButtons[#factoryButtons+1]=b
+        listen(b.Activated,function()
+            if apply(factory(preset)) then notify(preset.." preset applied") end
+        end)
+    end
+    local resetButton=button(page,"Restore defaults",0,269,375,34)
+    listen(resetButton.Activated,function()
+        cfg.deleteArmed=false
+        if apply(factory("Defaults")) then notify("Default settings restored • Profiles kept") end
+    end)
+    local export=button(page,"Export current",0,311,183,34)
+    local import=button(page,"Import + apply",191,311,184,34)
+    local codeBox=create("TextBox",page,{Name="ProfileCode",Position=size(0,353),Size=size(375,68),
+        Font=Enum.Font.Code,TextSize=11,BorderSizePixel=0,ClearTextOnFocus=false,MultiLine=true,
+        TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
+        PlaceholderText="Paste a config code or copy an exported one",Text=""})
+    round(codeBox,8)
+    local function current()
+        return cfg.bank.slots[tostring(cfg.slot)]
+    end
+    local function choose(i)
+        cfg.slot=i
+        cfg.deleteArmed=false
+        local entry=current()
+        nameBox.Text=entry and entry.name or "Profile "..i
+        refresh()
+    end
+    function menu.cancelConfigDelete() cfg.deleteArmed=false end
+    function menu.paintConfigs(bg,row,ink,muted,accent)
+        local entry=current()
+        local count=0
+        for _ in pairs(cfg.bank.slots) do count=count+1 end
+        statusLine.Text=cfg.storage.." storage  •  "..count.."/5 profiles"
+        statusLine.TextColor3=muted
+        presets.TextColor3=accent
+        slots.BackgroundColor3=row
+        for i,b in ipairs(slotButtons) do
+            local chosen=cfg.slot==i
+            local exists=cfg.bank.slots[tostring(i)]~=nil
+            b.Text=tostring(i)..(exists and "  •" or "")
+            b.BackgroundColor3=chosen and accent or bg
+            b.TextColor3=chosen and bg or ink
+        end
+        for _,box in ipairs({nameBox,codeBox}) do
+            box.BackgroundColor3=row
+            box.TextColor3=ink
+            box.PlaceholderColor3=muted
+        end
+        for _,b in ipairs({save,load,erase,auto,export,import,resetButton}) do
+            b.BackgroundColor3=row
+            b.TextColor3=ink
+        end
+        for _,b in ipairs(factoryButtons) do b.BackgroundColor3=row b.TextColor3=ink end
+        save.BackgroundColor3=accent save.TextColor3=bg
+        load.TextColor3=entry and ink or muted
+        erase.Text=cfg.deleteArmed and "Confirm delete" or "Delete"
+        erase.TextColor3=entry and (cfg.deleteArmed and color("FF7999") or ink) or muted
+        auto.Text=cfg.bank.auto==cfg.slot and "Auto-load: ON" or "Auto-load: OFF"
+        if cfg.bank.auto==cfg.slot then auto.BackgroundColor3=accent auto.TextColor3=bg end
+    end
+    for i=1,5 do
+        local slot=i
+        local b=button(slots,tostring(i),5+(i-1)*73,5,69,31)
+        slotButtons[i]=b
+        listen(b.Activated,function() choose(slot) end)
+    end
+    listen(save.Activated,function()
+        local name=validName(nameBox.Text)
+        if not name then notify("Name must use 1–24 letters, numbers, spaces, - or _") return end
+        cfg.bank.slots[tostring(cfg.slot)]={name=name,data=snapshot()}
+        cfg.deleteArmed=false
+        persist()
+        choose(cfg.slot)
+        notify("Saved "..name)
+    end)
+    listen(load.Activated,function()
+        local entry=current()
+        if not entry then notify("This slot is empty") return end
+        cfg.deleteArmed=false
+        if apply(entry.data) then notify("Loaded "..entry.name) else notify("Unsupported config") end
+    end)
+    listen(erase.Activated,function()
+        if not current() then notify("This slot is empty") return end
+        if not cfg.deleteArmed then cfg.deleteArmed=true
+            task.delay(4,function() if alive and cfg.deleteArmed then cfg.deleteArmed=false refresh() end end)
+            refresh() return end
+        cfg.bank.slots[tostring(cfg.slot)]=nil
+        if cfg.bank.auto==cfg.slot then cfg.bank.auto=0 end
+        persist()
+        choose(cfg.slot)
+        notify("Profile deleted")
+    end)
+    listen(auto.Activated,function()
+        if not current() then notify("Save this slot first") return end
+        cfg.bank.auto=cfg.bank.auto==cfg.slot and 0 or cfg.slot
+        cfg.deleteArmed=false
+        persist()
+        refresh()
+        notify(cfg.bank.auto==0 and "Auto-load disabled" or "Auto-load set to slot "..cfg.slot)
+    end)
+    listen(export.Activated,function()
+        local ok,raw=pcall(function() return Http:JSONEncode(snapshot()) end)
+        if ok then codeBox.Text=raw notify("Config ready to copy") else notify("Export failed") end
+    end)
+    listen(import.Activated,function()
+        if apply(decode(codeBox.Text,12000)) then notify("Imported config • Save it to keep it") else notify("Invalid or unsupported config code") end
+    end)
+    if cfg.bank.auto~=0 then
+        choose(cfg.bank.auto)
+        local entry=current()
+        if entry and apply(entry.data) then notify("Auto-loaded "..entry.name) end
+    else choose(1) end
+end
+
 refresh()
 
 

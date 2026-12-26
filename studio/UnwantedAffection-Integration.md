@@ -1,4 +1,4 @@
-# Unwanted Affection 1.2.0 — Studio integration
+# Unwanted Affection 1.3.0 — Studio integration
 
 This update extends `unwanted_affection.lua` only; the universal loader and other games are unchanged. The repository contains the Kitty Hub client, **not the Roblox place's original AmbushClient, stamina/role server, or throw controller**. Those controllers need the small integrations below for authoritative behavior. Use a test copy of the owned place. Do not replace those controllers with guessed implementations.
 
@@ -12,7 +12,13 @@ This update extends `unwanted_affection.lua` only; the universal loader and othe
 - **Players → Early role reveal (dev)**: requests the actual assigned role only from the server bridge, not guessing from knives, outlines, or proximity.
 - Music stays independent of game effects through the existing music-only SoundService/PlayerGui mute. A track outside the music folder/group should have an explicit `Music` tag or `IsMusic` attribute.
 
-Defaults: Right Shift menu, M music, P People, Backspace clear pin, F6 ring, F7 turbo, F8 stamina, T hold throw aim. Change or disable these in Keybinds. New automation starts off; original ESP settings remain intact.
+Defaults: Right Shift menu, M music, P People, Backspace clear pin, F6 ring, F7 turbo, F8 stamina, T hold throw aim. Change or disable these in Keybinds. The Throw Aimlock toggle and its shortcut are the first two controls in Assist. New automation starts off unless a saved profile was explicitly selected for auto-load.
+
+## Configs
+
+Save current settings to one of five named slots. Load restores settings, colors, keybinds, music and animations; it clears held aim/movement and resynchronizes existing native preferences. Switch off auto-load to start with defaults. Sakura, Minimal and Neon are visual presets; Restore defaults resets settings without deleting saved profiles. Export current copies a JSON configuration into the text field for copying, and Import + apply validates and applies a pasted code. Save the imported configuration if desired.
+
+When the existing client runtime provides local file storage, the menu saves a fixed `KittyHubUA-Configs-v1.json` file. Standard Roblox Studio/LocalScript clients use a local PlayerGui session cache that survives hub reloads, with manual export/import for new sessions. No server data storage or sensitive player/session data is collected by these profiles. Auto-load requires an explicit selection of a saved slot.
 
 ## Server controller hooks
 
@@ -58,6 +64,8 @@ direction = assist.AimDirection(launchOrigin, direction)
 This returns the original direction unless the hold-key selected target is valid, visible, in range and within a forward cone. The original launch code and server-side checks remain responsible for projectile speed, trajectory, hits, damage, cooldowns and ownership. Call `assist.Destroy()` when tearing down that controller.
 
 ## Validation
+
+The profile suite checks schema validation, disabled/duplicate shortcuts, bounded values, atomic rejection of invalid imports, state cleanup, native sync, device/session persistence paths and visual presets. Live Studio testing must also verify profile UI, copy/paste, save/load/reload and persistence on the actual client.
 
 Headless syntax check: `texluac -p unwanted_affection.lua` and each of the two new ModuleScripts. Run `texlua tests/unwanted_affection_spec.lua` (or Lua 5.3+) from the repository root. The harness simulates the ring in all three roles, normal/turbo convergence, inactive/focus guards, stamina restoration, private server role snapshots, authorized stamina costs and native aim direction.
 

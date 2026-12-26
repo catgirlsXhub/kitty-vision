@@ -338,4 +338,98 @@ do
     qa.throwStep(.016,true)
     check(target.Value==nil,"ring and throw assist do not overlap")
 end
+
+-- Config profiles exercise the actual serialization/sanitization and apply code.
+do
+    local original=run(section("local opt={","local config,bridge").."\nreturn opt",{})
+    local opt,defaultOpt={},{}
+    for k,v in pairs(original) do opt[k]=v defaultOpt[k]=v end
+    local keycodes={}
+    for _,name in ipairs({"RightShift","M","P","Backspace","T","F6","F7","F8","G","Delete"}) do keycodes[name]={Name=name} end
+    local keys={menu=keycodes.RightShift,music=keycodes.M,people=keycodes.P,clear=keycodes.Backspace,
+        throw=keycodes.T,ring=keycodes.F6,turbo=keycodes.F7,stamina=keycodes.F8}
+    local defaults={}
+    for k,v in pairs(keys) do defaults[k]=v end
+    local menu={motion=false,muted=true,pinned="session-only",capture="throw"}
+    local cfg={bank={version=1,slots={},auto=0},storage="Session"}
+    local cache={Value="",IsA=function(_,c) return c=="StringValue" end}
+    local decoded={}
+    local writes={}
+    local log={release=0,request=0,refresh=0,clear=0}
+    local qa={aimHeld=true,stalker="old role"}
+    function qa.clearAim() log.clear=log.clear+1 end
+    function qa.request() log.request=log.request+1 end
+    local env={
+        opt=opt,defaultOpt=defaultOpt,keys=keys,defaults=defaults,menu=menu,qa=qa,cfg=cfg,cache=cache,
+        Enum={KeyCode=keycodes},themes={Sakura={},Violet={}},styles={Classic={},Outline={}},
+        palettes={Candy={},Neon={"B8FF62","FF1537","FFC22E","43CBFF"}},
+        Http={JSONDecode=function(_,raw) return decoded[raw] end,JSONEncode=function(_,data) decoded.encoded=data return "encoded" end},
+        persistent=true,fileName="KittyHubUA-Configs-v1.json",
+        validName=nil,writefile=function(path,raw) writes[path]=raw end,
+        sprint=function(on) log.sprint=on end,release=function() log.release=log.release+1 end,
+        refresh=function() log.refresh=log.refresh+1 end,setMusic=function(on) menu.muted=on end
+    }
+    local definitions=section("    local limits={","    if cache and cache:IsA(\"StringValue\") then cfg.bank")
+    local applyCode=section("    local function apply(data)","    -- Keep the nine-tab layout compact")
+    local snapshot,normalize,validName,decodeBank,persist,apply,factory=run(
+        definitions..applyCode.."\nreturn snapshot,normalize,validName,decodeBank,persist,apply,factory",env)
+    opt.throwAim=true
+    opt.sprint=true
+    opt.ring=true
+    opt.ringFast=true
+    opt.poiColor="ff90ca"
+    keys.throw=keycodes.G
+    keys.music=nil
+    local saved=snapshot()
+    check(saved.options.throwAim and saved.options.sprint and saved.options.ringFast,"config saves requested assist settings")
+    check(saved.keys.throw=="G" and saved.keys.music==false,"config saves keybind and disabled sentinel")
+    check(saved.menu.muted and not saved.menu.motion and saved.menu.pinned==nil,"config keeps music/motion without target data")
+    local clean=normalize(saved)
+    check(clean and clean.options.poiColor=="FF90CA","validated uppercase color")
+    saved.options.ring=false
+    check(normalize(saved).options.ring,"turbo keeps ring enabled")
+    saved.options.range=999999
+    check(normalize(saved).options.range==5000,"range bounded")
+    saved.options.range=math.huge
+    check(normalize(saved)==nil,"non-finite range rejected")
+    saved.options.range=800
+    saved.options.theme="bogus"
+    check(normalize(saved)==nil,"invalid theme rejected")
+    saved.options.theme="Sakura"
+    saved.options.poiColor="not-a-color"
+    check(normalize(saved)==nil,"invalid hex rejected")
+    saved.options.poiColor="FF90CA"
+    saved.keys.throw="F6"
+    check(normalize(saved)==nil,"duplicate binding rejected")
+    saved.keys.throw="Delete"
+    check(normalize(saved)==nil,"reserved binding rejected")
+    saved.keys.throw="G"
+    check(normalize({version=2})==nil,"unknown schema rejected")
+    check(validName("  Custom pink  ")=="Custom pink" and not validName("../escape"),"valid names and path text rejected")
+    opt.throwAim=false
+    opt.sprint=false
+    keys.throw=keycodes.T
+    menu.muted=false
+    check(apply(saved) and opt.throwAim and opt.sprint and keys.throw==keycodes.G and keys.music==nil,"load restores settings")
+    check(menu.muted and not menu.motion and not qa.aimHeld and menu.capture==nil and qa.stalker==nil,"load restores UI and clears held state")
+    check(log.request==1 and log.release==1 and log.clear==1 and log.sprint,"load calls existing action cleanup and native sync")
+    check(menu.pinned=="session-only","load does not persist or replace person of interest")
+    local before=opt.theme
+    saved.options.theme="broken"
+    check(not apply(saved) and opt.theme==before,"invalid import leaves live state untouched")
+    saved.options.theme="Sakura"
+    local neon=factory("Neon")
+    check(neon.options.throwAim and neon.options.sprint and neon.keys.throw=="G" and neon.options.theme=="Violet","visual preset preserves assist and keybinds")
+    local reset=factory("Defaults")
+    check(not reset.options.throwAim and not reset.options.sprint and reset.keys.throw=="T" and not reset.menu.muted,"reset restores factory defaults")
+    decoded.bank={version=1,slots={["1"]={name="Pink",data=saved},["2"]={name="bad/",data=saved},["9"]={name="Outside",data=saved}},auto=2}
+    local bank=decodeBank("bank")
+    check(bank and bank.slots["1"] and not bank.slots["2"] and not bank.slots["9"] and bank.auto==0,"bank rejects invalid/out-of-range profiles and invalid autoload")
+    decoded.bank.auto=1
+    check(decodeBank("bank").auto==1,"autoload persists for existing slot")
+    cfg.bank=bank
+    check(persist() and cache.Value=="encoded" and cfg.storage=="Device" and writes[env.fileName]=="encoded","save writes fixed file and session cache")
+    env.writefile=function() error("unavailable") end
+    check(persist() and cfg.storage=="Session (file unavailable)" and cache.Value=="encoded","file failure preserves session config")
+end
 print("UA regression checks passed: "..count)
