@@ -639,7 +639,7 @@ end
 
 -- Palette and highlight style are independent of the window theme.
 local themes={
-    Sakura={"171420","241C2E","FF91BD","FFF1F8","C5ADC4"},
+    Sakura={"100D1C","251D36","FF90CA","FFF5FC","CEBEDF"},
     Arctic={"0E1924","182C3B","67DCFF","E5F7FF","9DBCCA"},
     Matcha={"111D1B","1C302A","92E6AF","EFFCF5","A3BDB2"},
     Ember={"201619","342125","FFA572","FFF4E9","C9ABA8"},
@@ -778,7 +778,7 @@ do
     end
 end
 -- A single responsive window keeps the original tabs and their callbacks.
-local panel=create("Frame",ui,{Name="Menu",Size=size(580,454),Position=UDim2.new(0,22,.5,-227),BorderSizePixel=0,Active=true})
+local panel=create("Frame",ui,{Name="Menu",Size=size(580,540),Position=UDim2.new(0,22,.5,-270),BorderSizePixel=0,Active=true})
 round(panel,18)
 local scale=create("UIScale",panel,{Scale=1})
 local border=create("UIStroke",panel,{Thickness=2,Transparency=.12})
@@ -809,6 +809,12 @@ local nose=rect(logo,19,25,4,4,1)
 nose.Rotation=45
 local title=textBox(header,"Kitty Hub X",71,7,209,29,23,bold)
 local subtitle=textBox(header,"UNWANTED  AFFECTION",72,36,238,19,11,bold)
+menu.stars={}
+for i,point in ipairs({{207,21,8},{224,35,4},{243,12,5},{245,49,7},{235,51,3}}) do
+    local star=rect(header,point[1],point[2],point[3],point[3],1)
+    star.Rotation=45
+    menu.stars[i]=star
+end
 local meters={}
 for j,height in ipairs({7,14,23,11,28,17,9}) do
     meters[j]=rect(header,256+j*8,33-math.floor(height/2),4,height,2)
@@ -821,16 +827,36 @@ local hud=create("Frame",ui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5
 round(hud,10)
 local hudText=textBox(hud,"",8,0,304,34,13,bold)
 hudText.TextXAlignment=Enum.TextXAlignment.Center
-local band=rect(panel,183,91,378,60,10)
+local band=rect(panel,183,88,375,60,10)
 local stripe=rect(band,0,10,3,40,2)
 local roleLine=textBox(band,"",14,6,352,23,14,bold)
 local detailLine=textBox(band,"",14,29,352,24,11)
 detailLine.TextWrapped=true
 detailLine.TextTruncate=Enum.TextTruncate.None
-local navTitle=textBox(panel,"MENU",24,88,127,20,11,bold)
-local footer=textBox(panel,"",21,410,433,33,12)
-local divider=rect(panel,18,401,544,1)
-local unload=button(panel,"Unload",466,410,95,32)
+local navTitle=textBox(panel,"GAMEPLAY",22,87,135,20,11,bold)
+menu.settings=textBox(panel,"PERSONALIZE",22,335,135,20,11,bold)
+menu.heading=textBox(panel,"",185,152,367,34,19,bold)
+menu.rail=rect(panel,171,91,1,380)
+menu.indicator=rect(panel,9,118,4,23,2)
+menu.names={"Visuals","Assist","Appearance","Colors","People","Keybinds","World","Wrestling"}
+menu.icons={}
+-- Seven-pixel glyphs, drawn in runs so no external images are required.
+menu.bitmaps={
+    {0,28,34,73,34,28,0},{8,62,65,93,65,62,8},
+    {8,8,28,127,28,8,8},{28,34,85,65,78,32,28},
+    {28,34,34,28,0,62,65},{0,127,85,127,65,127,0},
+    {28,42,73,127,73,42,28},{65,99,54,28,54,99,65}
+}
+function menu.slide(obj,goal)
+    if menu.motion and panel.Visible then
+        game:GetService("TweenService"):Create(obj,TweenInfo.new(.19,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),goal):Play()
+    else
+        for k,v in pairs(goal) do obj[k]=v end
+    end
+end
+local footer=textBox(panel,"",21,495,433,33,12)
+local divider=rect(panel,18,484,544,1)
+local unload=button(panel,"Unload",466,495,95,32)
 local tabs,pages,items={},{},{}
 local selected=2
 local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCode.P,clear=Enum.KeyCode.Backspace,
@@ -858,6 +884,7 @@ local function refresh()
     border.Color=accent
     headerStroke.Color=accent
     logoStroke.Color=ink
+    for i,star in ipairs(menu.stars) do star.BackgroundColor3=i%2==0 and ink or accent end
     header.BackgroundColor3=color("FFFFFF")
     shine.Color=ColorSequence.new({
         ColorSequenceKeypoint.new(0,row),
@@ -869,7 +896,17 @@ local function refresh()
     nose.BackgroundColor3=bg
     title.TextColor3=ink
     subtitle.TextColor3=accent
-    navTitle.TextColor3=muted
+    navTitle.TextColor3=accent
+    menu.settings.TextColor3=accent
+    menu.heading.Text=menu.names[selected]
+    menu.heading.TextColor3=ink
+    menu.rail.BackgroundColor3=row:Lerp(accent,.16)
+    menu.indicator.BackgroundColor3=accent
+    local location=tabs[selected].Position.Y.Offset+8
+    if menu.lastTab~=selected then
+        menu.slide(menu.indicator,{Position=size(9,location)})
+        menu.lastTab=selected
+    end
     band.BackgroundColor3=row
     stripe.BackgroundColor3=accent
     detailLine.TextColor3=muted
@@ -888,8 +925,11 @@ local function refresh()
     unload.BackgroundColor3=row unload.TextColor3=muted
     divider.BackgroundColor3=row
     for i,b in ipairs(tabs) do
-        b.BackgroundColor3=i==selected and accent or row
-        b.TextColor3=i==selected and bg or muted
+        local active=i==selected
+        b.BackgroundColor3=active and bg:Lerp(accent,.21) or row
+        b.BackgroundTransparency=active and 0 or .68
+        b.Caption.TextColor3=active and ink or muted
+        for _,pixel in ipairs(menu.icons[i]) do pixel.BackgroundColor3=active and accent or muted end
         pages[i].Visible=i==selected
         pages[i].ScrollBarImageColor3=accent
     end
@@ -900,6 +940,19 @@ local function refresh()
         local on=item.value.Text~="OFF"
         item.value.BackgroundColor3=on and (item.swatch and color(opt[item.swatch]) or accent) or bg
         item.value.TextColor3=on and bg or muted
+        if item.knob then
+            item.bg.BackgroundColor3=on and row:Lerp(accent,.075) or row
+            item.knob.BackgroundColor3=on and bg or muted
+            item.value.TextXAlignment=on and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+            if not on then item.value.Text="OFF   " end
+            if item.last~=on then
+                menu.slide(item.knob,{Position=size(on and 48 or 4,4)})
+                item.last=on
+            end
+        elseif item.swatch then
+            local tint=item.value.BackgroundColor3
+            item.value.TextColor3=(.299*tint.R+.587*tint.G+.114*tint.B)>.53 and color("100B19") or color("FFFFFF")
+        end
         for _,b in ipairs(item.extra) do b.BackgroundColor3=bg b.TextColor3=ink end
     end
     if menu.paintRoster then menu.paintRoster(bg,row,ink,muted,accent) end
@@ -911,11 +964,13 @@ local function showTab(i)
     qa.clearAim()
     refresh()
     local page=pages[i]
+    if menu.pageTween then menu.pageTween:Cancel() menu.pageTween=nil end
     if menu.motion and panel.Visible then
-        page.Position=size(183,168)
-        game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),
-            {Position=size(183,160)}):Play()
-    else page.Position=size(183,160) end
+        page.Position=size(183,197)
+        menu.pageTween=game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),
+            {Position=size(183,192)})
+        menu.pageTween:Play()
+    else page.Position=size(183,192) end
 end
 local function toggleMenu()
     menu.capture=nil
@@ -939,26 +994,45 @@ local function toggleMusic()
     refresh()
 end
 listen(muteButton.Activated,toggleMusic)
-for i,name in ipairs({"Players","Assist","Style","Colors","People","Keybinds"}) do
+for i,name in ipairs(menu.names) do
     local idx=i
-    local position=({3,4,5,6,2,1})[idx]
-    local b=button(panel,name,18,112+(position-1)*47,148,40)
+    local position=({3,1,6,7,4,8,5,2})[idx]
+    local y=position<=5 and 111+(position-1)*44 or 359+(position-6)*41
+    local b=button(panel,"",18,y,144,38)
+    b.Name=name
+    local caption=textBox(b,name,36,0,106,38,13,bold)
+    caption.Name="Caption"
+    b.AutoButtonColor=false
+    menu.icons[idx]={}
+    for line,bits in ipairs(menu.bitmaps[idx]) do
+        local start
+        for x=0,7 do
+            local lit=x<7 and math.floor(bits/2^x)%2==1
+            if lit and not start then start=x end
+            if start and not lit then
+                table.insert(menu.icons[idx],rect(b,11+start*2,10+line*2,(x-start)*2,2))
+                start=nil
+            end
+        end
+    end
+    listen(b.MouseEnter,function() if selected~=idx then b.BackgroundTransparency=.16 end end)
+    listen(b.MouseLeave,function() if selected~=idx then b.BackgroundTransparency=.68 end end)
     tabs[idx]=b
-    local p=create("ScrollingFrame",panel,{Name="Page"..idx,Size=size(383,231),Position=size(183,160),ScrollBarThickness=3,BorderSizePixel=0,
+    local p=create("ScrollingFrame",panel,{Name="Page"..idx,Size=size(383,286),Position=size(183,192),ScrollBarThickness=3,BorderSizePixel=0,
         BackgroundTransparency=1,CanvasSize=size(0,0),ScrollingDirection=Enum.ScrollingDirection.Y})
     pages[idx]=p
     listen(b.Activated,function() showTab(idx) end)
 end
 
-local function row(page,name,read,action,swatch,step)
+local function row(page,name,read,action,swatch,step,switch)
     local p=pages[page]
     local y=p.CanvasSize.Y.Offset
     local bg=create("Frame",p,{Size=size(375,40),Position=size(0,y),BorderSizePixel=0})
     round(bg,8)
     p.CanvasSize=size(0,y+46)
-    local label=textBox(bg,name,12,0,step and 195 or 230,40,13)
+    local label=textBox(bg,name,12,0,step and 195 or switch and 274 or 230,40,13)
     local extra={}
-    local value
+    local value,knob
     if swatch then
         value=create("TextBox",bg,{Size=size(116,28),Position=size(252,6),Font=Enum.Font.Code,
             TextSize=14,BorderSizePixel=0,ClearTextOnFocus=false})
@@ -977,16 +1051,25 @@ local function row(page,name,read,action,swatch,step)
         end
         listen(value.Activated,function() action(0) refresh() end)
     else
-        value=button(bg,"",252,6,116,28)
+        if switch then
+            value=button(bg,"",292,6,72,28)
+            value.TextSize=11
+            value:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0)
+            knob=rect(value,4,4,20,20,10)
+            local hit=create("TextButton",bg,{Text="",BackgroundTransparency=1,Size=size(290,40)})
+            listen(hit.Activated,function() action() refresh() end)
+        else
+            value=button(bg,"",252,6,116,28)
+        end
         listen(value.Activated,function() action() refresh() end)
     end
-    items[#items+1]={bg=bg,label=label,value=value,read=read,extra=extra,swatch=swatch}
+    items[#items+1]={bg=bg,label=label,value=value,read=read,extra=extra,swatch=swatch,knob=knob}
 end
 local function toggle(page,label,key,after)
-    row(page,label,function() return opt[key] and "ON" or "OFF" end,function()
+    row(page,label,function() return opt[key] and "   ON" or "OFF" end,function()
         opt[key]=not opt[key]
         if after then after(opt[key]) end
-    end)
+    end,nil,nil,true)
 end
 local function cycle(page,label,key,values,after)
     row(page,label,function() return opt[key] end,function()
@@ -1017,8 +1100,8 @@ toggle(1,"Health","hp")
 toggle(1,"Distance","showDistance")
 toggle(1,"Through walls","through")
 toggle(1,"Person of interest highlight","poi")
-toggle(2,"Blackout protection","protect")
-toggle(2,"Suppress power flash","flash")
+toggle(7,"Blackout protection","protect")
+toggle(7,"Suppress power flash","flash")
 local function staminaChanged(on)
     sprint(on)
     qa.request()
@@ -1027,7 +1110,7 @@ local function staminaChanged(on)
     end
 end
 toggle(2,"Infinite sprint + jump","sprint",staminaChanged)
-toggle(2,"Auto wrestle","auto",function(on)
+toggle(8,"Auto wrestle","auto",function(on)
     if not on then release() else opt.ring=true notify("Start or accept a match to activate") end
 end)
 toggle(2,"Auto inner circle","ring",function(on) if not on then opt.ringFast=false end end)
@@ -1035,9 +1118,9 @@ toggle(2,"Turbo inner circle","ringFast",function(on) if on then opt.ring=true e
 toggle(2,"Throw aimlock (hold key)","throwAim",function(on)
     if not on then qa.aimHeld=false qa.clearAim() end
 end)
-toggle(2,"Approach opponent","steer")
-toggle(2,"Face opponent","aim")
-toggle(2,"Match status on HUD","roster")
+toggle(8,"Approach opponent","steer")
+toggle(8,"Face opponent","aim")
+toggle(8,"Match status on HUD","roster")
 cycle(3,"Menu theme","theme",{"Sakura","Arctic","Matcha","Ember","Violet","Noir"})
 cycle(3,"ESP style","style",{"Classic","Outline","Solid","Ghost","Tags"},function(v)
     opt.fill,opt.outline=styles[v][1],styles[v][2]
@@ -1061,7 +1144,7 @@ do
     local rosterConnections={}
     -- Keep the selected profile and Clear button visible as the list scrolls.
     page.ScrollingEnabled=false
-    local list=create("ScrollingFrame",page,{Name="Roster",Size=size(383,168),Position=size(0,63),
+    local list=create("ScrollingFrame",page,{Name="Roster",Size=size(383,223),Position=size(0,63),
         BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=size(0,0),ScrollBarThickness=3,
         ScrollingDirection=Enum.ScrollingDirection.Y})
     local card=rect(page,0,0,375,56,10)
@@ -1240,10 +1323,10 @@ local drag,dragOrigin,touch
 local function place(x,y)
     local view=ui.AbsoluteSize
     if view.X<1 or view.Y<1 then return end
-    local factor=math.min(1,(view.X-12)/580,(view.Y-12)/454)
+    local factor=math.min(1,(view.X-12)/580,(view.Y-12)/540)
     scale.Scale=math.max(.1,factor)
     x=math.clamp(x or 22,0,math.max(0,view.X-580*factor))
-    y=math.clamp(y or (view.Y-454*factor)/2,0,math.max(0,view.Y-454*factor))
+    y=math.clamp(y or (view.Y-540*factor)/2,0,math.max(0,view.Y-540*factor))
     panel.Position=size(x,y)
 end
 place()
@@ -1326,6 +1409,10 @@ Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
     if not alive then return end
     lightStep()
     if panel.Visible then
+        for i,star in ipairs(menu.stars) do
+            star.BackgroundTransparency=menu.motion and .32+.28*math.sin(os.clock()*2.4+i*2) or .18
+        end
+        shine.Rotation=menu.motion and 16+12*math.sin(os.clock()*.8) or 16
         border.Transparency=menu.motion and (.10+.12*(1+math.sin(os.clock()*2))*.5) or .12
     end
     -- Always sample the shared ring UI independently of the wrestle toggle.
