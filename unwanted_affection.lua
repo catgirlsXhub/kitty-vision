@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.1
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.2
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -849,7 +849,7 @@ menu.rail=rect(panel,201,104,1,490)
 menu.indicator=rect(panel,9,118,4,23,2)
 menu.names={"Visuals","Assist","Appearance","Colors","People","Keybinds","World","Wrestling","Configs"}
 menu.icons={}
-menu.subtitles={"Player highlights","Ring, aim & stamina","Theme & motion","Highlight palette","Pin a player","Keyboard shortcuts","Lighting & flashes","Match controls","Saved profiles"}
+menu.subtitles={"Player highlights","Ring, aim & stamina","Theme & motion","Highlight palette","Pin a player","Keyboard & mouse","Lighting & flashes","Match controls","Saved profiles"}
 menu.tokens={}
 menu.details={
     ["Throw aimlock (hold key)"]="Hold the assigned key while aiming a throw",
@@ -890,12 +890,26 @@ local defaults={}
 for name,key in pairs(keys) do defaults[name]=key end
 local defaultOpt={}
 for name,value in pairs(opt) do defaultOpt[name]=value end
+menu.mouseKeys={
+    MouseButton1=Enum.UserInputType.MouseButton1,
+    MouseButton2=Enum.UserInputType.MouseButton2,
+    MouseButton3=Enum.UserInputType.MouseButton3,
+}
+function menu.inputKey(input)
+    local kind=input.UserInputType
+    if kind==Enum.UserInputType.Keyboard then return input.KeyCode end
+    return menu.mouseKeys[kind.Name]
+end
+function menu.decodeKey(name)
+    return menu.mouseKeys[name] or Enum.KeyCode[name]
+end
 local function keyName(key)
+    if key and menu.mouseKeys[key.Name] then return "Mouse "..key.Name:sub(-1) end
     if not key then return "OFF" end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
 end
 local function shortcutHint()
-    if menu.capture then return "Press a key    /    Delete disables    /    Esc cancels" end
+    if menu.capture then return "Key or mouse 1–3 outside UI   /   Del disables   /   Esc cancels" end
     local hints={}
     if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
     if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
@@ -1157,7 +1171,7 @@ end
 toggle(2,"Throw aimlock (hold key)","throwAim",function(on)
     if not on then qa.aimHeld=false qa.clearAim() end
 end)
-row(2,"Throw aimlock key",function() return menu.capture=="throw" and "Press key" or keyName(keys.throw) end,
+row(2,"Throw aimlock key",function() return menu.capture=="throw" and "Key / click" or keyName(keys.throw) end,
     function() qa.aimHeld=false qa.clearAim() if menu.capture=="throw" then menu.capture=nil else menu.capture="throw" end end)
 toggle(2,"Infinite sprint + jump","sprint",staminaChanged)
 toggle(8,"Auto wrestle","auto",function(on)
@@ -1302,11 +1316,12 @@ do
         function() menu.motion=not menu.motion end)
     for _,action in ipairs({{"menu","Show / hide menu"},{"music","Mute / unmute"},{"people","Person of interest"},{"clear","Clear pin"},{"ring","Toggle inner circle"},{"turbo","Toggle turbo circle"},{"stamina","Toggle free stamina"},{"throw","Hold throw aimlock"}}) do
         local name=action[1]
-        row(6,action[2],function() return menu.capture==name and "Press key" or keyName(keys[name]) end,
+        row(6,action[2],function() return menu.capture==name and "Key / click" or keyName(keys[name]) end,
             function() qa.aimHeld=false qa.clearAim() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
     end
     row(6,"Default shortcuts",function() return "Reset" end,function()
         menu.capture=nil
+        qa.aimHeld=false qa.clearAim()
         for name,key in pairs(defaults) do keys[name]=key end
         notify("Shortcuts reset")
     end)
@@ -1315,8 +1330,8 @@ do
         if menu.capture then menu.capture=nil refresh() end
     end)
     listen(UIS.InputBegan,function(input,processed)
-        if not alive or input.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
-        local key=input.KeyCode
+        if not alive or UIS:GetFocusedTextBox() then return end
+        local key=menu.inputKey(input)
         if menu.capture and key==Enum.KeyCode.Escape then menu.capture=nil refresh() return end
         if processed or not key or key==Enum.KeyCode.Unknown then return end
         if menu.capture then
@@ -1357,7 +1372,7 @@ do
         elseif key==keys.clear and menu.pinned then menu.pinned=nil refresh() notify("Pin cleared") end
     end)
     listen(UIS.InputEnded,function(input)
-        if input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode==keys.throw then
+        if keys.throw and menu.inputKey(input)==keys.throw then
             qa.aimHeld=false
             qa.clearAim()
         end
@@ -1413,7 +1428,7 @@ do
             if value==nil then value=base.Name end
             if value~=false then
                 if type(value)~="string" or #value>50 or bannedKeys[value] then return nil end
-                local ok,key=pcall(function() return Enum.KeyCode[value] end)
+                local ok,key=pcall(menu.decodeKey,value)
                 if not ok or not key or key.Name~=value or used[value] then return nil end
                 used[value]=true
             end
@@ -1477,7 +1492,7 @@ do
         for k in pairs(defaultOpt) do opt[k]=nextConfig.options[k] end
         for k in pairs(defaults) do
             local name=nextConfig.keys[k]
-            keys[k]=name~=false and Enum.KeyCode[name] or nil
+            keys[k]=name~=false and menu.decodeKey(name) or nil
         end
         if not opt.early then qa.stalker=nil end
         sprint(opt.sprint)
