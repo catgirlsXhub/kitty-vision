@@ -1,5 +1,5 @@
 -- Kitty Hub X universal edition loader | startup diagnostics
--- Violence District (Orona) = script.lua; Mafia = mafia.lua; Link Start = linkstart.lua.
+-- Violence District (Orona) = script.lua; Mafia = mafia.lua; Link Start = linkstart.lua; Unwanted Affection = unwanted_affection.lua.
 -- Never default to an unrelated edition.
 local BASE = "https://raw.githubusercontent.com/catgirlsXhub/kitty-vision/main/"
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,14 +8,15 @@ local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 
 -- Populate with verified IDs from your own experiences.
-local universes = {[10773025436] = "linkstart"} -- Link Start, including its floor places
+local universes = {[10773025436] = "linkstart", [10780498887] = "affection"}
 -- Live places shared by the Mafia lobby and match exports.
 local places = {
+    [72898307519806]="affection",
     [113232329524315]="mafia", [115196957164468]="mafia",
     [97987049363573]="mafia", [125500200192430]="mafia",
     [83705601973004]="mafia", [78424251347077]="mafia",
 }
-local files = {mafia = "mafia.lua", orona = "script.lua", linkstart = "linkstart.lua"}
+local files = {mafia = "mafia.lua", orona = "script.lua", linkstart = "linkstart.lua", affection = "unwanted_affection.lua"}
 
 local function normalize(value)
     if type(value) ~= "string" then return "" end
@@ -23,6 +24,7 @@ local function normalize(value)
 end
 
 local function configuredEdition(value)
+    if value == "UnwantedAffection" then return "affection" end
     local name = normalize(value)
     if name == "mafia" then return "mafia" end
     if name == "orona" or name == "violencedistrict" then return "orona" end
@@ -139,7 +141,7 @@ if not edition then
     return
 end
 
-local labels = {orona = "Violence District", mafia = "Mafia", linkstart = "Link Start"}
+local labels = {orona = "Violence District", mafia = "Mafia", linkstart = "Link Start", affection = "Unwanted Affection"}
 local label = labels[edition]
 print(("[Kitty Hub X] Detected %s edition (%s)."):format(label, reason))
 
