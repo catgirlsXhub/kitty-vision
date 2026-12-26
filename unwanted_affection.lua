@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.1.1
+-- Kitty Hub X   /   Unwanted Affection   /   1.1.2
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -524,16 +524,15 @@ do
     local inspected={}
     local observers={}
     local musicNames={music=true,musicvolume=true,bgm=true,ost=true,soundtrack=true,backgroundmusic=true,
-        menumusic=true,lobbymusic=true,roundmusic=true,gamemusic=true,chasemusic=true}
+        menumusic=true,lobbymusic=true,regionmusic=true,roundmusic=true,gamemusic=true,chasemusic=true}
     local function named(obj)
+        if obj:GetAttribute("IsMusic")==false then return false end
         local name=obj.Name:lower():gsub("[%s_%-%./]","")
         return musicNames[name] or name:match("^music%d+$") or name:match("^bgm%d+$")
             or obj:GetAttribute("IsMusic")==true or tags:HasTag(obj,"Music")
     end
     local function eligible(sound)
-        if sound:IsA("SoundGroup") then return named(sound) and sound.Name~="WorldSounds" end
-        if not (sound:IsA("Sound") or sound:IsA("AudioPlayer")) then return false end
-        -- Protect announcements, footsteps and effects, even in shared folders.
+        -- Mute individual tracks so a shared mixer cannot silence opted-out effects.
         if sound:GetAttribute("IsMusic")==false then return false end
         if sound:IsA("Sound") then
             local group=sound.SoundGroup
@@ -558,7 +557,7 @@ do
         if sound.Volume==0 then sound.Volume=row.restore end
     end
     local function inspect(sound)
-        if not menu.muted or held[sound] or not eligible(sound) then return end
+        if not menu.muted or held[sound] then return end
         local row={restore=sound.Volume}
         held[sound]=row
         row.volume=sound:GetPropertyChangedSignal("Volume"):Connect(function()
@@ -587,23 +586,38 @@ do
             return
         end
         local epoch=generation
-        local function update(obj)
-            if epoch~=generation or not inspected[obj] then return end
+        local function updateTrack(obj)
             if eligible(obj) then inspect(obj) else releaseSound(obj) end
         end
+        local function update(obj)
+            if epoch~=generation or not inspected[obj] then return end
+            if inspected[obj].track then
+                updateTrack(obj)
+            else
+                -- Folder and bus changes can affect multiple tracks without moving them.
+                for sound,signals in pairs(inspected) do
+                    if signals.track then updateTrack(sound) end
+                end
+            end
+        end
         local function added(obj)
-            if inspected[obj] or not (obj:IsA("Sound") or obj:IsA("AudioPlayer") or obj:IsA("SoundGroup")) then return end
+            if epoch~=generation or inspected[obj] then return end
+            local track=obj:IsA("Sound") or obj:IsA("AudioPlayer")
+            if not track and not (obj:IsA("SoundGroup") or obj:IsA("Folder")) then return end
             local function recheck() update(obj) end
-            local signals={obj:GetPropertyChangedSignal("Name"):Connect(recheck),
+            local signals={track=track,obj:GetPropertyChangedSignal("Name"):Connect(recheck),
                 obj:GetAttributeChangedSignal("IsMusic"):Connect(recheck)}
+            if track or obj:IsA("SoundGroup") then
+                signals[#signals+1]=obj.AncestryChanged:Connect(recheck)
+            end
             if obj:IsA("Sound") then
                 signals[#signals+1]=obj:GetPropertyChangedSignal("SoundGroup"):Connect(recheck)
             end
             inspected[obj]=signals
-            inspect(obj)
+            if track then updateTrack(obj) end
         end
         local function removed(obj)
-            if not inspected[obj] then return end
+            if epoch~=generation or not inspected[obj] then return end
             for _,conn in ipairs(inspected[obj]) do conn:Disconnect() end
             inspected[obj]=nil
             releaseSound(obj)
@@ -677,7 +691,16 @@ local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCod
 local defaults={}
 for name,key in pairs(keys) do defaults[name]=key end
 local function keyName(key)
+    if not key then return "OFF" end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
+end
+local function shortcutHint()
+    if menu.capture then return "Press a key    /    Delete disables    /    Esc cancels" end
+    local hints={}
+    if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
+    if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
+    if keys.people then hints[#hints+1]=keyName(keys.people).."   People" end
+    return #hints>0 and table.concat(hints,"       ") or "Choose shortcuts in Keybinds"
 end
 local function refresh()
     local t=themes[opt.theme]
@@ -696,8 +719,7 @@ local function refresh()
     stripe.BackgroundColor3=accent
     detailLine.TextColor3=muted
     footer.TextColor3=menu.capture and accent or muted
-    footer.Text=menu.capture and "Press a new key   /   Esc cancels" or
-        keyName(keys.menu).."   Menu       "..keyName(keys.music).."   Music       "..keyName(keys.people).."   People"
+    footer.Text=shortcutHint()
     hud.BackgroundColor3=bg
     close.BackgroundColor3=bg close.TextColor3=ink
     for j,bar in ipairs(meters) do
@@ -756,7 +778,7 @@ local function toggleMusic()
         else bar.Size=target.Size bar.Position=target.Position end
     end
     local count=menu.musicCount()
-    notify(not menu.muted and "Music restored" or count==0 and "Music muted until you turn it back on" or ("Muted "..count.." music source"..(count~=1 and "s" or "")))
+    notify(not menu.muted and "Music restored" or count==0 and "Mute on • Waiting for music" or ("Muted "..count.." music track"..(count~=1 and "s" or "")))
     refresh()
 end
 listen(muteButton.Activated,toggleMusic)
@@ -996,6 +1018,13 @@ do
         if menu.capture and key==Enum.KeyCode.Escape then menu.capture=nil refresh() return end
         if processed or not key or key==Enum.KeyCode.Unknown then return end
         if menu.capture then
+            if key==Enum.KeyCode.Delete then
+                keys[menu.capture]=nil
+                menu.capture=nil
+                refresh()
+                notify("Shortcut disabled")
+                return
+            end
             if key==Enum.KeyCode.Return or key==Enum.KeyCode.Tab or key==Enum.KeyCode.Slash then
                 notify("Choose a different key") return
             end
