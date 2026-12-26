@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.0
+-- Kitty Hub X   /   Unwanted Affection   /   1.1
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -55,7 +55,7 @@ local opt={
     esp=true,through=true,labels=true,hp=true,range=800,showDistance=true,only=false,
     fill=22,outline=100,style="Classic",palette="Candy",theme="Sakura",
     normal="61E6D1",killer="FF233E",suspect="FFB54F",rival="84ACFF",
-    protect=true,flash=true,sprint=false,auto=false,steer=true,aim=true,
+    protect=true,flash=true,sprint=false,auto=false,ring=true,steer=true,aim=true,
     alerts=true,radius=55,roster=true,pulse=false
 }
 local config,bridge
@@ -104,7 +104,93 @@ local function release()
     if moving and moving.Parent then moving:Move(Vector3.zero,false) end
     moving=nil
 end
+-- AmbushClient samples deltas at Input + 1 and writes the shaken virtual
+-- cursor in viewport pixels. Our Camera + 2 step sees that result each frame.
+-- Use relative input only, leaving the native ring, scoring and camera alone.
+local ringRole,virtualMouse
+local focused=true
+local retryAt=0
+local function ringEvent(action,role)
+    if action=="Minigame" then
+        ringRole=role
+        retryAt=0
+    elseif action=="MinigameEnd" then
+        ringRole=false
+    end
+end
+listen(UIS.WindowFocusReleased,function() focused=false end)
+listen(UIS.WindowFocused,function() focused=true end)
+
+local function moveRing(dx,dy)
+    if os.clock()<retryAt then return false end
+    if virtualMouse==nil then
+        local ok,v=pcall(function() return UIS:CreateVirtualInput() end)
+        virtualMouse=ok and v or false
+    end
+    if virtualMouse then
+        local ok=pcall(function() virtualMouse:SendMouseDelta(Vector2.new(dx,dy)) end)
+        if ok then return true end
+        -- A focus or system-overlay restriction must stop this input.
+        retryAt=os.clock()+.15
+        return false
+    end
+    -- Some desktop clients expose relative movement instead of VirtualInput.
+    if type(mousemoverel)=="function" then
+        local ok,result=pcall(mousemoverel,dx,dy)
+        if ok and result~=false then return true end
+    end
+    retryAt=os.clock()+.5
+    return false
+end
+
+local function ringStep(c)
+    if not opt.ring then assist="Ring manual" return end
+    local board=pg:FindFirstChild("AmbushGame")
+    local camera=workspace.CurrentCamera
+    local h=hum(c)
+    if not board or not board.Enabled or not me:GetAttribute("Minigame")
+        or not camera or not h or h.Health<=0 or not root(c)
+        or (ringRole~=nil and ringRole~="Wrestle") or c:GetAttribute("Ambush") then
+        assist="Waiting for ring" return
+    end
+    local ring=board:FindFirstChild("Ring")
+    local cursor=board:FindFirstChild("Cursor")
+    if not ring or not cursor or not ring.Visible or not cursor.Visible then
+        assist="Waiting for ring" return
+    end
+    if not focused or UIS:GetFocusedTextBox() or UIS.MouseBehavior~=Enum.MouseBehavior.LockCenter
+        or game:GetService("GuiService").MenuIsOpen or workspace:GetAttribute("Cutscene") then
+        assist="Ring paused" return
+    end
+    if type(isrbxactive)=="function" then
+        local ok,active=pcall(isrbxactive)
+        if not ok or not active then assist="Ring paused" return end
+    end
+    local screen=camera.ViewportSize
+    local pos=cursor.Position
+    local radius=ring.Size.X.Offset*.5
+    if screen.X<=0 or screen.Y<=0 or radius<=0 or pos.X.Scale~=0 or pos.Y.Scale~=0 then
+        assist="Waiting for ring" return
+    end
+    local x=screen.X*.5-pos.X.Offset
+    local y=screen.Y*.5-pos.Y.Offset
+    local distance=math.sqrt(x*x+y*y)
+    -- Ignore tiny noise near center. Read again after every correction since
+    -- the kick animation overwrites movement for a short time.
+    if distance<=math.clamp(radius*.14,4,14) then assist="Ring centered" return end
+    local settings=config and config.Ambush
+    local speed=tonumber(settings and settings.CursorSpeed) or 2.2
+    if speed<=0 then assist="Ring paused" return end
+    local gain=math.min(.72/speed,180/distance)
+    local dx,dy=math.floor(x*gain+.5),math.floor(y*gain+.5)
+    if moveRing(dx,dy) then
+        assist=distance>radius and "Recentering" or "Tracking ring"
+    else
+        assist="Ring input unavailable"
+    end
+end
 local function resetFight()
+    ringRole=false
     opponent,matchId,lastPress=nil,nil,-math.huge
     release()
 end
@@ -144,7 +230,8 @@ local function connectRemotes(remotes)
     local function connectOne(obj)
         if not obj:IsA("RemoteEvent") then return end
         if obj.Name=="Roles" then listen(obj.OnClientEvent,roleEvent)
-        elseif obj.Name=="Wrestle" then listen(obj.OnClientEvent,wrestleEvent) end
+        elseif obj.Name=="Wrestle" then listen(obj.OnClientEvent,wrestleEvent)
+        elseif obj.Name=="Ambush" then listen(obj.OnClientEvent,ringEvent) end
     end
     listen(remotes.ChildAdded,connectOne)
     for _,obj in ipairs(remotes:GetChildren()) do connectOne(obj) end
@@ -171,6 +258,11 @@ wrestleParams.RespectCanCollide=true
 local function matchStep(dt)
     local c=me.Character
     local phase=c and c:GetAttribute("Wrestle")
+    if opt.auto and (phase=="Attacker" or phase=="Victim") then
+        release()
+        ringStep(c)
+        return
+    end
     if phase~="Fight" or not opt.auto then
         release()
         assist=opt.auto and (phase or "Waiting for match") or "Manual"
@@ -563,6 +655,7 @@ end)
 toggle(2,"Auto wrestle","auto",function(on)
     if not on then release() else notify("Start or accept a match to activate") end
 end)
+toggle(2,"Recenter ring cursor","ring")
 toggle(2,"Approach opponent","steer")
 toggle(2,"Face opponent","aim")
 toggle(2,"Match status on HUD","roster")
