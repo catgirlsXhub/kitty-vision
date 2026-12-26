@@ -56,6 +56,80 @@ local function item(class,name,parent)
     return o
 end
 
+do
+    local now,rs,group=0,{},{}
+    function rs:FindFirstChild(k) if k=="Remotes" then return group else return self[k] end end
+    function group:FindFirstChild(k) return self[k] end
+    local function bridge()
+        local x=item("RemoteEvent","KittyUADevSession",rs)
+        x.calls=0
+        x.OnClientEvent=signal()
+        function x:FireServer() self.calls=self.calls+1 end
+        local connect=x.OnClientEvent.Connect
+        function x.OnClientEvent:Connect(fn)
+            local h=connect(self,fn)
+            h.Connected=true
+            return h
+        end
+        return x
+    end
+    local qa,players={},{}
+    local opt={sprint=false,early=true,noFall=true,extend=true,padding=2}
+    run(section("function qa.request()","local confirmed,opponent"),{
+        RS=rs,qa=qa,opt=opt,alive=true,typeof=kind,Players=players,os={clock=function() return now end}
+    })
+    qa.sync()
+    check(not qa.remote,"missing bridge cannot acknowledge")
+    local first=bridge()
+    group.KittyUADevSession=first
+    qa.sync()
+    qa.sync()
+    check(first.calls==1,"late nested bridge connected once")
+    now=3
+    qa.sync()
+    check(first.calls==2 and qa.timeout,"retry after no response")
+    local who=item("Player","A",players)
+    first.OnClientEvent:Fire("Snapshot",{Authorized=true,NoFall=true,HitboxPadding=2,Stalker=who})
+    check(qa.noFall and qa.padding==2 and qa.stalker==who and not qa.timeout,"acknowledged preferences")
+    local nextRemote=bridge()
+    rs.KittyUADevSession=nextRemote
+    qa.sync()
+    first.OnClientEvent:Fire("Snapshot",{Authorized=true,NoFall=true,Stalker=who})
+    check(nextRemote.calls==1 and not qa.noFall and not qa.stalker,"old session detached")
+    nextRemote.OnClientEvent:Fire("Snapshot",{Authorized=false,Stalker=who})
+    check(not qa.authorized and not qa.stalker,"denied snapshot cannot reveal")
+    rs.KittyUADevSession,group.KittyUADevSession=nil,nil
+    qa.sync()
+    check(not qa.remote and not qa.authorized and not qa.noFall and qa.padding==0,"removed session clears state")
+end
+
+do
+    local studio,existing,starts=false,false,0
+    local runService={IsStudio=function() return studio end}
+    local storage={FindFirstChild=function() return existing end}
+    local stub={WaitForChild=function(_,name) return name end}
+    local env=setmetatable({game={GetService=function(_,name)
+        return name=="RunService" and runService or storage
+    end},script={Parent=stub}}, {__index=_G})
+    function env.require(name)
+        if name=="UnwantedAffectionDevServer" then return function()
+            starts=starts+1
+            existing=true
+            return {}
+        end end
+        assert(name=="UnwantedAffectionSession")
+        return assert(loadfile("studio/UnwantedAffectionSession.lua","t",env))()
+    end
+    local start=assert(loadfile("studio/UnwantedAffectionStart.server.lua","t",env))
+    start()
+    check(starts==0,"no automatic startup outside Studio")
+    studio=true
+    start()
+    check(starts==1,"Studio starts the shared server session")
+    start()
+    check(starts==1,"existing session is preserved")
+end
+
 -- Ring mode, actual UI coordinates (including offset frames), native relative
 -- input, and lifecycle guards. Exercise all three labels even though the ring
 -- code now intentionally does not depend on role strings.
@@ -160,14 +234,23 @@ do
     function players:GetPlayerFromCharacter(c) return c==a.Character and a or c==b.Character and b or nil end
     local qa={authorized=true}
     local env={Players=players,workspace=world,typeof=kind,qa=qa,opt={early=true}}
-    local event,active=run(section("local function model(c)","local function flat")..
-        section("local confirmed,opponent","local function classify").."\nreturn roleEvent,activeStalker",env)
+    local event,active,classify=run(section("local function model(c)","local function flat")..
+        section("local confirmed,opponent","local lastPress").."\nreturn roleEvent,activeStalker,classify",env)
     event("StalkerIs",a)
     a.Character=item("Model","A",world)
     check(active()==a.Character,"role before spawn")
     a.Character=item("Model","A2",world)
     check(active()==a.Character,"role follows respawn")
     b.Character=item("Model","B",world)
+    function b.Character:FindFirstChild() return nil end
+    event("Suspect",b.Character)
+    check(classify(b.Character)=="SUSPECT","suspect remains unconfirmed")
+    event("FakeKnife",b.Character)
+    check(classify(b.Character)=="FAKE KNIFE","decoy has its own label")
+    event("FakeGone",b.Character)
+    check(classify(b.Character)=="SUSPECT","decoy clears independently")
+    event("NotSuspect",b.Character)
+    check(classify(b.Character)=="","suspect cleared")
     event("FakeKnife",b.Character)
     check(active()==a.Character,"decoys cannot override confirmation")
     event("StalkerIs",b.Character)
@@ -198,7 +281,13 @@ do
         end}}
     local create=assert(loadfile("studio/UnwantedAffectionDevServer.lua","t",setmetatable(env,{__index=_G})))()
     env.Vector3={new=vec}
-    local api=create(function(p) return p==allowed and allow end,{FallDamage=true,Hitbox=true})
+    local api=create(function(p) return p==allowed and allow end)
+    remote.OnServerEvent:Fire(allowed,"Preferences",false,false,true,2)
+    check(not remote.packets[allowed].Hooks.noFall and not remote.packets[allowed].Hooks.extend,"no hooks advertised at startup")
+    local fall=api.BindFallDamage()
+    check(remote.packets[allowed].NoFall and fall(allowed,8)==0,"late fall registration acknowledges saved preference")
+    local hit=api.BindHitbox()
+    check(remote.packets[allowed].HitboxPadding==2 and hit(allowed,vec(3,3,3)).X==7,"late hit registration")
     api.SetStalker(stalker)
     remote.OnServerEvent:Fire(allowed,"Preferences",true,true)
     check(remote.packets[allowed].Stalker==stalker and remote.packets[allowed].Authorized,"late request reveals server-confirmed role")
@@ -297,12 +386,22 @@ do
     local p={Character=first,DisplayName="Pinned"}
     function first:FindFirstChild() return nil end
     second.FindFirstChild=first.FindFirstChild
-    local h={hl={},tag={},label={},info={}}
+    local folder,pg={Parent=ws},{}
+    local h={hl={Parent=folder},tag={Parent=pg},label={},info={}}
+    h.label.Parent,h.info.Parent=h.tag,h.tag
+    local repairs=0
     local markers={[p]=h}
     local opt={poi=true,poiColor="FF63CB",esp=false,through=true,range=150,fill=0,outline=0,
         labels=false,normal="FFFFFF",showDistance=true,hp=true}
     local menu={pinned=p}
     local update=run(section("local function updateOne","-- Palette and highlight style").."\nreturn updateOne",{
+        folder=folder,pg=pg,discardMarker=function(who) markers[who]=nil end,
+        marker=function(who)
+            repairs=repairs+1
+            h.hl.Parent,h.tag.Parent,h.label.Parent,h.info.Parent=folder,pg,h.tag,h.tag
+            markers[who]=h
+            return h
+        end,
         root=function() return part end,hum=function() return health end,workspace=ws,markers=markers,opt=opt,menu=menu,
         activeStalker=function() end,classify=function() return "","normal" end,color=function(hex) return hex end,
         nativeTint=function() end,restoreOutline=function() end,Enum={HighlightDepthMode={AlwaysOnTop="top",Occluded="hidden"}}
@@ -312,6 +411,16 @@ do
     p.Character=second
     update(p,vec(0,0,0))
     check(h.hl.Adornee==second,"POI follows replacement character")
+    h.tag.Parent=nil
+    update(p,vec(0,0,0))
+    check(repairs==1 and h.tag.Enabled,"removed nameplate recreated")
+    h.hl.Parent=nil
+    update(p,vec(0,0,0))
+    check(repairs==2 and h.hl.Enabled,"removed highlight recreated")
+    h.label.Parent=nil
+    update(p,vec(0,0,0))
+    update(p,vec(0,0,0))
+    check(repairs==3,"missing label repaired exactly once")
     menu.pinned=nil
     update(p,vec(0,0,0))
     check(not h.hl.Enabled and not h.tag.Enabled,"clearing pin disables independent marker")

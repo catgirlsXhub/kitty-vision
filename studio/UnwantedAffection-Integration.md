@@ -1,4 +1,4 @@
-# Unwanted Affection 1.4.0 — Studio integration
+# Unwanted Affection 1.5.0 — Studio integration
 
 This update extends the UA client and Studio server module. The universal loader and other games are unchanged. The repository contains the Kitty Hub client, **not the Roblox place's original AmbushClient, stamina/role server, or throw controller**. Those controllers need the small integrations below for authoritative behavior. Use a test copy of the owned place. Do not replace those controllers with guessed implementations.
 
@@ -22,14 +22,21 @@ When the existing client runtime provides local file storage, the menu saves a f
 
 ## Server controller hooks
 
-Place `UnwantedAffectionDevServer.lua` in ServerScriptService as a ModuleScript. Require it once from the original round/game service:
+The inspected place has Remotes.Roles, a client landing controller and client combat scripts. It contains no KittyUADevSession or original landing and attack server handlers. InputBridge is unrelated to this session. A client update cannot create server-side damage logic.
+
+In the editable Studio project place these three siblings in ServerScriptService.
+
+| Instance | Class | Role |
+|---|---|---|
+| UnwantedAffectionDevServer | ModuleScript | Server policy and calculation functions |
+| UnwantedAffectionSession | ModuleScript | A single shared session returned to every controller |
+| UnwantedAffectionStart | Script | Starts the Studio session on Play, even before a controller loads |
+
+Use the matching .lua sources here. Remove any duplicate initialization in the previous integration. Require the shared session from each server controller. Bind only the features actually used at the original calculation sites. Existing private testers should preserve their server-owned allowlist in the shared initializer. Default access is Studio only.
 
 ```lua
-local dev = require(game.ServerScriptService.UnwantedAffectionDevServer)()
--- Defaults to Studio-only access.
+local dev = require(game.ServerScriptService.UnwantedAffectionSession)
 ```
-
-If required for an explicitly authorized private test environment, supply a non-yielding server-owned allowlist callback (never a client attribute). Do not expose roles or stamina exemptions to ordinary players.
 
 At the exact point your existing round controller assigns the real stalker, call `dev.SetStalker(stalkerPlayer)`. On cleanup call `dev.EndRound()`. The bridge sends the role privately via FireClient only to authorized testers who enabled Early role reveal. It also serves a requested snapshot for late joins; it never broadcasts a hidden role.
 
@@ -80,21 +87,26 @@ Actual Roblox Studio two-client testing is still required:
 
 No Roblox place was published or live-tested by this repository change.
 
-## 1.4.0 · Assist controls
+## 1.5.0 • Server connection and ESP
 
-No fall damage and Hitbox extender start disabled. Their preferences save in the existing profiles. The menu shows No bridge, Restricted or Pending until the server acknowledges the requested setting. The actual damage and attack controllers are outside this repository.
+Assist → Server connection → Retry rediscovers the session and resends current preferences. No bridge means the server has not published the RemoteEvent. No reply means the event exists but has not acknowledged preferences. Restricted means access was denied. Unwired means the matching calculation has not registered. ON confirms server acknowledgement, not a live damage test.
 
-Replace the single server initializer above with the following once you have wired both call sites. Leave any unwired flag false. Preserve the existing authorization callback if present.
+In the landing controller, bind once at initialization and use the function only for the validated landing damage amount.
 
 ```lua
-local dev = require(game.ServerScriptService.UnwantedAffectionDevServer)(nil, {
-    FallDamage = true,
-    Hitbox = true,
-})
+local adjustFall = dev.BindFallDamage()
+-- Inside the existing landing handler, before applying damage
+amount = adjustFall(player, amount)
 ```
 
-In the server landing handler only, replace the computed fall amount before applying it with `amount = dev.FallDamage(player, amount)`. Skip damage reactions for a zero result. Leave other sources of damage unchanged.
+Keep existing fall validation and other damage sources intact. Skip damage reactions for a zero amount. For a server attack box facing along local Z, bind once, then calculate from the original immutable size per attack.
 
-For a server attack box with local Z pointing down the attack direction, use `local querySize = dev.HitboxSize(attacker, baseSize)` for the overlap query and any matching box validation. Always start from the original box. The setting adds 1–4 studs on each horizontal and vertical side, default 2. It preserves depth. Keep line of sight, range, cooldown and eligibility checks. Never resize player body parts.
+```lua
+local adjustBox = dev.BindHitbox()
+-- Inside the existing overlap query
+local querySize = adjustBox(attacker, baseSize)
+```
 
-Test enabled and disabled with two accounts and a control attack. Check landing damage versus ordinary damage, a target just outside the original box, a target behind a wall and an out-of-range target. Verify disabled or unauthorized accounts retain baseline behavior. Confirm a respawn retains an assigned Stalker, a fake knife does not override one, and round end clears all marks.
+Use querySize consistently in the box query and matching validation. Preserve depth, distance, cooldown, eligibility and sight checks. Do not resize player body parts. Verify landing vs ordinary damage, an edge target, an out-of-range target and a target behind a wall.
+
+The client follows the Roles event under Remotes. Confirmed roles survive replacement characters until loss or round cleanup. An outline alone is ambiguous. Test fake and real knives together, remove and recreate Roles, remove the visuals folder, destroy a single nameplate, die and respawn. Verify that only one label survives per player. Player ESP off, Only confirmed Stalker, range limits and dead targets intentionally affect visibility. The new update loop respects those choices.

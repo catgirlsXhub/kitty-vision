@@ -36,6 +36,7 @@ return function(authorize,hooks)
         -- Never publish role identity on replicated Attributes or broadcast.
         remote:FireClient(player,"Snapshot",{
             Authorized=allowed,
+            Hooks=allowed and {noFall=fallEnabled,extend=hitEnabled} or nil,
             FreeStamina=prefs and prefs.free or false,
             NoFall=fallEnabled and prefs and prefs.noFall or false,
             HitboxPadding=hitEnabled and prefs and prefs.padding or 0,
@@ -63,6 +64,17 @@ return function(authorize,hooks)
     remote.Parent=RS
 
     local api={}
+    -- Server-only registration for controllers that load after the Studio bootstrap.
+    function api.BindFallDamage()
+        assert(not destroyed,"UA session closed")
+        if not fallEnabled then fallEnabled=true publish() end
+        return api.FallDamage
+    end
+    function api.BindHitbox()
+        assert(not destroyed,"UA session closed")
+        if not hitEnabled then hitEnabled=true publish() end
+        return api.HitboxSize
+    end
     function api.SetStalker(player)
         assert(not destroyed,"UA developer session destroyed")
         assert(player==nil or typeof(player)=="Instance" and player:IsA("Player") and player.Parent==Players,

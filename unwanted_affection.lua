@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.4.0
+-- Kitty Hub X   /   Unwanted Affection   /   1.5.0
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -66,27 +66,52 @@ local function native()
     return pg:FindFirstChild("KittyUANative")
 end
 function qa.request()
-    if qa.remote and qa.remote.Parent==RS then
-        pcall(function() qa.remote:FireServer("Preferences",opt.sprint,opt.early,opt.noFall,opt.extend and opt.padding or 0) end)
-    end
+    local remote=qa.remote
+    if not remote or not remote:IsDescendantOf(RS) then return end
+    if not qa.waiting then qa.retry,qa.timeout=0,false end
+    qa.waiting=true
+    qa.nextTry=os.clock()+2
+    pcall(function() remote:FireServer("Preferences",opt.sprint,opt.early,opt.noFall,opt.extend and opt.padding or 0) end)
 end
 function qa.connect(remote)
-    if qa.remote==remote then return end
+    if qa.remote==remote and (not remote or qa.connection and qa.connection.Connected) then return end
     if qa.connection then qa.connection:Disconnect() end
-    qa.remote=remote
+    qa.remote,qa.connection=remote,nil
     qa.authorized,qa.serverSprint,qa.stalker,qa.noFall,qa.padding=false,false,nil,false,0
-    qa.connection=listen(remote.OnClientEvent,function(action,payload)
-        if not alive or qa.remote~=remote or action~="Snapshot" or type(payload)~="table" then return end
-        qa.authorized=payload.Authorized==true
-        qa.serverSprint=qa.authorized and payload.FreeStamina==true
-        qa.noFall=qa.authorized and payload.NoFall==true
-        qa.padding=qa.authorized and payload.HitboxPadding or 0
+    qa.hooks,qa.waiting,qa.timeout,qa.retry=nil,false,false,0
+    if remote then
+        qa.connection=remote.OnClientEvent:Connect(function(action,payload)
+            if not alive or qa.remote~=remote or action~="Snapshot" or type(payload)~="table" then return end
+            qa.waiting,qa.timeout,qa.retry=false,false,0
+            qa.authorized=payload.Authorized==true
+            qa.hooks=type(payload.Hooks)=="table" and payload.Hooks or nil
+            qa.serverSprint=qa.authorized and payload.FreeStamina==true
+            qa.noFall=qa.authorized and payload.NoFall==true
+            qa.padding=qa.authorized and payload.HitboxPadding or 0
+            local p=payload.Stalker
+            qa.stalker=qa.authorized and opt.early and typeof(p)=="Instance"
+                and p:IsA("Player") and p.Parent==Players and p or nil
+            if qa.refresh then qa.refresh() end
+        end)
+        qa.request()
+    end
+    if qa.refresh then qa.refresh() end
+end
+function qa.sync()
+    local group=RS:FindFirstChild("Remotes")
+    local remote=RS:FindFirstChild("KittyUADevSession")
+    if not remote or not remote:IsA("RemoteEvent") then remote=group and group:FindFirstChild("KittyUADevSession") end
+    if remote and not remote:IsA("RemoteEvent") then remote=nil end
+    qa.connect(remote)
+    if remote and qa.waiting and os.clock()>=qa.nextTry then
+        qa.timeout=true
+        if qa.retry<3 then
+            qa.retry=qa.retry+1
+            qa.request()
+            qa.nextTry=os.clock()+2^qa.retry
+        else qa.waiting=false end
         if qa.refresh then qa.refresh() end
-        local p=payload.Stalker
-        qa.stalker=qa.authorized and opt.early and typeof(p)=="Instance"
-            and p:IsA("Player") and p.Parent==Players and p or nil
-    end)
-    qa.request()
+    end
 end
 local confirmed,opponent,matchId
 local confirmedPlayer
@@ -101,7 +126,7 @@ local function activeStalker()
     end
     return c and c:IsDescendantOf(workspace) and c or nil
 end
-local suspects,decoys,markers={},{},{}
+local suspects,decoys,markers=setmetatable({},{__mode="k"}),setmetatable({},{__mode="k"}),{}
 local status,assist,notice,expires="Waiting for round","Manual","",0
 local function notify(msg)
     notice,expires=msg,os.clock()+3.5
@@ -109,13 +134,14 @@ end
 local function resetRoles()
     confirmed,confirmedPlayer=nil,nil
     qa.stalker=nil
-    suspects,decoys={},{}
+    suspects,decoys=setmetatable({},{__mode='k'}),setmetatable({},{__mode='k'})
     notice,expires="",0
 end
 local function roleEvent(action,data)
     local c=model(data)
     if action=="End" or action=="Reveal" then
         resetRoles()
+        if action=="Reveal" and opt.early and qa.request then qa.request() end
     elseif action=="StalkerIs" and (c or (typeof(data)=="Instance" and data:IsA("Player"))) then
         local who=data:IsA("Player") and data or Players:GetPlayerFromCharacter(c)
         if who and who.Parent~=Players then return end
@@ -124,10 +150,13 @@ local function roleEvent(action,data)
         confirmed,confirmedPlayer=c,who
         if changed then notify("Stalker confirmed  ·  "..(who and who.DisplayName or c.Name)) end
     elseif action=="StalkerLost" then
+        if typeof(data)=="Instance" and data:IsA("Player") and confirmedPlayer and data~=confirmedPlayer then return end
         if c and c~=confirmed and (not confirmedPlayer or confirmedPlayer.Character~=c) then return end
         confirmed,confirmedPlayer=nil,nil
         notice,expires="",0
-    elseif action=="FakeKnife" and c then decoys[c]=true
+    elseif action=="FakeKnife" and c and c~=confirmed then
+        for old in pairs(decoys) do decoys[old]=nil end
+        decoys[c]=true
     elseif action=="FakeGone" and c then decoys[c]=nil
     elseif action=="Suspect" and c then suspects[c]=true
     elseif action=="NotSuspect" and c then suspects[c]=nil end
@@ -289,10 +318,20 @@ local function recover(c)
         end
     end
 end
+function qa.bindRoles(remote)
+    if qa.roles==remote and (not remote or qa.rolesConn and qa.rolesConn.Connected) then return end
+    if qa.rolesConn then qa.rolesConn:Disconnect() end
+    qa.roles,qa.rolesConn=remote,nil
+    if remote then
+        qa.rolesConn=remote.OnClientEvent:Connect(function(action,data)
+            if alive and remote==qa.roles and remote:IsDescendantOf(RS) then roleEvent(action,data) end
+        end)
+    end
+end
 local function connectRemotes(remotes)
     local function connectOne(obj)
         if not obj:IsA("RemoteEvent") then return end
-        if obj.Name=="Roles" then listen(obj.OnClientEvent,roleEvent)
+        if obj.Name=="Roles" then qa.bindRoles(obj)
         elseif obj.Name=="Wrestle" then listen(obj.OnClientEvent,wrestleEvent)
         elseif obj.Name=="Ambush" then listen(obj.OnClientEvent,ringEvent) end
     end
@@ -311,14 +350,7 @@ local function loadPart(obj)
     end
 end
 listen(RS.ChildAdded,loadPart)
-listen(RS.ChildRemoved,function(obj)
-    if qa.remote==obj then
-        if qa.connection then qa.connection:Disconnect() end
-        qa.remote,qa.connection=nil,nil
-        if qa.refresh then qa.refresh() end
-        qa.authorized,qa.serverSprint,qa.stalker,qa.noFall,qa.padding=false,false,nil,false,0
-    end
-end)
+listen(RS.ChildRemoved,function(obj) if obj==qa.remote then qa.sync() end end)
 for _,o in ipairs(RS:GetChildren()) do loadPart(o) end
 listen(me.CharacterRemoving,function() resetFight() ringEnded=true qa.aimHeld=false end)
 listen(me:GetAttributeChangedSignal("InRound"),function()
@@ -599,9 +631,12 @@ local function nativeTint(m,c,tint)
     o.OutlineColor=tint
     m.applied=o.OutlineColor
 end
-local function forget(p)
+local function discardMarker(p)
     local m=markers[p]
     if m then restoreOutline(m) m.hl:Destroy() m.tag:Destroy() markers[p]=nil end
+end
+local function forget(p)
+    discardMarker(p)
     local c=p.Character
     if qa.stalker==p then qa.stalker=nil end
     if confirmedPlayer==p then confirmed,confirmedPlayer=nil,nil end
@@ -614,9 +649,14 @@ end
 listen(Players.PlayerRemoving,forget)
 local function updateOne(p,origin)
     local c=p.Character
-    local part=root(c)
+    local part=root(c) or (c and (c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso") or c:FindFirstChild("Head")))
     local h=hum(c)
     local m=markers[p]
+    if m and (not folder or folder.Parent~=workspace or m.hl.Parent~=folder or m.tag.Parent~=pg
+        or m.label.Parent~=m.tag or m.info.Parent~=m.tag) then
+        discardMarker(p)
+        m=nil
+    end
     local d=part and origin and (origin-part.Position).Magnitude
     local pinned=opt.poi and menu.pinned==p
     local show=d and d<=opt.range and h and h.Health>0 and c:IsDescendantOf(workspace)
@@ -624,6 +664,10 @@ local function updateOne(p,origin)
     if not show then
         if m then restoreOutline(m) m.hl.Enabled=false m.tag.Enabled=false end
         return
+    end
+    if folder.Parent~=workspace then
+        folder:Destroy()
+        folder=create("Folder",workspace,{Name="KittyUA_Visuals"})
     end
     m=m or marker(p)
     local role,key=classify(c)
@@ -1204,14 +1248,24 @@ do
         row(2,label,function()
             if not opt[key] then return "OFF" end
             if not qa.remote then return "No bridge" end
+            if qa.timeout then return "No reply" end
+            if qa.waiting then return "Syncing" end
             if not qa.authorized then return "Restricted" end
+            if qa.hooks and qa.hooks[key]==false then return "Unwired" end
             return ack() and "ON" or "Pending"
         end,function()
             opt[key]=not opt[key]
             qa.request()
-            if opt[key] and not ack() then notify("Requires the matching server hook and test access") end
+            if opt[key] and not qa.remote then notify("Studio server session missing. Preferences saved until connected.") end
         end)
     end
+    row(2,"Server connection",function() return "Retry" end,function()
+        qa.retry,qa.timeout=0,false
+        local previousRemote=qa.remote
+        qa.sync()
+        if qa.remote and previousRemote==qa.remote then qa.request() end
+        if not qa.remote then notify("Server must start KittyUADevSession") end
+    end)
     feature("No fall damage","noFall",function() return qa.noFall end)
     feature("Hitbox extender","extend",function() return qa.padding==opt.padding end)
     row(2,"Extra width / height per side",function() return opt.padding.." st" end,function(dir)
@@ -1743,18 +1797,26 @@ listen(UIS.InputEnded,function(i)
     if i==touch or i.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil touch=nil end
 end)
 local function display()
-    local cam=workspace.CurrentCamera
     local myRoot=root(me.Character)
-    local origin=myRoot and myRoot.Position or cam and cam.CFrame.Position
-    if confirmed and not confirmed:IsDescendantOf(workspace) then confirmed=nil end
+    if confirmed and not confirmedPlayer then confirmedPlayer=Players:GetPlayerFromCharacter(confirmed) end
+    if confirmed and confirmedPlayer and confirmedPlayer.Character then confirmed=confirmedPlayer.Character end
+    if confirmed and not confirmed:IsDescendantOf(workspace) and confirmedPlayer then confirmed=nil end
     local stalker=activeStalker()
-    local who=stalker and Players:GetPlayerFromCharacter(stalker)
+    local who=stalker and Players:GetPlayerFromCharacter(stalker) or (opt.early and qa.authorized and qa.stalker) or confirmedPlayer
     local target=root(stalker)
     local distance=target and myRoot and math.floor((target.Position-myRoot.Position).Magnitude+.5)
-    local identity=who and who.DisplayName or stalker and stalker.Name
+    local identity=who and (who.DisplayName..(not stalker and " · respawning" or "")) or stalker and stalker.Name
+    local evidence="Stalker  /  unconfirmed"
+    if not identity then
+        local count=0
+        for c in pairs(suspects) do
+            if c:IsDescendantOf(workspace) and not decoys[c] then count=count+1 end
+        end
+        if count>0 then evidence=evidence.." · "..count.." suspect"..(count==1 and "" or "s") end
+    end
     local early=opt.early and qa.authorized and qa.stalker and qa.stalker~=confirmedPlayer
     local selfRole=me:GetAttribute("MyRole")=="Stalker"
-    local message=selfRole and "You are the Stalker" or identity and ((early and "Early stalker  /  " or "Stalker  /  ")..identity..(distance and "  ·  "..distance.." st" or "")) or (opt.early and not qa.authorized and "Early reveal / bridge unavailable" or "Stalker  /  unconfirmed")
+    local message=selfRole and "You are the Stalker" or identity and ((early and "Early stalker  /  " or "Stalker  /  ")..identity..(distance and "  ·  "..distance.." st" or "")) or (opt.early and not qa.authorized and "Early reveal / bridge unavailable" or evidence)
     local accent=color(themes[opt.theme][3])
     roleLine.Text=message
     roleLine.TextColor3=identity and color(opt.killer) or accent
@@ -1772,9 +1834,50 @@ local function display()
     hud.Visible=not not bar
     hudText.Text=bar or ""
     hudText.TextColor3=warning and color(opt.killer) or accent
-    for _,p in ipairs(Players:GetPlayers()) do
-        if p~=me then updateOne(p,origin) end
+end
+
+-- Keep ESP independent of render-step assists and stale per-character instances.
+do
+    local nextTick,nextSync,nextWarning=0,0,0
+    local function report(err)
+        if os.clock()<nextWarning then return end
+        nextWarning=os.clock()+5
+        warn("[UA visuals] "..tostring(err))
     end
+    listen(me.CharacterAdded,function()
+        nextTick,nextSync=0,0
+        if ui.Parent==pg then ui.Enabled=true end
+        if opt.early or opt.noFall or opt.extend or opt.sprint then qa.request() end
+    end)
+    listen(Run.Heartbeat,function()
+        local now=os.clock()
+        if not alive or now<nextTick then return end
+        nextTick=now+.1
+        if now>=nextSync then
+            nextSync=now+1
+            local group=RS:FindFirstChild("Remotes")
+            local roles=group and group:FindFirstChild("Roles")
+            qa.bindRoles(roles and roles:IsA("RemoteEvent") and roles or nil)
+            local ok,err=pcall(qa.sync)
+            if not ok then report(err) end
+        end
+        local camera=workspace.CurrentCamera
+        local mine=root(me.Character)
+        local origin=mine and mine.Position or camera and camera.CFrame.Position
+        if origin then
+            for _,p in ipairs(Players:GetPlayers()) do
+                if p~=me then
+                    local ok,err=pcall(updateOne,p,origin)
+                    if not ok then
+                        pcall(discardMarker,p)
+                        report(err)
+                    end
+                end
+            end
+        end
+        local ok,err=pcall(display)
+        if not ok then report(err) end
+    end)
 end
 
 local function finish(destroy)
@@ -1786,6 +1889,8 @@ local function finish(destroy)
     qa.clearAim()
     opt.sprint,opt.early,opt.noFall,opt.extend=false,false,false,false
     qa.request()
+    if qa.connection then qa.connection:Disconnect() end
+    qa.bindRoles(nil)
     Run:UnbindFromRenderStep(id)
     for _,conn in ipairs(links) do conn:Disconnect() end
     resetFight()
@@ -1850,7 +1955,6 @@ Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
     if elapsed>=.1 then
         elapsed=0
         sprint(opt.sprint)
-        display()
     end
 end)
 
