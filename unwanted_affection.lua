@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.1.2
+-- Kitty Hub X   /   Unwanted Affection   /   1.2.0
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -55,12 +55,41 @@ local opt={
     esp=true,through=true,labels=true,hp=true,range=800,showDistance=true,only=false,
     fill=22,outline=100,style="Classic",palette="Candy",theme="Sakura",
     normal="61E6D1",killer="FF233E",suspect="FFB54F",rival="84ACFF",
-    protect=true,flash=true,sprint=false,auto=false,ring=true,steer=true,aim=true,
+    protect=true,flash=true,sprint=false,auto=false,ring=false,ringFast=false,steer=true,aim=true,
+    early=false,poi=true,poiColor="FF63CB",throwAim=false,
     alerts=true,radius=55,roster=true,pulse=false
 }
 local config,bridge
+local menu={muted=false,motion=true,pinned=nil,capture=nil}
+local qa={authorized=false,serverSprint=false,stalker=nil,aimHeld=false,aimStatus="Aim off"}
+local function native()
+    return pg:FindFirstChild("KittyUANative")
+end
+function qa.request()
+    if qa.remote and qa.remote.Parent==RS then
+        pcall(function() qa.remote:FireServer("Preferences",opt.sprint,opt.early) end)
+    end
+end
+function qa.connect(remote)
+    if qa.remote==remote then return end
+    if qa.connection then qa.connection:Disconnect() end
+    qa.remote=remote
+    qa.authorized,qa.serverSprint,qa.stalker=false,false,nil
+    qa.connection=listen(remote.OnClientEvent,function(action,payload)
+        if not alive or qa.remote~=remote or action~="Snapshot" or type(payload)~="table" then return end
+        qa.authorized=payload.Authorized==true
+        qa.serverSprint=qa.authorized and payload.FreeStamina==true
+        local p=payload.Stalker
+        qa.stalker=qa.authorized and opt.early and typeof(p)=="Instance"
+            and p:IsA("Player") and p.Parent==Players and p or nil
+    end)
+    qa.request()
+end
 local confirmed,opponent,matchId
 local closedMatch
+local function activeStalker()
+    return confirmed or (opt.early and qa.authorized and qa.stalker and qa.stalker.Character) or nil
+end
 local suspects,decoys,markers={},{},{}
 local status,assist,notice,expires="Waiting for round","Manual","",0
 local function notify(msg)
@@ -68,6 +97,7 @@ local function notify(msg)
 end
 local function resetRoles()
     confirmed=nil
+    qa.stalker=nil
     suspects,decoys={},{}
     notice,expires="",0
 end
@@ -89,7 +119,7 @@ local function roleEvent(action,data)
     elseif action=="NotSuspect" and c then suspects[c]=nil end
 end
 local function classify(c)
-    if c==confirmed then return "STALKER","killer" end
+    if c==activeStalker() then return "STALKER","killer" end
     if decoys[c] then return "FAKE KNIFE","suspect" end
     if suspects[c] then return "SUSPECT","suspect" end
     if c==opponent then return "RIVAL","rival" end
@@ -104,24 +134,34 @@ local function release()
     if moving and moving.Parent then moving:Move(Vector3.zero,false) end
     moving=nil
 end
--- AmbushClient samples deltas at Input + 1 and writes the shaken virtual
--- cursor in viewport pixels. Our Camera + 2 step sees that result each frame.
--- Use relative input only, leaving the native ring, scoring and camera alone.
-local ringRole,virtualMouse
+-- The same AmbushGame cursor is used for both grab roles and wrestling.
+-- The visible ring, not the Wrestle phase, controls the assist lifecycle.
+local virtualMouse
+local ringEnded=false
 local focused=true
 local retryAt=0
-local function ringEvent(action,role)
+local function ringEvent(action)
     if action=="Minigame" then
-        ringRole=role
+        ringEnded=false
         retryAt=0
     elseif action=="MinigameEnd" then
-        ringRole=false
+        ringEnded=true
     end
 end
+listen(me:GetAttributeChangedSignal("Minigame"),function()
+    if me:GetAttribute("Minigame") then ringEnded=false retryAt=0 end
+end)
 listen(UIS.WindowFocusReleased,function() focused=false end)
 listen(UIS.WindowFocused,function() focused=true end)
 
 local function moveRing(dx,dy)
+    local folder=native()
+    local delta=folder and folder:FindFirstChild("RingDelta")
+    if delta and delta:IsA("BindableEvent") then
+        if folder:GetAttribute("RingActive")~=true then return false end
+        delta:Fire(Vector2.new(dx,dy))
+        return true
+    end
     if os.clock()<retryAt then return false end
     if virtualMouse==nil then
         local ok,v=pcall(function() return UIS:CreateVirtualInput() end)
@@ -130,11 +170,10 @@ local function moveRing(dx,dy)
     if virtualMouse then
         local ok=pcall(function() virtualMouse:SendMouseDelta(Vector2.new(dx,dy)) end)
         if ok then return true end
-        -- A focus or system-overlay restriction must stop this input.
         retryAt=os.clock()+.15
         return false
     end
-    -- Some desktop clients expose relative movement instead of VirtualInput.
+    -- Retain the existing relative-input compatibility path.
     if type(mousemoverel)=="function" then
         local ok,result=pcall(mousemoverel,dx,dy)
         if ok and result~=false then return true end
@@ -143,54 +182,64 @@ local function moveRing(dx,dy)
     return false
 end
 
+local function visibleIn(object,board)
+    if not object or not object:IsA("GuiObject") then return false end
+    local node=object
+    while node and node~=board do
+        if node:IsA("GuiObject") and not node.Visible then return false end
+        node=node.Parent
+    end
+    return node==board
+end
 local function ringStep(c)
-    if not opt.ring then assist="Ring manual" return end
     local board=pg:FindFirstChild("AmbushGame")
     local camera=workspace.CurrentCamera
     local h=hum(c)
-    if not board or not board.Enabled or not me:GetAttribute("Minigame")
-        or not camera or not h or h.Health<=0 or not root(c)
-        or (ringRole~=nil and ringRole~="Wrestle") or c:GetAttribute("Ambush") then
-        assist="Waiting for ring" return
+    local ring=board and board:FindFirstChild("Ring",true)
+    local cursor=board and board:FindFirstChild("Cursor",true)
+    if not board or not board:IsA("ScreenGui") or not board.Enabled
+        or not visibleIn(ring,board) or not visibleIn(cursor,board) then
+        ringEnded=false
+        return false
     end
-    local ring=board:FindFirstChild("Ring")
-    local cursor=board:FindFirstChild("Cursor")
-    if not ring or not cursor or not ring.Visible or not cursor.Visible then
-        assist="Waiting for ring" return
-    end
-    if not focused or UIS:GetFocusedTextBox() or UIS.MouseBehavior~=Enum.MouseBehavior.LockCenter
+    if ringEnded then assist="Ring finished" return true end
+    if not camera or not h or h.Health<=0 or not root(c) then return false end
+    if not opt.ring then assist="Ring manual" return true end
+    local folder=native()
+    local nativeRing=folder and folder:GetAttribute("RingActive")==true and folder:FindFirstChild("RingDelta")
+    if not focused or UIS:GetFocusedTextBox() or menu.capture or (not nativeRing and UIS.MouseBehavior~=Enum.MouseBehavior.LockCenter)
         or game:GetService("GuiService").MenuIsOpen or workspace:GetAttribute("Cutscene") then
-        assist="Ring paused" return
+        assist="Ring paused" return true
     end
     if type(isrbxactive)=="function" then
         local ok,active=pcall(isrbxactive)
-        if not ok or not active then assist="Ring paused" return end
+        if not ok or not active then assist="Ring paused" return true end
     end
-    local screen=camera.ViewportSize
-    local pos=cursor.Position
-    local radius=ring.Size.X.Offset*.5
-    if screen.X<=0 or screen.Y<=0 or radius<=0 or pos.X.Scale~=0 or pos.Y.Scale~=0 then
-        assist="Waiting for ring" return
-    end
-    local x=screen.X*.5-pos.X.Offset
-    local y=screen.Y*.5-pos.Y.Offset
-    local distance=math.sqrt(x*x+y*y)
-    -- Ignore tiny noise near center. Read again after every correction since
-    -- the kick animation overwrites movement for a short time.
-    if distance<=math.clamp(radius*.14,4,14) then assist="Ring centered" return end
+    -- Absolute centers handle scaled UI, nested frames and viewport insets.
+    local target=ring.AbsolutePosition+ring.AbsoluteSize*.5
+    local current=cursor.AbsolutePosition+cursor.AbsoluteSize*.5
+    local offset=target-current
+    local radius=math.min(ring.AbsoluteSize.X,ring.AbsoluteSize.Y)*.5
+    local distance=offset.Magnitude
+    if radius<=0 or cursor.AbsoluteSize.Magnitude<=0 then assist="Waiting for ring" return true end
+    local fast=opt.ringFast
+    local deadzone=fast and math.clamp(radius*.055,2,6) or math.clamp(radius*.14,4,14)
+    if distance<=deadzone then assist=fast and "Turbo centered" or "Ring centered" return true end
     local settings=config and config.Ambush
     local speed=tonumber(settings and settings.CursorSpeed) or 2.2
-    if speed<=0 then assist="Ring paused" return end
-    local gain=math.min(.72/speed,180/distance)
-    local dx,dy=math.floor(x*gain+.5),math.floor(y*gain+.5)
+    if speed<=0 then assist="Ring paused" return true end
+    -- Turbo reduces the residual error per sample while capping correction.
+    local gain=math.min((fast and .98 or .72)/speed,(fast and 360 or 180)/distance)
+    local dx,dy=math.round(offset.X*gain),math.round(offset.Y*gain)
+    if dx==0 and dy==0 then assist="Ring centered" return true end
     if moveRing(dx,dy) then
-        assist=distance>radius and "Recentering" or "Tracking ring"
+        assist=fast and "Turbo recenter" or distance>radius and "Recentering" or "Tracking ring"
     else
         assist="Ring input unavailable"
     end
+    return true
 end
 local function resetFight()
-    ringRole=false
     opponent,matchId,lastPress=nil,nil,-math.huge
     release()
 end
@@ -238,6 +287,7 @@ local function connectRemotes(remotes)
 end
 local function loadPart(obj)
     if obj.Name=="Remotes" then connectRemotes(obj)
+    elseif obj.Name=="KittyUADevSession" and obj:IsA("RemoteEvent") then qa.connect(obj)
     elseif (obj.Name=="GameConfig" or obj.Name=="InputBridge") and obj:IsA("ModuleScript") then
         task.spawn(function()
             local ok,lib=pcall(require,obj)
@@ -247,10 +297,17 @@ local function loadPart(obj)
     end
 end
 listen(RS.ChildAdded,loadPart)
+listen(RS.ChildRemoved,function(obj)
+    if qa.remote==obj then
+        if qa.connection then qa.connection:Disconnect() end
+        qa.remote,qa.connection=nil,nil
+        qa.authorized,qa.serverSprint,qa.stalker=false,false,nil
+    end
+end)
 for _,o in ipairs(RS:GetChildren()) do loadPart(o) end
-listen(me.CharacterRemoving,resetFight)
+listen(me.CharacterRemoving,function() resetFight() ringEnded=true qa.aimHeld=false end)
 listen(me:GetAttributeChangedSignal("InRound"),function()
-    if not me:GetAttribute("InRound") then closedMatch=nil resetFight() resetRoles() end
+    if not me:GetAttribute("InRound") then closedMatch=nil resetFight() resetRoles() qa.aimHeld=false ringEnded=true end
 end)
 local wrestleParams=RaycastParams.new()
 wrestleParams.FilterType=Enum.RaycastFilterType.Exclude
@@ -260,7 +317,7 @@ local function matchStep(dt)
     local phase=c and c:GetAttribute("Wrestle")
     if opt.auto and (phase=="Attacker" or phase=="Victim") then
         release()
-        ringStep(c)
+        assist="Waiting for ring"
         return
     end
     if phase~="Fight" or not opt.auto then
@@ -331,20 +388,102 @@ local function matchStep(dt)
     assist=ok and used and "Lunge" or "Input unavailable"
 end
 
--- Keep normal jump, roll and dodge costs. Release only changes we still own.
-local drainTable,oldDrain
+-- Free sprint and jump; preserve every other movement cost.
+-- Only touch explicit numeric cost fields, never stamina itself.
+local drainTable
+local drains={}
 local function sprint(on)
     local m=config and config.Movement
     if drainTable and (not on or drainTable~=m) then
-        if drainTable.SprintDrain==0 then pcall(function() drainTable.SprintDrain=oldDrain end) end
-        drainTable,oldDrain=nil,nil
+        for key,old in pairs(drains) do
+            if drainTable[key]==0 then pcall(function() drainTable[key]=old end) end
+        end
+        drainTable,drains=nil,{}
     end
-    if on and not drainTable and m and type(m.SprintDrain)=="number" then
-        local old=m.SprintDrain
-        if pcall(function() m.SprintDrain=0 end) then drainTable,oldDrain=m,old end
+    qa.sprintFree,qa.jumpFree=false,false
+    if not on or not m then return end
+    drainTable=m
+    for _,key in ipairs({"SprintDrain","JumpCost","JumpDrain","JumpStaminaCost","JumpStaminaDrain"}) do
+        local value=m[key]
+        if type(value)=="number" then
+            if value~=0 or drains[key]==nil then
+                local ok=pcall(function() m[key]=0 end)
+                if ok and value~=0 then drains[key]=value end
+            end
+            if m[key]==0 then
+                if key=="SprintDrain" then qa.sprintFree=true else qa.jumpFree=true end
+            end
+        end
     end
 end
 
+-- Throw targeting: hold the bound key; never fire or change hit validation.
+-- In the native integration, the throw controller owns the active phase and
+-- uses ThrowTarget for aim direction. The camera-only fallback is manual.
+do
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    function qa.clearAim()
+        local folder=native()
+        local value=folder and folder:FindFirstChild("ThrowTarget")
+        if value and value:IsA("ObjectValue") then value.Value=nil end
+        qa.aimTarget=nil
+    end
+    function qa.throwStep(dt,ringActive)
+        local folder=native()
+        local value=folder and folder:FindFirstChild("ThrowTarget")
+        local c=me.Character
+        local h=hum(c)
+        local camera=workspace.CurrentCamera
+        local phase=c and c:GetAttribute("Wrestle")
+        local blocked=not opt.throwAim or not qa.aimHeld or not focused or menu.capture
+            or UIS:GetFocusedTextBox() or game:GetService("GuiService").MenuIsOpen
+            or ringActive or not me:GetAttribute("InRound") or not h or h.Health<=0
+            or not camera or camera.CameraType==Enum.CameraType.Scriptable
+            or phase=="Attacker" or phase=="Victim" or phase=="Fight" or c:GetAttribute("Ragdoll")
+            or workspace:GetAttribute("Cutscene")
+            or (folder and folder:GetAttribute("ThrowActive")~=true)
+        if blocked then
+            qa.clearAim()
+            qa.aimStatus=not opt.throwAim and "Aim off" or qa.aimHeld and "Aim waiting" or "Aim ready"
+            return
+        end
+        local cf=camera.CFrame
+        local function candidate(p)
+            if p==me or p.Parent~=Players then return end
+            local other=p.Character
+            local target=other and (other:FindFirstChild("UpperTorso") or other:FindFirstChild("Torso") or root(other))
+            local health=hum(other)
+            if not target or not health or health.Health<=0 or not other:IsDescendantOf(workspace) then return end
+            local delta=target.Position-cf.Position
+            local distance=delta.Magnitude
+            if distance<.05 or distance>150 then return end
+            local dot=cf.LookVector:Dot(delta.Unit)
+            if dot<math.cos(math.rad(26)) then return end
+            local _,onScreen=camera:WorldToViewportPoint(target.Position)
+            if not onScreen then return end
+            params.FilterDescendantsInstances={c,other}
+            if workspace:Raycast(cf.Position,delta,params) then return end
+            return target,dot
+        end
+        local target=qa.aimTarget and qa.aimTarget.Parent
+        local locked=target and Players:GetPlayerFromCharacter(target)
+        local best=locked and candidate(locked) or nil
+        if not best and menu.pinned then best=candidate(menu.pinned) end
+        if not best then
+            local rank=-1
+            for _,p in ipairs(Players:GetPlayers()) do
+                local part,score=candidate(p)
+                if part and score>rank then best,rank=part,score end
+            end
+        end
+        qa.aimTarget=best
+        if value and value:IsA("ObjectValue") then value.Value=best end
+        if not best then qa.aimStatus="Aim searching" return end
+        camera.CFrame=cf:Lerp(CFrame.lookAt(cf.Position,best.Position),1-math.exp(-30*dt))
+        qa.aimStatus="Aim locked"
+    end
+end
 -- Hold only blackout-related properties. If the game replaces a value, keep
 -- the latest native value for restoring mid-event or when the map changes.
 local held={}
@@ -449,6 +588,7 @@ local function forget(p)
     local m=markers[p]
     if m then restoreOutline(m) m.hl:Destroy() m.tag:Destroy() markers[p]=nil end
     local c=p.Character
+    if qa.stalker==p then qa.stalker=nil end
     if c then
         if confirmed==c then confirmed=nil end
         if opponent==c then resetFight() end
@@ -462,29 +602,31 @@ local function updateOne(p,origin)
     local h=hum(c)
     local m=markers[p]
     local d=part and origin and (origin-part.Position).Magnitude
+    local pinned=opt.poi and menu.pinned==p
     local show=d and d<=opt.range and h and h.Health>0 and c:IsDescendantOf(workspace)
-        and opt.esp and (not opt.only or c==confirmed)
+        and (pinned or (opt.esp and (not opt.only or c==activeStalker())))
     if not show then
         if m then restoreOutline(m) m.hl.Enabled=false m.tag.Enabled=false end
         return
     end
     m=m or marker(p)
     local role,key=classify(c)
-    local tint=color(opt[key])
-    nativeTint(m,c,tint)
+    local tint=color(pinned and opt.poiColor or opt[key])
+    if opt.esp and (not opt.only or c==activeStalker()) then nativeTint(m,c,color(opt[key])) else restoreOutline(m) end
+    if pinned then role=role~="" and role.." · POI" or "POI" end
     local hl,tag=m.hl,m.tag
     hl.Adornee=c
     hl.DepthMode=opt.through and Enum.HighlightDepthMode.AlwaysOnTop or Enum.HighlightDepthMode.Occluded
     hl.FillColor=tint
     hl.OutlineColor=tint
     local pulse=key=="killer" and opt.pulse and .13*(1+math.sin(6*os.clock())) or 0
-    hl.FillTransparency=math.clamp(1-opt.fill/100-pulse,0,1)
-    hl.OutlineTransparency=1-opt.outline/100
-    hl.Enabled=opt.fill>0 or opt.outline>0
+    hl.FillTransparency=pinned and .52 or math.clamp(1-opt.fill/100-pulse,0,1)
+    hl.OutlineTransparency=pinned and 0 or 1-opt.outline/100
+    hl.Enabled=pinned or opt.fill>0 or opt.outline>0
     tag.Adornee=c:FindFirstChild("Head") or part
     tag.AlwaysOnTop=opt.through
-    tag.Enabled=opt.labels
-    if opt.labels then
+    tag.Enabled=pinned or opt.labels
+    if tag.Enabled then
         m.label.TextColor3=tint
         m.label.Text=(role~="" and role.."  " or "")..p.DisplayName
         local detail={}
@@ -513,7 +655,6 @@ local palettes={
 }
 local styles={Classic={22,100},Outline={0,100},Solid={65,95},Ghost={12,45},Tags={0,0}}
 -- Session controls belong to this window. No stored preferences or downloads.
-local menu={muted=false, motion=true, pinned=nil, capture=nil}
 do
     local soundService=game:GetService("SoundService")
     local tags=game:GetService("CollectionService")
@@ -640,7 +781,7 @@ end
 local panel=create("Frame",ui,{Name="Menu",Size=size(580,454),Position=UDim2.new(0,22,.5,-227),BorderSizePixel=0,Active=true})
 round(panel,18)
 local scale=create("UIScale",panel,{Scale=1})
-local border=create("UIStroke",panel,{Thickness=1.4,Transparency=.38})
+local border=create("UIStroke",panel,{Thickness=2,Transparency=.12})
 local function button(parent,str,x,y,w,h)
     local b=create("TextButton",parent,{Text=str,Size=size(w,h),Position=size(x,y),TextSize=13,Font=bold,BorderSizePixel=0})
     round(b,8)
@@ -652,8 +793,11 @@ local function rect(parent,x,y,w,h,r)
     return a
 end
 local header=rect(panel,10,10,560,66,12)
-local shine=create("UIGradient",header,{Rotation=11})
+local shine=create("UIGradient",header,{Rotation=16})
+local panelGlow=create("UIGradient",panel,{Rotation=112})
+local headerStroke=create("UIStroke",header,{Thickness=1,Transparency=.42})
 local logo=rect(header,15,12,42,42,13)
+local logoStroke=create("UIStroke",logo,{Thickness=1.5,Transparency=.18})
 -- Two pointed ears and a little face, built from UI primitives.
 local ears,eyes={},{}
 for j=1,2 do
@@ -663,7 +807,7 @@ for j=1,2 do
 end
 local nose=rect(logo,19,25,4,4,1)
 nose.Rotation=45
-local title=textBox(header,"Kitty Hub X",71,7,209,29,22,bold)
+local title=textBox(header,"Kitty Hub X",71,7,209,29,23,bold)
 local subtitle=textBox(header,"UNWANTED  AFFECTION",72,36,238,19,11,bold)
 local meters={}
 for j,height in ipairs({7,14,23,11,28,17,9}) do
@@ -680,14 +824,18 @@ hudText.TextXAlignment=Enum.TextXAlignment.Center
 local band=rect(panel,183,91,378,60,10)
 local stripe=rect(band,0,10,3,40,2)
 local roleLine=textBox(band,"",14,6,352,23,14,bold)
-local detailLine=textBox(band,"",14,29,352,22,12)
+local detailLine=textBox(band,"",14,29,352,24,11)
+detailLine.TextWrapped=true
+detailLine.TextTruncate=Enum.TextTruncate.None
 local navTitle=textBox(panel,"MENU",24,88,127,20,11,bold)
 local footer=textBox(panel,"",21,410,433,33,12)
 local divider=rect(panel,18,401,544,1)
 local unload=button(panel,"Unload",466,410,95,32)
 local tabs,pages,items={},{},{}
-local selected=6
-local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCode.P,clear=Enum.KeyCode.Backspace}
+local selected=2
+local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCode.P,clear=Enum.KeyCode.Backspace,
+    throw=Enum.KeyCode.T,ring=Enum.KeyCode.F6,turbo=Enum.KeyCode.F7,stamina=Enum.KeyCode.F8}
+
 local defaults={}
 for name,key in pairs(keys) do defaults[name]=key end
 local function keyName(key)
@@ -699,16 +847,23 @@ local function shortcutHint()
     local hints={}
     if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
     if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
-    if keys.people then hints[#hints+1]=keyName(keys.people).."   People" end
+    if keys.throw then hints[#hints+1]=keyName(keys.throw).."   Throw aim (hold)" end
     return #hints>0 and table.concat(hints,"       ") or "Choose shortcuts in Keybinds"
 end
 local function refresh()
     local t=themes[opt.theme]
     local bg,row,accent,ink,muted=color(t[1]),color(t[2]),color(t[3]),color(t[4]),color(t[5])
-    panel.BackgroundColor3=bg
+    panel.BackgroundColor3=color("FFFFFF")
+    panelGlow.Color=ColorSequence.new(bg,row:Lerp(bg,.35))
     border.Color=accent
+    headerStroke.Color=accent
+    logoStroke.Color=ink
     header.BackgroundColor3=color("FFFFFF")
-    shine.Color=ColorSequence.new(row,accent:Lerp(bg,.52))
+    shine.Color=ColorSequence.new({
+        ColorSequenceKeypoint.new(0,row),
+        ColorSequenceKeypoint.new(.46,bg:Lerp(accent,.22)),
+        ColorSequenceKeypoint.new(1,accent:Lerp(bg,.34))
+    })
     logo.BackgroundColor3=accent
     for j=1,2 do ears[j].BackgroundColor3=accent eyes[j].BackgroundColor3=bg end
     nose.BackgroundColor3=bg
@@ -752,6 +907,8 @@ end
 local function showTab(i)
     menu.capture=nil
     selected=i
+    qa.aimHeld=false
+    qa.clearAim()
     refresh()
     local page=pages[i]
     if menu.motion and panel.Visible then
@@ -847,6 +1004,11 @@ local function step(page,label,key,amount,lo,hi,suffix)
 end
 toggle(1,"Player ESP","esp")
 toggle(1,"Only confirmed Stalker","only")
+toggle(1,"Early role reveal (dev)","early",function(on)
+    if not on then qa.stalker=nil end
+    qa.request()
+    if on and not qa.remote then notify("Early role needs the native server bridge") end
+end)
 toggle(1,"Stalker proximity alert","alerts")
 step(1,"Alert distance","radius",5,5,200," st")
 step(1,"ESP distance","range",100,100,5000," st")
@@ -854,16 +1016,25 @@ toggle(1,"Name and role","labels")
 toggle(1,"Health","hp")
 toggle(1,"Distance","showDistance")
 toggle(1,"Through walls","through")
+toggle(1,"Person of interest highlight","poi")
 toggle(2,"Blackout protection","protect")
 toggle(2,"Suppress power flash","flash")
-toggle(2,"Infinite sprint","sprint",function(on)
+local function staminaChanged(on)
     sprint(on)
-    if on and not drainTable then notify("Waiting for movement settings") end
-end)
+    qa.request()
+    if on and not qa.jumpFree and not qa.serverSprint then
+        notify("Jump cost needs native Movement settings or server bridge")
+    end
+end
+toggle(2,"Infinite sprint + jump","sprint",staminaChanged)
 toggle(2,"Auto wrestle","auto",function(on)
-    if not on then release() else notify("Start or accept a match to activate") end
+    if not on then release() else opt.ring=true notify("Start or accept a match to activate") end
 end)
-toggle(2,"Recenter ring cursor","ring")
+toggle(2,"Auto inner circle","ring",function(on) if not on then opt.ringFast=false end end)
+toggle(2,"Turbo inner circle","ringFast",function(on) if on then opt.ring=true end end)
+toggle(2,"Throw aimlock (hold key)","throwAim",function(on)
+    if not on then qa.aimHeld=false qa.clearAim() end
+end)
 toggle(2,"Approach opponent","steer")
 toggle(2,"Face opponent","aim")
 toggle(2,"Match status on HUD","roster")
@@ -879,11 +1050,11 @@ cycle(4,"ESP palette","palette",{"Candy","Ice","Neon","Pearl","Lilac"},function(
     local p=palettes[v]
     opt.normal,opt.killer,opt.suspect,opt.rival=p[1],p[2],p[3],p[4]
 end)
-for _,pair in ipairs({{"Players","normal"},{"Confirmed Stalker","killer"},{"Suspect or fake","suspect"},{"Wrestling opponent","rival"}}) do
+for _,pair in ipairs({{"Players","normal"},{"Confirmed Stalker","killer"},{"Suspect or fake","suspect"},{"Wrestling opponent","rival"},{"Person of interest","poiColor"}}) do
     local key=pair[2]
     row(4,pair[1],function() return "#"..opt[key] end,nil,key)
 end
--- The People pin uses only the chosen player's public Roblox profile.
+-- The People pin tracks the player across respawns and gives them a distinct highlight.
 do
     local page=pages[5]
     local roster={}
@@ -999,10 +1170,10 @@ end
 do
     row(3,"Menu animation",function() return menu.motion and "ON" or "OFF" end,
         function() menu.motion=not menu.motion end)
-    for _,action in ipairs({{"menu","Show / hide menu"},{"music","Mute / unmute"},{"people","Person of interest"},{"clear","Clear pin"}}) do
+    for _,action in ipairs({{"menu","Show / hide menu"},{"music","Mute / unmute"},{"people","Person of interest"},{"clear","Clear pin"},{"ring","Toggle inner circle"},{"turbo","Toggle turbo circle"},{"stamina","Toggle free stamina"},{"throw","Hold throw aimlock"}}) do
         local name=action[1]
         row(6,action[2],function() return menu.capture==name and "Press key" or keyName(keys[name]) end,
-            function() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
+            function() qa.aimHeld=false qa.clearAim() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
     end
     row(6,"Default shortcuts",function() return "Reset" end,function()
         menu.capture=nil
@@ -1010,6 +1181,7 @@ do
         notify("Shortcuts reset")
     end)
     listen(UIS.WindowFocusReleased,function()
+        qa.aimHeld=false qa.clearAim()
         if menu.capture then menu.capture=nil refresh() end
     end)
     listen(UIS.InputBegan,function(input,processed)
@@ -1033,12 +1205,32 @@ do
             end
             keys[menu.capture]=key menu.capture=nil
             refresh()
+        elseif key==keys.throw then
+            qa.aimHeld=true
+        elseif key==keys.ring then
+            opt.ring=not opt.ring
+            if not opt.ring then opt.ringFast=false end
+            refresh()
+        elseif key==keys.turbo then
+            opt.ringFast=not opt.ringFast
+            if opt.ringFast then opt.ring=true end
+            refresh()
+        elseif key==keys.stamina then
+            opt.sprint=not opt.sprint
+            staminaChanged(opt.sprint)
+            refresh()
         elseif key==keys.menu then toggleMenu()
         elseif key==keys.music then toggleMusic()
         elseif key==keys.people then
             if panel.Visible and selected==5 then toggleMenu()
             else panel.Visible=true open.Visible=false showTab(5) end
         elseif key==keys.clear and menu.pinned then menu.pinned=nil refresh() notify("Pin cleared") end
+    end)
+    listen(UIS.InputEnded,function(input)
+        if input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode==keys.throw then
+            qa.aimHeld=false
+            qa.clearAim()
+        end
     end)
 end
 refresh()
@@ -1077,21 +1269,28 @@ local function display()
     local myRoot=root(me.Character)
     local origin=myRoot and myRoot.Position or cam and cam.CFrame.Position
     if confirmed and not confirmed:IsDescendantOf(workspace) then confirmed=nil end
-    local who=confirmed and Players:GetPlayerFromCharacter(confirmed)
-    local target=root(confirmed)
+    local stalker=activeStalker()
+    local who=stalker and Players:GetPlayerFromCharacter(stalker)
+    local target=root(stalker)
     local distance=target and myRoot and math.floor((target.Position-myRoot.Position).Magnitude+.5)
-    local identity=who and who.DisplayName or confirmed and confirmed.Name
+    local identity=who and who.DisplayName or stalker and stalker.Name
+    local early=opt.early and qa.authorized and qa.stalker and not confirmed
     local selfRole=me:GetAttribute("MyRole")=="Stalker"
-    local message=selfRole and "You are the Stalker" or identity and ("Stalker  /  "..identity..(distance and "  ·  "..distance.." st" or "")) or "Stalker  /  unconfirmed"
+    local message=selfRole and "You are the Stalker" or identity and ((early and "Early stalker  /  " or "Stalker  /  ")..identity..(distance and "  ·  "..distance.." st" or "")) or (opt.early and not qa.authorized and "Early reveal / bridge unavailable" or "Stalker  /  unconfirmed")
     local accent=color(themes[opt.theme][3])
     roleLine.Text=message
     roleLine.TextColor3=identity and color(opt.killer) or accent
     local stamina=me:GetAttribute("Stamina")
-    local energy=drainTable and "Sprint free" or opt.sprint and "Sprint pending" or type(stamina)=="number" and ("STA "..math.floor(stamina)) or "Sprint normal"
+    local energy=opt.sprint and ((qa.serverSprint or qa.sprintFree and qa.jumpFree) and "Sprint + jump free"
+        or qa.sprintFree and "Sprint free / jump pending" or "Stamina pending")
+        or type(stamina)=="number" and ("STA "..math.floor(stamina)) or "Stamina normal"
     detailLine.Text=status..(opt.protect and status~="Normal" and " protected" or "").."   /   "..energy.."   /   "..tostring(assist)
-    local warning=opt.esp and opt.alerts and not selfRole and distance and distance<=opt.radius and hum(confirmed) and hum(confirmed).Health>0
+    local warning=opt.esp and opt.alerts and not selfRole and distance and distance<=opt.radius and hum(stalker) and hum(stalker).Health>0
     local fight=opt.auto and opt.roster and me.Character and me.Character:GetAttribute("Wrestle")
-    local bar=warning and message or os.clock()<expires and notice or fight and ("Wrestle  /  "..tostring(assist))
+    local bar=warning and message or os.clock()<expires and notice
+        or qa.aimHeld and opt.throwAim and qa.aimStatus
+        or qa.ringActive and opt.roster and ("Inner circle  /  "..assist)
+        or fight and ("Wrestle  /  "..tostring(assist))
     hud.Visible=not not bar
     hudText.Text=bar or ""
     hudText.TextColor3=warning and color(opt.killer) or accent
@@ -1105,6 +1304,10 @@ local function finish(destroy)
     alive=false
     menu.music(false)
     menu.clearRoster()
+    qa.aimHeld=false
+    qa.clearAim()
+    opt.sprint,opt.early=false,false
+    qa.request()
     Run:UnbindFromRenderStep(id)
     for _,conn in ipairs(links) do conn:Disconnect() end
     resetFight()
@@ -1122,9 +1325,25 @@ local elapsed=.1
 Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
     if not alive then return end
     lightStep()
-    if opt.auto then
-        local ok,err=pcall(matchStep,dt)
-        if not ok then
+    if panel.Visible then
+        border.Transparency=menu.motion and (.10+.12*(1+math.sin(os.clock()*2))*.5) or .12
+    end
+    -- Always sample the shared ring UI independently of the wrestle toggle.
+    local ok,active=pcall(ringStep,me.Character)
+    qa.ringActive=ok and active or false
+    if not ok then
+        if opt.ring then
+            opt.ring,opt.ringFast=false,false
+            notify("Inner circle paused · check console")
+            warn("[UA ring] "..tostring(active))
+            refresh()
+        end
+    end
+    if qa.ringActive then
+        release()
+    elseif opt.auto then
+        local success,err=pcall(matchStep,dt)
+        if not success then
             opt.auto=false
             resetFight()
             assist="Manual"
@@ -1132,7 +1351,18 @@ Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
             warn("[UA] "..tostring(err))
             refresh()
         end
-    else assist="Manual" end
+    else
+        release()
+        assist="Manual"
+    end
+    local aimOK,aimErr=pcall(qa.throwStep,dt,qa.ringActive)
+    if not aimOK then
+        opt.throwAim,qa.aimHeld=false,false
+        qa.clearAim()
+        notify("Throw aim paused · check console")
+        warn("[UA aim] "..tostring(aimErr))
+        refresh()
+    end
     elapsed=elapsed+dt
     if elapsed>=.1 then
         elapsed=0
@@ -1140,3 +1370,4 @@ Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
         display()
     end
 end)
+
