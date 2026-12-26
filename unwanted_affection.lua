@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.2
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.3
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -897,6 +897,8 @@ menu.mouseKeys={
 }
 function menu.inputKey(input)
     local kind=input.UserInputType
+    -- Side buttons mapped to keyboard keys by the user's mouse profile.
+    if input.KeyCode==Enum.KeyCode.F13 or input.KeyCode==Enum.KeyCode.F14 then return input.KeyCode end
     if kind==Enum.UserInputType.Keyboard then return input.KeyCode end
     return menu.mouseKeys[kind.Name]
 end
@@ -904,12 +906,14 @@ function menu.decodeKey(name)
     return menu.mouseKeys[name] or Enum.KeyCode[name]
 end
 local function keyName(key)
+    if key==Enum.KeyCode.F13 then return "M4 / F13" end
+    if key==Enum.KeyCode.F14 then return "M5 / F14" end
     if key and menu.mouseKeys[key.Name] then return "Mouse "..key.Name:sub(-1) end
     if not key then return "OFF" end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
 end
 local function shortcutHint()
-    if menu.capture then return "Key or mouse 1–3 outside UI   /   Del disables   /   Esc cancels" end
+    if menu.capture then return "Key / click outside UI   •   M4 = F13   M5 = F14   •   Del off   Esc cancel" end
     local hints={}
     if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
     if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
@@ -1319,6 +1323,10 @@ do
         row(6,action[2],function() return menu.capture==name and "Key / click" or keyName(keys[name]) end,
             function() qa.aimHeld=false qa.clearAim() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
     end
+    row(6,"Mouse 4 / 5 setup",function() return "Help" end,function()
+        menu.capture=nil
+        notify("Map side buttons to F13 / F14 in your mouse app, then bind here. Any two unused keys also work.")
+    end)
     row(6,"Default shortcuts",function() return "Reset" end,function()
         menu.capture=nil
         qa.aimHeld=false qa.clearAim()
@@ -1333,7 +1341,8 @@ do
         if not alive or UIS:GetFocusedTextBox() then return end
         local key=menu.inputKey(input)
         if menu.capture and key==Enum.KeyCode.Escape then menu.capture=nil refresh() return end
-        if processed or not key or key==Enum.KeyCode.Unknown then return end
+        if not key or key==Enum.KeyCode.Unknown then return end
+        if processed and key~=Enum.KeyCode.F13 and key~=Enum.KeyCode.F14 then return end
         if menu.capture then
             if key==Enum.KeyCode.Delete then
                 keys[menu.capture]=nil
