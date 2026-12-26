@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.5
+-- Kitty Hub X   /   Unwanted Affection   /   1.4.0
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -56,7 +56,7 @@ local opt={
     fill=22,outline=100,style="Classic",palette="Candy",theme="Sakura",
     normal="61E6D1",killer="FF233E",suspect="FFB54F",rival="84ACFF",
     protect=true,flash=true,sprint=false,auto=false,ring=false,ringFast=false,steer=true,aim=true,
-    early=false,poi=true,poiColor="FF63CB",throwAim=false,
+    early=false,noFall=false,extend=false,padding=2,poi=true,poiColor="FF63CB",throwAim=false,
     alerts=true,radius=55,roster=true,pulse=false
 }
 local config,bridge
@@ -67,18 +67,21 @@ local function native()
 end
 function qa.request()
     if qa.remote and qa.remote.Parent==RS then
-        pcall(function() qa.remote:FireServer("Preferences",opt.sprint,opt.early) end)
+        pcall(function() qa.remote:FireServer("Preferences",opt.sprint,opt.early,opt.noFall,opt.extend and opt.padding or 0) end)
     end
 end
 function qa.connect(remote)
     if qa.remote==remote then return end
     if qa.connection then qa.connection:Disconnect() end
     qa.remote=remote
-    qa.authorized,qa.serverSprint,qa.stalker=false,false,nil
+    qa.authorized,qa.serverSprint,qa.stalker,qa.noFall,qa.padding=false,false,nil,false,0
     qa.connection=listen(remote.OnClientEvent,function(action,payload)
         if not alive or qa.remote~=remote or action~="Snapshot" or type(payload)~="table" then return end
         qa.authorized=payload.Authorized==true
         qa.serverSprint=qa.authorized and payload.FreeStamina==true
+        qa.noFall=qa.authorized and payload.NoFall==true
+        qa.padding=qa.authorized and payload.HitboxPadding or 0
+        if qa.refresh then qa.refresh() end
         local p=payload.Stalker
         qa.stalker=qa.authorized and opt.early and typeof(p)=="Instance"
             and p:IsA("Player") and p.Parent==Players and p or nil
@@ -86,9 +89,17 @@ function qa.connect(remote)
     qa.request()
 end
 local confirmed,opponent,matchId
+local confirmedPlayer
 local closedMatch
 local function activeStalker()
-    return confirmed or (opt.early and qa.authorized and qa.stalker and qa.stalker.Character) or nil
+    local assigned=opt.early and qa.authorized and qa.stalker
+    local player=assigned or confirmedPlayer
+    local c=confirmed
+    if player then
+        if player.Parent~=Players then return nil end
+        c=player.Character
+    end
+    return c and c:IsDescendantOf(workspace) and c or nil
 end
 local suspects,decoys,markers={},{},{}
 local status,assist,notice,expires="Waiting for round","Manual","",0
@@ -96,7 +107,7 @@ local function notify(msg)
     notice,expires=msg,os.clock()+3.5
 end
 local function resetRoles()
-    confirmed=nil
+    confirmed,confirmedPlayer=nil,nil
     qa.stalker=nil
     suspects,decoys={},{}
     notice,expires="",0
@@ -105,13 +116,16 @@ local function roleEvent(action,data)
     local c=model(data)
     if action=="End" or action=="Reveal" then
         resetRoles()
-    elseif action=="StalkerIs" and c then
-        confirmed=c
-        suspects[c],decoys[c]=nil,nil
-        local who=Players:GetPlayerFromCharacter(c)
-        notify("Stalker confirmed  ·  "..(who and who.DisplayName or c.Name))
+    elseif action=="StalkerIs" and (c or (typeof(data)=="Instance" and data:IsA("Player"))) then
+        local who=data:IsA("Player") and data or Players:GetPlayerFromCharacter(c)
+        if who and who.Parent~=Players then return end
+        if c then suspects[c],decoys[c]=nil,nil end
+        local changed=who~=confirmedPlayer or (not who and c~=confirmed)
+        confirmed,confirmedPlayer=c,who
+        if changed then notify("Stalker confirmed  ·  "..(who and who.DisplayName or c.Name)) end
     elseif action=="StalkerLost" then
-        confirmed=nil
+        if c and c~=confirmed and (not confirmedPlayer or confirmedPlayer.Character~=c) then return end
+        confirmed,confirmedPlayer=nil,nil
         notice,expires="",0
     elseif action=="FakeKnife" and c then decoys[c]=true
     elseif action=="FakeGone" and c then decoys[c]=nil
@@ -301,13 +315,14 @@ listen(RS.ChildRemoved,function(obj)
     if qa.remote==obj then
         if qa.connection then qa.connection:Disconnect() end
         qa.remote,qa.connection=nil,nil
-        qa.authorized,qa.serverSprint,qa.stalker=false,false,nil
+        if qa.refresh then qa.refresh() end
+        qa.authorized,qa.serverSprint,qa.stalker,qa.noFall,qa.padding=false,false,nil,false,0
     end
 end)
 for _,o in ipairs(RS:GetChildren()) do loadPart(o) end
 listen(me.CharacterRemoving,function() resetFight() ringEnded=true qa.aimHeld=false end)
 listen(me:GetAttributeChangedSignal("InRound"),function()
-    if not me:GetAttribute("InRound") then closedMatch=nil resetFight() resetRoles() qa.aimHeld=false ringEnded=true end
+    if me:GetAttribute("InRound") then qa.request() else closedMatch=nil resetFight() resetRoles() qa.aimHeld=false ringEnded=true end
 end)
 local wrestleParams=RaycastParams.new()
 wrestleParams.FilterType=Enum.RaycastFilterType.Exclude
@@ -589,6 +604,7 @@ local function forget(p)
     if m then restoreOutline(m) m.hl:Destroy() m.tag:Destroy() markers[p]=nil end
     local c=p.Character
     if qa.stalker==p then qa.stalker=nil end
+    if confirmedPlayer==p then confirmed,confirmedPlayer=nil,nil end
     if c then
         if confirmed==c then confirmed=nil end
         if opponent==c then resetFight() end
@@ -1182,6 +1198,27 @@ end)
 row(2,"Throw aimlock key",function() return menu.capture=="throw" and "Key / click" or keyName(keys.throw) end,
     function() qa.aimHeld=false qa.clearAim() if menu.capture=="throw" then menu.capture=nil else menu.capture="throw" end end)
 toggle(2,"Infinite sprint + jump","sprint",staminaChanged)
+qa.refresh=refresh
+do
+    local function feature(label,key,ack)
+        row(2,label,function()
+            if not opt[key] then return "OFF" end
+            if not qa.remote then return "No bridge" end
+            if not qa.authorized then return "Restricted" end
+            return ack() and "ON" or "Pending"
+        end,function()
+            opt[key]=not opt[key]
+            qa.request()
+            if opt[key] and not ack() then notify("Requires the matching server hook and test access") end
+        end)
+    end
+    feature("No fall damage","noFall",function() return qa.noFall end)
+    feature("Hitbox extender","extend",function() return qa.padding==opt.padding end)
+    row(2,"Extra width / height per side",function() return opt.padding.." st" end,function(dir)
+        opt.padding=dir==0 and 2 or math.clamp(opt.padding+dir,1,4)
+        if opt.extend then qa.request() end
+    end,nil,true)
+end
 toggle(8,"Auto wrestle","auto",function(on)
     if not on then release() else opt.ring=true notify("Start or accept a match to activate") end
 end)
@@ -1400,7 +1437,7 @@ do
     local persistent=type(readfile)=="function" and type(writefile)=="function"
     local cache=pg:FindFirstChild("KittyUA_ConfigCache")
     if not cache then cache=create("StringValue",pg,{Name="KittyUA_ConfigCache"}) end
-    local limits={range={100,5000},radius={5,200},fill={0,100},outline={0,100}}
+    local limits={padding={1,4},range={100,5000},radius={5,200},fill={0,100},outline={0,100}}
     local hexFields={normal=true,killer=true,suspect=true,rival=true,poiColor=true}
     local bannedKeys={Unknown=true,Delete=true,Escape=true,Return=true,Tab=true,Slash=true}
     local function validName(name)
@@ -1715,7 +1752,7 @@ local function display()
     local target=root(stalker)
     local distance=target and myRoot and math.floor((target.Position-myRoot.Position).Magnitude+.5)
     local identity=who and who.DisplayName or stalker and stalker.Name
-    local early=opt.early and qa.authorized and qa.stalker and not confirmed
+    local early=opt.early and qa.authorized and qa.stalker and qa.stalker~=confirmedPlayer
     local selfRole=me:GetAttribute("MyRole")=="Stalker"
     local message=selfRole and "You are the Stalker" or identity and ((early and "Early stalker  /  " or "Stalker  /  ")..identity..(distance and "  ·  "..distance.." st" or "")) or (opt.early and not qa.authorized and "Early reveal / bridge unavailable" or "Stalker  /  unconfirmed")
     local accent=color(themes[opt.theme][3])
@@ -1747,7 +1784,7 @@ local function finish(destroy)
     menu.clearRoster()
     qa.aimHeld=false
     qa.clearAim()
-    opt.sprint,opt.early=false,false
+    opt.sprint,opt.early,opt.noFall,opt.extend=false,false,false,false
     qa.request()
     Run:UnbindFromRenderStep(id)
     for _,conn in ipairs(links) do conn:Disconnect() end

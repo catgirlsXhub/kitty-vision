@@ -1,6 +1,6 @@
-# Unwanted Affection 1.3.0 — Studio integration
+# Unwanted Affection 1.4.0 — Studio integration
 
-This update extends `unwanted_affection.lua` only; the universal loader and other games are unchanged. The repository contains the Kitty Hub client, **not the Roblox place's original AmbushClient, stamina/role server, or throw controller**. Those controllers need the small integrations below for authoritative behavior. Use a test copy of the owned place. Do not replace those controllers with guessed implementations.
+This update extends the UA client and Studio server module. The universal loader and other games are unchanged. The repository contains the Kitty Hub client, **not the Roblox place's original AmbushClient, stamina/role server, or throw controller**. Those controllers need the small integrations below for authoritative behavior. Use a test copy of the owned place. Do not replace those controllers with guessed implementations.
 
 ## Client menu
 
@@ -79,3 +79,22 @@ Actual Roblox Studio two-client testing is still required:
 6. Verify mute/unmute does not affect sound effects. Verify menu, theme, animation, keybind capture/rebind/reset, unload and reload across resolutions.
 
 No Roblox place was published or live-tested by this repository change.
+
+## 1.4.0 · Assist controls
+
+No fall damage and Hitbox extender start disabled. Their preferences save in the existing profiles. The menu shows No bridge, Restricted or Pending until the server acknowledges the requested setting. The actual damage and attack controllers are outside this repository.
+
+Replace the single server initializer above with the following once you have wired both call sites. Leave any unwired flag false. Preserve the existing authorization callback if present.
+
+```lua
+local dev = require(game.ServerScriptService.UnwantedAffectionDevServer)(nil, {
+    FallDamage = true,
+    Hitbox = true,
+})
+```
+
+In the server landing handler only, replace the computed fall amount before applying it with `amount = dev.FallDamage(player, amount)`. Skip damage reactions for a zero result. Leave other sources of damage unchanged.
+
+For a server attack box with local Z pointing down the attack direction, use `local querySize = dev.HitboxSize(attacker, baseSize)` for the overlap query and any matching box validation. Always start from the original box. The setting adds 1–4 studs on each horizontal and vertical side, default 2. It preserves depth. Keep line of sight, range, cooldown and eligibility checks. Never resize player body parts.
+
+Test enabled and disabled with two accounts and a control attack. Check landing damage versus ordinary damage, a target just outside the original box, a target behind a wall and an out-of-range target. Verify disabled or unauthorized accounts retain baseline behavior. Confirm a respawn retains an assigned Stalker, a fake knife does not override one, and round end clears all marks.

@@ -1,6 +1,7 @@
 -- Headless regression harness. Run from the repository root with texlua or Lua 5.3+.
 -- This checks actual extracted functions and the two native modules with mocked
 -- Roblox services. It does not replace two-client Roblox Studio playtesting.
+assert(loadfile("unwanted_affection.lua"))
 local file=assert(io.open("unwanted_affection.lua","r"))
 local source=file:read("*a")
 file:close()
@@ -151,6 +152,34 @@ do
 end
 
 do
+    local players,world={},{}
+    local a=item("Player","A",players)
+    a.DisplayName="A"
+    local b=item("Player","B",players)
+    b.DisplayName="B"
+    function players:GetPlayerFromCharacter(c) return c==a.Character and a or c==b.Character and b or nil end
+    local qa={authorized=true}
+    local env={Players=players,workspace=world,typeof=kind,qa=qa,opt={early=true}}
+    local event,active=run(section("local function model(c)","local function flat")..
+        section("local confirmed,opponent","local function classify").."\nreturn roleEvent,activeStalker",env)
+    event("StalkerIs",a)
+    a.Character=item("Model","A",world)
+    check(active()==a.Character,"role before spawn")
+    a.Character=item("Model","A2",world)
+    check(active()==a.Character,"role follows respawn")
+    b.Character=item("Model","B",world)
+    event("FakeKnife",b.Character)
+    check(active()==a.Character,"decoys cannot override confirmation")
+    event("StalkerIs",b.Character)
+    event("StalkerLost",a.Character)
+    check(active()==b.Character,"late loss for old identity ignored")
+    qa.stalker=a
+    check(active()==a.Character,"server reassignment takes priority")
+    event("End")
+    check(active()==nil,"end clears both sources")
+end
+
+do
     local RS={FindFirstChild=function() end}
     local Players={PlayerRemoving=signal()}
     local Run={IsServer=function() return true end,IsStudio=function() return false end}
@@ -168,7 +197,8 @@ do
             return remote
         end}}
     local create=assert(loadfile("studio/UnwantedAffectionDevServer.lua","t",setmetatable(env,{__index=_G})))()
-    local api=create(function(p) return p==allowed and allow end)
+    env.Vector3={new=vec}
+    local api=create(function(p) return p==allowed and allow end,{FallDamage=true,Hitbox=true})
     api.SetStalker(stalker)
     remote.OnServerEvent:Fire(allowed,"Preferences",true,true)
     check(remote.packets[allowed].Stalker==stalker and remote.packets[allowed].Authorized,"late request reveals server-confirmed role")
@@ -176,7 +206,24 @@ do
     check(not remote.packets[denied].Authorized and remote.packets[denied].Stalker==nil,"guest receives no secret role")
     check(api.Cost(allowed,"Sprint",8)==0 and api.Cost(allowed,"Jump",4)==0,"server sprint and jump free")
     check(api.Cost(allowed,"Roll",9)==9 and api.Cost(denied,"Jump",4)==4,"other costs and guests unaffected")
+    local size=vec(4,5,6)
+    check(api.FallDamage(allowed,20)==20 and api.HitboxSize(allowed,size)==size,"off by default")
+    remote.OnServerEvent:Fire(allowed,"Preferences",true,true,true,2)
+    remote.OnServerEvent:Fire(denied,"Preferences",true,true,true,4)
+    local box=api.HitboxSize(allowed,size)
+    check(box.X==8 and box.Y==9 and box.Z==6,"hitbox changes lateral axes only")
+    check(api.FallDamage(allowed,20)==0 and api.FallDamage(denied,20)==20,"fall permission")
+    check(api.HitboxSize(denied,size)==size,"unauthorized query unchanged")
+    check(remote.packets[allowed].NoFall and remote.packets[allowed].HitboxPadding==2,"acknowledgement")
+    allow=false
+    check(api.FallDamage(allowed,20)==20 and api.HitboxSize(allowed,size)==size,"permission revocation")
+    allow=true
+    for _,bad in ipairs({-1,5,math.huge,0/0,"4"}) do
+        remote.OnServerEvent:Fire(allowed,"Preferences",true,true,"true",bad)
+        check(api.HitboxSize(allowed,size)==size and api.FallDamage(allowed,20)==20,"invalid assist parameters")
+    end
     remote.OnServerEvent:Fire(allowed,"Preferences",false,false)
+    check(api.FallDamage(allowed,20)==20 and api.HitboxSize(allowed,size)==size,"legacy reset")
     check(api.Cost(allowed,"Jump",4)==4 and remote.packets[allowed].Stalker==nil,"disable clears server benefits")
     remote.OnServerEvent:Fire(allowed,"Preferences",true,true)
     api.EndRound()
@@ -369,6 +416,8 @@ do
         sprint=function(on) log.sprint=on end,release=function() log.release=log.release+1 end,
         refresh=function() log.refresh=log.refresh+1 end,setMusic=function(on) menu.muted=on end
     }
+    menu.mouseKeys={}
+    run(section("function menu.decodeKey","local function keyName"),env)
     local definitions=section("    local limits={","    if cache and cache:IsA(\"StringValue\") then cfg.bank")
     local applyCode=section("    local function apply(data)","    -- Keep the nine-tab layout compact")
     local snapshot,normalize,validName,decodeBank,persist,apply,factory=run(

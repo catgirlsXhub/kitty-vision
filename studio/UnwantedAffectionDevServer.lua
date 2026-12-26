@@ -7,7 +7,10 @@ local RS=game:GetService("ReplicatedStorage")
 local Players=game:GetService("Players")
 local Run=game:GetService("RunService")
 
-return function(authorize)
+return function(authorize,hooks)
+    hooks=hooks or {}
+    local fallEnabled=hooks.FallDamage==true
+    local hitEnabled=hooks.Hitbox==true
     assert(authorize==nil or type(authorize)=="function","Expected optional server allowlist callback")
     assert(Run:IsServer(),"UnwantedAffectionDevServer belongs on the server")
     assert(not RS:FindFirstChild("KittyUADevSession"),"Create one UA developer session per server")
@@ -34,16 +37,20 @@ return function(authorize)
         remote:FireClient(player,"Snapshot",{
             Authorized=allowed,
             FreeStamina=prefs and prefs.free or false,
+            NoFall=fallEnabled and prefs and prefs.noFall or false,
+            HitboxPadding=hitEnabled and prefs and prefs.padding or 0,
             Stalker=prefs and prefs.early and stalker or nil
         })
     end
     local function publish()
         for p in pairs(preferences) do snapshot(p) end
     end
-    local incoming=remote.OnServerEvent:Connect(function(player,action,free,early)
+    local incoming=remote.OnServerEvent:Connect(function(player,action,free,early,noFall,padding)
         if action~="Preferences" or type(free)~="boolean" or type(early)~="boolean" then return end
         if permitted(player) then
-            preferences[player]={free=free,early=early}
+            local size=0
+            if type(padding)=="number" and padding>=0 and padding<=4 then size=math.floor(padding) end
+            preferences[player]={free=free,early=early,noFall=noFall==true,padding=size}
         else
             preferences[player]=nil
         end
@@ -76,6 +83,20 @@ return function(authorize)
             return 0
         end
         return amount
+    end
+    -- Only call in the authored landing damage path.
+    function api.FallDamage(player,amount)
+        local prefs=preferences[player]
+        if fallEnabled and prefs and prefs.noFall and permitted(player) then return 0 end
+        return amount
+    end
+    -- Server attack query padding per side. Depth, reach and sight checks stay unchanged.
+    function api.HitboxSize(attacker,baseSize)
+        local prefs=preferences[attacker]
+        if hitEnabled and prefs and prefs.padding>0 and permitted(attacker) then
+            return baseSize+Vector3.new(2*prefs.padding,2*prefs.padding,0)
+        end
+        return baseSize
     end
     function api.Destroy()
         if destroyed then return end
