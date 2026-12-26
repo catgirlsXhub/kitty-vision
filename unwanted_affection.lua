@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.1
+-- Kitty Hub X   /   Unwanted Affection   /   1.1.1
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -861,35 +861,77 @@ for _,pair in ipairs({{"Players","normal"},{"Confirmed Stalker","killer"},{"Susp
     local key=pair[2]
     row(4,pair[1],function() return "#"..opt[key] end,nil,key)
 end
--- Manual notes use public player names only. A pin is independent of role information.
+-- The People pin uses only the chosen player's public Roblox profile.
 do
     local page=pages[5]
     local roster={}
     local rosterConnections={}
+    -- Keep the selected profile and Clear button visible as the list scrolls.
+    page.ScrollingEnabled=false
+    local list=create("ScrollingFrame",page,{Name="Roster",Size=size(383,168),Position=size(0,63),
+        BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=size(0,0),ScrollBarThickness=3,
+        ScrollingDirection=Enum.ScrollingDirection.Y})
     local card=rect(page,0,0,375,56,10)
+    local function portrait(parent,x,y,side)
+        local image=create("ImageLabel",parent,{Name="ProfilePhoto",Position=size(x,y),Size=size(side,side),
+            BackgroundTransparency=0,BorderSizePixel=0,Image="",Visible=false})
+        round(image,side/2)
+        return image
+    end
+    local photo=portrait(card,8,8,40)
     local heading=textBox(card,"Person of interest",12,5,247,22,14,bold)
     local hint=textBox(card,"Select a name to pin it here",12,27,248,21,12)
     local clear=button(card,"Clear",274,11,89,34)
-    local empty=textBox(page,"No other players in this session",8,69,359,30,13)
-    local mini=button(ui,"",14,105,208,32)
+    local empty=textBox(list,"No other players in this session",8,6,359,30,13)
+    local mini=button(ui,"",14,105,234,52)
     mini.Visible=false
-    mini.TextTruncate=Enum.TextTruncate.AtEnd
+    local miniPhoto=portrait(mini,9,8,36)
+    local miniName=textBox(mini,"",54,5,170,21,13,bold)
+    local miniHandle=textBox(mini,"",54,25,170,20,12)
+    local function displayProfile(mark)
+        local pinned=mark~=nil
+        local image=pinned and mark.UserId>0 and
+            ("rbxthumb://type=AvatarHeadShot&id="..mark.UserId.."&w=100&h=100") or ""
+        if photo.Image~=image then
+            photo.Image=image
+            miniPhoto.Image=image
+        end
+        photo.Visible=image~=""
+        miniPhoto.Visible=photo.Visible
+        local x=photo.Visible and 58 or 12
+        heading.Position=size(x,5)
+        hint.Position=size(x,27)
+        heading.Size=size(264-x,22)
+        hint.Size=size(264-x,21)
+        heading.Text=pinned and mark.DisplayName or "Person of interest"
+        hint.Text=pinned and ("@"..mark.Name) or "Select a name to pin it here"
+        clear.Visible=pinned
+        mini.Visible=pinned and not panel.Visible
+        miniName.Position=size(photo.Visible and 54 or 12,5)
+        miniHandle.Position=size(photo.Visible and 54 or 12,25)
+        miniName.Text=pinned and mark.DisplayName or ""
+        miniHandle.Text=pinned and ("@"..mark.Name) or ""
+    end
     function menu.paintRoster(bg,row,ink,muted,accent)
         local mark=menu.pinned
+        displayProfile(mark)
         card.BackgroundColor3=row
+        photo.BackgroundColor3=bg
         heading.TextColor3=accent
         hint.TextColor3=ink
-        hint.Text=mark and (mark.DisplayName.."  @"..mark.Name) or "Select a name to pin it here"
-        clear.TextColor3=mark and bg or muted
-        clear.BackgroundColor3=mark and accent or bg
-        mini.TextColor3=bg mini.BackgroundColor3=accent
-        mini.Visible=mark~=nil and not panel.Visible
-        mini.Text=mark and ("POI   /   "..mark.DisplayName) or ""
+        clear.TextColor3=bg
+        clear.BackgroundColor3=accent
+        mini.BackgroundColor3=accent
+        miniPhoto.BackgroundColor3=row
+        miniName.TextColor3=bg
+        miniHandle.TextColor3=bg
+        list.ScrollBarImageColor3=accent
         empty.TextColor3=muted
         for _,entry in ipairs(roster) do
             local chosen=mark==entry.player
             entry.button.BackgroundColor3=chosen and accent or row
             entry.label.TextColor3=chosen and bg or ink
+            entry.handle.TextColor3=chosen and bg or muted
             entry.tag.TextColor3=chosen and bg or muted
             entry.tag.Text=chosen and "PINNED" or "Pin"
         end
@@ -907,12 +949,13 @@ do
         for _,person in ipairs(people) do
             if person~=me and person~=leaving then
                 local p=person
-                local y=63+#roster*45
-                local b=button(page,"",0,y,375,39)
-                local label=textBox(b,p.DisplayName.."   @"..p.Name,12,0,267,39,13)
-                local tag=textBox(b,"Pin",285,0,78,39,12,bold)
+                local y=#roster*56
+                local b=button(list,"",0,y,375,50)
+                local label=textBox(b,p.DisplayName,12,4,267,22,13,bold)
+                local handle=textBox(b,"@"..p.Name,12,25,267,20,12)
+                local tag=textBox(b,"Pin",285,0,78,50,12,bold)
                 tag.TextXAlignment=Enum.TextXAlignment.Right
-                roster[#roster+1]={button=b,label=label,tag=tag,player=p}
+                roster[#roster+1]={button=b,label=label,handle=handle,tag=tag,player=p}
                 rosterConnections[#rosterConnections+1]=b.Activated:Connect(function()
                     if menu.pinned==p then menu.pinned=nil else menu.pinned=p end
                     refresh()
@@ -920,7 +963,7 @@ do
             end
         end
         empty.Visible=#roster==0
-        page.CanvasSize=size(0,63+45*#roster)
+        list.CanvasSize=size(0,56*#roster)
         refresh()
     end
     menu.clearRoster=clearRoster
