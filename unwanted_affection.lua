@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.0
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.1
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -778,7 +778,7 @@ do
     end
 end
 -- A single responsive window keeps the original tabs and their callbacks.
-local panel=create("Frame",ui,{Name="Menu",Size=size(580,540),Position=UDim2.new(0,22,.5,-270),BorderSizePixel=0,Active=true})
+local panel=create("Frame",ui,{Name="Menu",Size=size(744,660),Position=UDim2.new(0,22,.5,-330),BorderSizePixel=0,Active=true})
 round(panel,18)
 local scale=create("UIScale",panel,{Scale=1})
 local border=create("UIStroke",panel,{Thickness=2,Transparency=.12})
@@ -792,11 +792,12 @@ local function rect(parent,x,y,w,h,r)
     if r then round(a,r) end
     return a
 end
-local header=rect(panel,10,10,560,66,12)
+menu.sidebar=rect(panel,10,96,182,502,14)
+local header=rect(panel,10,10,724,78,14)
 local shine=create("UIGradient",header,{Rotation=16})
 local panelGlow=create("UIGradient",panel,{Rotation=112})
 local headerStroke=create("UIStroke",header,{Thickness=1,Transparency=.42})
-local logo=rect(header,15,12,42,42,13)
+local logo=rect(header,23,18,42,42,13)
 local logoStroke=create("UIStroke",logo,{Thickness=1.5,Transparency=.18})
 -- Two pointed ears and a little face, built from UI primitives.
 local ears,eyes={},{}
@@ -807,39 +808,61 @@ for j=1,2 do
 end
 local nose=rect(logo,19,25,4,4,1)
 nose.Rotation=45
-local title=textBox(header,"Kitty Hub X",71,7,209,29,23,bold)
-local subtitle=textBox(header,"UNWANTED  AFFECTION",72,36,238,19,11,bold)
+local title=textBox(header,"Kitty Hub X",83,11,212,34,25,bold)
+local subtitle=textBox(header,"UNWANTED  AFFECTION",84,45,204,19,11,bold)
+title.Font=Enum.Font.GothamBlack
+menu.planet=rect(header,325,14,50,50,25)
+menu.ramp=create("UIGradient",menu.planet,{Rotation=52})
+menu.orbit=rect(header,284,27,132,24,12)
+menu.orbit.BackgroundTransparency=1
+menu.orbit.Rotation=-14
+menu.rim=create("UIStroke",menu.orbit,{Thickness=1.5,Transparency=.14})
+menu.satellite=rect(menu.orbit,111,-2,7,7,4)
 menu.stars={}
-for i,point in ipairs({{207,21,8},{224,35,4},{243,12,5},{245,49,7},{235,51,3}}) do
+for i,point in ipairs({{259,20,6},{282,53,4},{306,14,3},{398,58,6},{421,18,3},{391,12,4},{313,65,3},{245,44,3}}) do
     local star=rect(header,point[1],point[2],point[3],point[3],1)
     star.Rotation=45
     menu.stars[i]=star
 end
 local meters={}
 for j,height in ipairs({7,14,23,11,28,17,9}) do
-    meters[j]=rect(header,256+j*8,33-math.floor(height/2),4,height,2)
+    meters[j]=rect(header,429+j*8,39-math.floor(height/2),4,height,2)
 end
-local muteButton=button(header,"Music on",331,16,124,34)
-local close=button(header,"Hide",465,16,79,34)
+local muteButton=button(header,"Music on",502,22,124,34)
+local close=button(header,"Hide",635,22,76,34)
 local open=button(ui,"KITTY  X",14,62,86,37)
 open.Visible=false
 local hud=create("Frame",ui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,9),Size=size(320,34),BorderSizePixel=0,BackgroundTransparency=.08})
 round(hud,10)
 local hudText=textBox(hud,"",8,0,304,34,13,bold)
 hudText.TextXAlignment=Enum.TextXAlignment.Center
-local band=rect(panel,183,88,375,60,10)
+local band=rect(panel,222,104,499,60,10)
 local stripe=rect(band,0,10,3,40,2)
-local roleLine=textBox(band,"",14,6,352,23,14,bold)
-local detailLine=textBox(band,"",14,29,352,24,11)
+local roleLine=textBox(band,"",14,6,469,23,14,bold)
+local detailLine=textBox(band,"",14,29,469,24,11)
 detailLine.TextWrapped=true
 detailLine.TextTruncate=Enum.TextTruncate.None
-local navTitle=textBox(panel,"GAMEPLAY",22,87,135,20,11,bold)
-menu.settings=textBox(panel,"PERSONALIZE",22,310,135,20,11,bold)
-menu.heading=textBox(panel,"",185,152,367,34,19,bold)
-menu.rail=rect(panel,171,91,1,380)
+local navTitle=textBox(panel,"GAMEPLAY",24,103,160,20,11,bold)
+menu.settings=textBox(panel,"PERSONALIZE",24,394,160,20,11,bold)
+menu.heading=textBox(panel,"",224,171,480,36,21,bold)
+menu.rail=rect(panel,201,104,1,490)
 menu.indicator=rect(panel,9,118,4,23,2)
 menu.names={"Visuals","Assist","Appearance","Colors","People","Keybinds","World","Wrestling","Configs"}
 menu.icons={}
+menu.subtitles={"Player highlights","Ring, aim & stamina","Theme & motion","Highlight palette","Pin a player","Keyboard shortcuts","Lighting & flashes","Match controls","Saved profiles"}
+menu.tokens={}
+menu.details={
+    ["Throw aimlock (hold key)"]="Hold the assigned key while aiming a throw",
+    ["Infinite sprint + jump"]="Keep stamina when sprinting or jumping",
+    ["Auto inner circle"]="Recenter during grabs and wrestling",
+    ["Turbo inner circle"]="Faster correction with a smaller dead zone",
+    ["Auto wrestle"]="Enable match assistance and ring control",
+    ["Early role reveal (dev)"]="Requires the Studio server integration",
+    ["Person of interest highlight"]="Choose a player in People",
+    ["Blackout protection"]="Keep the scene visible during outages",
+    ["Suppress power flash"]="Reduce the flash when power returns",
+    ["Menu animation"]="Animate tabs, switches and the header"
+}
 -- Seven-pixel glyphs, drawn in runs so no external images are required.
 menu.bitmaps={
     {0,28,34,73,34,28,0},{8,62,65,93,65,62,8},
@@ -855,9 +878,9 @@ function menu.slide(obj,goal)
         for k,v in pairs(goal) do obj[k]=v end
     end
 end
-local footer=textBox(panel,"",21,495,433,33,12)
-local divider=rect(panel,18,484,544,1)
-local unload=button(panel,"Unload",466,495,95,32)
+local footer=textBox(panel,"",23,615,565,33,12)
+local divider=rect(panel,18,605,708,1)
+local unload=button(panel,"Unload",615,615,106,32)
 local tabs,pages,items={},{},{}
 local selected=2
 local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCode.P,clear=Enum.KeyCode.Backspace,
@@ -886,6 +909,11 @@ local function refresh()
     panelGlow.Color=ColorSequence.new(bg,row:Lerp(bg,.35))
     border.Color=accent
     headerStroke.Color=accent
+    menu.sidebar.BackgroundColor3=bg:Lerp(row,.45)
+    menu.planet.BackgroundColor3=color("FFFFFF")
+    menu.ramp.Color=ColorSequence.new({ColorSequenceKeypoint.new(0,ink),ColorSequenceKeypoint.new(.48,accent),ColorSequenceKeypoint.new(1,row)})
+    menu.rim.Color=ink
+    menu.satellite.BackgroundColor3=accent
     logoStroke.Color=ink
     for i,star in ipairs(menu.stars) do star.BackgroundColor3=i%2==0 and ink or accent end
     header.BackgroundColor3=color("FFFFFF")
@@ -905,7 +933,7 @@ local function refresh()
     menu.heading.TextColor3=ink
     menu.rail.BackgroundColor3=row:Lerp(accent,.16)
     menu.indicator.BackgroundColor3=accent
-    local location=tabs[selected].Position.Y.Offset+8
+    local location=tabs[selected].Position.Y.Offset+10
     if menu.lastTab~=selected then
         menu.slide(menu.indicator,{Position=size(9,location)})
         menu.lastTab=selected
@@ -931,16 +959,21 @@ local function refresh()
         local active=i==selected
         b.BackgroundColor3=active and bg:Lerp(accent,.21) or row
         b.BackgroundTransparency=active and 0 or .68
+        b.Hint.TextColor3=active and ink or muted
+        menu.tokens[i].BackgroundColor3=active and accent or bg
         b.Caption.TextColor3=active and ink or muted
-        for _,pixel in ipairs(menu.icons[i]) do pixel.BackgroundColor3=active and accent or muted end
+        for _,pixel in ipairs(menu.icons[i]) do pixel.BackgroundColor3=active and bg or accent end
         pages[i].Visible=i==selected
         pages[i].ScrollBarImageColor3=accent
     end
     for _,item in ipairs(items) do
         item.bg.BackgroundColor3=row
         item.label.TextColor3=ink
+        if item.description then item.description.TextColor3=muted end
         if not (item.swatch and item.value:IsFocused()) then item.value.Text=item.read() end
         local on=item.value.Text~="OFF"
+        item.edge.BackgroundColor3=accent
+        item.edge.BackgroundTransparency=item.knob and on and .08 or .8
         item.value.BackgroundColor3=on and (item.swatch and color(opt[item.swatch]) or accent) or bg
         item.value.TextColor3=on and bg or muted
         if item.knob then
@@ -971,11 +1004,11 @@ local function showTab(i)
     local page=pages[i]
     if menu.pageTween then menu.pageTween:Cancel() menu.pageTween=nil end
     if menu.motion and panel.Visible then
-        page.Position=size(183,197)
+        page.Position=size(222,220)
         menu.pageTween=game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),
-            {Position=size(183,192)})
+            {Position=size(222,214)})
         menu.pageTween:Play()
-    else page.Position=size(183,192) end
+    else page.Position=size(222,214) end
 end
 local function toggleMenu()
     menu.capture=nil
@@ -989,7 +1022,7 @@ local function setMusic(on,quiet)
     menu.music(on)
     for j,bar in ipairs(meters) do
         local height=menu.muted and 4 or ({7,14,23,11,28,17,9})[j]
-        local target={Size=size(4,height),Position=size(256+j*8,33-math.floor(height/2))}
+        local target={Size=size(4,height),Position=size(429+j*8,39-math.floor(height/2))}
         if menu.motion then
             game:GetService("TweenService"):Create(bar,TweenInfo.new(.12+.015*j,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),target):Play()
         else bar.Size=target.Size bar.Position=target.Position end
@@ -1003,10 +1036,13 @@ listen(muteButton.Activated,toggleMusic)
 for i,name in ipairs(menu.names) do
     local idx=i
     local position=({3,1,6,7,4,8,5,2,9})[idx]
-    local y=position<=5 and 111+(position-1)*39 or 338+(position-6)*35
-    local b=button(panel,"",18,y,144,33)
+    local y=position<=5 and 128+(position-1)*52 or 418+(position-6)*46
+    local b=button(panel,"",17,y,168,44)
     b.Name=name
-    local caption=textBox(b,name,36,0,106,33,13,bold)
+    menu.tokens[idx]=rect(b,9,7,30,30,9)
+    local sub=textBox(b,menu.subtitles[idx],47,23,120,16,10)
+    sub.Name="Hint"
+    local caption=textBox(b,name,47,4,120,21,13,bold)
     caption.Name="Caption"
     b.AutoButtonColor=false
     menu.icons[idx]={}
@@ -1016,7 +1052,7 @@ for i,name in ipairs(menu.names) do
             local lit=x<7 and math.floor(bits/2^x)%2==1
             if lit and not start then start=x end
             if start and not lit then
-                table.insert(menu.icons[idx],rect(b,11+start*2,10+line*2,(x-start)*2,2))
+                table.insert(menu.icons[idx],rect(menu.tokens[idx],8+start*2,6+line*2,(x-start)*2,2))
                 start=nil
             end
         end
@@ -1024,7 +1060,7 @@ for i,name in ipairs(menu.names) do
     listen(b.MouseEnter,function() if selected~=idx then b.BackgroundTransparency=.16 end end)
     listen(b.MouseLeave,function() if selected~=idx then b.BackgroundTransparency=.68 end end)
     tabs[idx]=b
-    local p=create("ScrollingFrame",panel,{Name="Page"..idx,Size=size(383,286),Position=size(183,192),ScrollBarThickness=3,BorderSizePixel=0,
+    local p=create("ScrollingFrame",panel,{Name="Page"..idx,Size=size(508,382),Position=size(222,214),ScrollBarThickness=3,BorderSizePixel=0,
         BackgroundTransparency=1,CanvasSize=size(0,0),ScrollingDirection=Enum.ScrollingDirection.Y})
     pages[idx]=p
     listen(b.Activated,function() showTab(idx) end)
@@ -1033,14 +1069,17 @@ end
 local function row(page,name,read,action,swatch,step,switch)
     local p=pages[page]
     local y=p.CanvasSize.Y.Offset
-    local bg=create("Frame",p,{Size=size(375,40),Position=size(0,y),BorderSizePixel=0})
-    round(bg,8)
-    p.CanvasSize=size(0,y+46)
-    local label=textBox(bg,name,12,0,step and 195 or switch and 274 or 230,40,13)
+    local bg=create("Frame",p,{Size=size(499,54),Position=size(0,y),BorderSizePixel=0})
+    round(bg,11)
+    p.CanvasSize=size(0,y+62)
+    local hint=menu.details[name]
+    local label=textBox(bg,name,17,hint and 6 or 0,step and 310 or 344,hint and 22 or 54,14,bold)
+    local description=hint and textBox(bg,hint,17,27,350,20,11)
+    local edge=rect(bg,4,13,3,28,2)
     local extra={}
     local value,knob
     if swatch then
-        value=create("TextBox",bg,{Size=size(116,28),Position=size(252,6),Font=Enum.Font.Code,
+        value=create("TextBox",bg,{Size=size(116,28),Position=size(369,13),Font=Enum.Font.Code,
             TextSize=14,BorderSizePixel=0,ClearTextOnFocus=false})
         round(value,6)
         listen(value.FocusLost,function()
@@ -1049,27 +1088,27 @@ local function row(page,name,read,action,swatch,step,switch)
             refresh()
         end)
     elseif step then
-        value=button(bg,"",245,6,85,28)
+        value=button(bg,"",363,13,85,28)
         for j,sign in ipairs({"-","+"}) do
-            local b=button(bg,sign,j==1 and 210 or 336,6,31,28)
+            local b=button(bg,sign,j==1 and 328 or 454,13,31,28)
             extra[j]=b
             listen(b.Activated,function() action(j==1 and -1 or 1) refresh() end)
         end
         listen(value.Activated,function() action(0) refresh() end)
     else
         if switch then
-            value=button(bg,"",292,6,72,28)
+            value=button(bg,"",411,13,72,28)
             value.TextSize=11
             value:FindFirstChildOfClass("UICorner").CornerRadius=UDim.new(1,0)
             knob=rect(value,4,4,20,20,10)
-            local hit=create("TextButton",bg,{Text="",BackgroundTransparency=1,Size=size(290,40)})
+            local hit=create("TextButton",bg,{Text="",BackgroundTransparency=1,Size=size(405,54)})
             listen(hit.Activated,function() action() refresh() end)
         else
-            value=button(bg,"",252,6,116,28)
+            value=button(bg,"",369,13,116,28)
         end
         listen(value.Activated,function() action() refresh() end)
     end
-    items[#items+1]={bg=bg,label=label,value=value,read=read,extra=extra,swatch=swatch,knob=knob}
+    items[#items+1]={edge=edge,description=description,bg=bg,label=label,value=value,read=read,extra=extra,swatch=swatch,knob=knob}
 end
 local function toggle(page,label,key,after)
     row(page,label,function() return opt[key] and "   ON" or "OFF" end,function()
@@ -1152,10 +1191,10 @@ do
     local rosterConnections={}
     -- Keep the selected profile and Clear button visible as the list scrolls.
     page.ScrollingEnabled=false
-    local list=create("ScrollingFrame",page,{Name="Roster",Size=size(383,223),Position=size(0,63),
+    local list=create("ScrollingFrame",page,{Name="Roster",Size=size(508,319),Position=size(0,63),
         BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=size(0,0),ScrollBarThickness=3,
         ScrollingDirection=Enum.ScrollingDirection.Y})
-    local card=rect(page,0,0,375,56,10)
+    local card=rect(page,0,0,499,56,10)
     local function portrait(parent,x,y,side)
         local image=create("ImageLabel",parent,{Name="ProfilePhoto",Position=size(x,y),Size=size(side,side),
             BackgroundTransparency=0,BorderSizePixel=0,Image="",Visible=false})
@@ -1165,7 +1204,7 @@ do
     local photo=portrait(card,8,8,40)
     local heading=textBox(card,"Person of interest",12,5,247,22,14,bold)
     local hint=textBox(card,"Select a name to pin it here",12,27,248,21,12)
-    local clear=button(card,"Clear",274,11,89,34)
+    local clear=button(card,"Clear",398,11,89,34)
     local empty=textBox(list,"No other players in this session",8,6,359,30,13)
     local mini=button(ui,"",14,105,234,52)
     mini.Visible=false
@@ -1185,8 +1224,8 @@ do
         local x=photo.Visible and 58 or 12
         heading.Position=size(x,5)
         hint.Position=size(x,27)
-        heading.Size=size(264-x,22)
-        hint.Size=size(264-x,21)
+        heading.Size=size(388-x,22)
+        hint.Size=size(388-x,21)
         heading.Text=pinned and mark.DisplayName or "Person of interest"
         hint.Text=pinned and ("@"..mark.Name) or "Select a name to pin it here"
         clear.Visible=pinned
@@ -1234,10 +1273,10 @@ do
             if person~=me and person~=leaving then
                 local p=person
                 local y=#roster*56
-                local b=button(list,"",0,y,375,50)
-                local label=textBox(b,p.DisplayName,12,4,267,22,13,bold)
-                local handle=textBox(b,"@"..p.Name,12,25,267,20,12)
-                local tag=textBox(b,"Pin",285,0,78,50,12,bold)
+                local b=button(list,"",0,y,499,50)
+                local label=textBox(b,p.DisplayName,12,4,387,22,13,bold)
+                local handle=textBox(b,"@"..p.Name,12,25,387,20,12)
+                local tag=textBox(b,"Pin",409,0,78,50,12,bold)
                 tag.TextXAlignment=Enum.TextXAlignment.Right
                 roster[#roster+1]={button=b,label=label,handle=handle,tag=tag,player=p}
                 rosterConnections[#rosterConnections+1]=b.Activated:Connect(function()
@@ -1479,33 +1518,33 @@ do
     -- Keep the nine-tab layout compact, with a scrollable management panel.
     page.CanvasSize=size(0,435)
     local statusLine=textBox(page,"",3,0,369,24,11,bold)
-    local slots=rect(page,0,28,375,41,10)
+    local slots=rect(page,0,28,499,41,10)
     local slotButtons={}
-    local nameBox=create("TextBox",page,{Name="ProfileName",Position=size(0,77),Size=size(375,34),
+    local nameBox=create("TextBox",page,{Name="ProfileName",Position=size(0,77),Size=size(499,34),
         Font=font,TextSize=13,BorderSizePixel=0,ClearTextOnFocus=false,PlaceholderText="Profile name",Text=""})
     round(nameBox,8)
-    local save=button(page,"Save",0,119,119,34)
-    local load=button(page,"Load",127,119,119,34)
-    local erase=button(page,"Delete",254,119,121,34)
-    local auto=button(page,"Auto-load: OFF",0,161,375,34)
+    local save=button(page,"Save",0,119,161,34)
+    local load=button(page,"Load",169,119,161,34)
+    local erase=button(page,"Delete",338,119,161,34)
+    local auto=button(page,"Auto-load: OFF",0,161,499,34)
     local presets=textBox(page,"PRESETS",3,204,369,20,11,bold)
     local factoryButtons={}
     for i,name in ipairs({"Sakura","Minimal","Neon"}) do
         local preset=name
-        local b=button(page,name,(i-1)*127,227,121,33)
+        local b=button(page,name,(i-1)*169,227,161,33)
         factoryButtons[#factoryButtons+1]=b
         listen(b.Activated,function()
             if apply(factory(preset)) then notify(preset.." preset applied") end
         end)
     end
-    local resetButton=button(page,"Restore defaults",0,269,375,34)
+    local resetButton=button(page,"Restore defaults",0,269,499,34)
     listen(resetButton.Activated,function()
         cfg.deleteArmed=false
         if apply(factory("Defaults")) then notify("Default settings restored • Profiles kept") end
     end)
-    local export=button(page,"Export current",0,311,183,34)
-    local import=button(page,"Import + apply",191,311,184,34)
-    local codeBox=create("TextBox",page,{Name="ProfileCode",Position=size(0,353),Size=size(375,68),
+    local export=button(page,"Export current",0,311,245,34)
+    local import=button(page,"Import + apply",253,311,246,34)
+    local codeBox=create("TextBox",page,{Name="ProfileCode",Position=size(0,353),Size=size(499,68),
         Font=Enum.Font.Code,TextSize=11,BorderSizePixel=0,ClearTextOnFocus=false,MultiLine=true,
         TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top,
         PlaceholderText="Paste a config code or copy an exported one",Text=""})
@@ -1555,7 +1594,7 @@ do
     end
     for i=1,5 do
         local slot=i
-        local b=button(slots,tostring(i),5+(i-1)*73,5,69,31)
+        local b=button(slots,tostring(i),6+(i-1)*98,5,95,31)
         slotButtons[i]=b
         listen(b.Activated,function() choose(slot) end)
     end
@@ -1614,15 +1653,15 @@ local drag,dragOrigin,touch
 local function place(x,y)
     local view=ui.AbsoluteSize
     if view.X<1 or view.Y<1 then return end
-    local factor=math.min(1,(view.X-12)/580,(view.Y-12)/540)
+    local factor=math.min(1,(view.X-12)/744,(view.Y-12)/660)
     scale.Scale=math.max(.1,factor)
-    x=math.clamp(x or 22,0,math.max(0,view.X-580*factor))
-    y=math.clamp(y or (view.Y-540*factor)/2,0,math.max(0,view.Y-540*factor))
+    x=math.clamp(x or (view.X-744*factor)/2,0,math.max(0,view.X-744*factor))
+    y=math.clamp(y or (view.Y-660*factor)/2,0,math.max(0,view.Y-660*factor))
     panel.Position=size(x,y)
 end
 place()
 listen(ui:GetPropertyChangedSignal("AbsoluteSize"),function() place() end)
-local grab=create("Frame",panel,{BackgroundTransparency=1,Size=size(331,74),Active=true})
+local grab=create("Frame",panel,{BackgroundTransparency=1,Size=size(440,85),Active=true})
 listen(grab.InputBegan,function(i)
     if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
         drag=i.Position
@@ -1703,6 +1742,7 @@ Run:BindToRenderStep(id,Enum.RenderPriority.Camera.Value+2,function(dt)
         for i,star in ipairs(menu.stars) do
             star.BackgroundTransparency=menu.motion and .32+.28*math.sin(os.clock()*2.4+i*2) or .18
         end
+        menu.orbit.Rotation=menu.motion and -14+5*math.sin(os.clock()*.65) or -14
         shine.Rotation=menu.motion and 16+12*math.sin(os.clock()*.8) or 16
         border.Transparency=menu.motion and (.10+.12*(1+math.sin(os.clock()*2))*.5) or .12
     end
