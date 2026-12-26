@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.3
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.4
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -906,14 +906,14 @@ function menu.decodeKey(name)
     return menu.mouseKeys[name] or Enum.KeyCode[name]
 end
 local function keyName(key)
-    if key==Enum.KeyCode.F13 then return "M4 / F13" end
-    if key==Enum.KeyCode.F14 then return "M5 / F14" end
+    if key==Enum.KeyCode.F13 then return "Mouse 4" end
+    if key==Enum.KeyCode.F14 then return "Mouse 5" end
     if key and menu.mouseKeys[key.Name] then return "Mouse "..key.Name:sub(-1) end
     if not key then return "OFF" end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
 end
 local function shortcutHint()
-    if menu.capture then return "Key / click outside UI   •   M4 = F13   M5 = F14   •   Del off   Esc cancel" end
+    if menu.capture then return "Press key or mouse 1–5   /   Del off   /   Esc cancel" end
     local hints={}
     if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
     if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
@@ -1323,9 +1323,23 @@ do
         row(6,action[2],function() return menu.capture==name and "Key / click" or keyName(keys[name]) end,
             function() qa.aimHeld=false qa.clearAim() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
     end
+    for index,sideKey in ipairs({Enum.KeyCode.F13,Enum.KeyCode.F14}) do
+        local thumb=sideKey
+        row(6,"Assign Mouse "..(index+3),function()
+            return menu.capture and "Assign" or "Select bind"
+        end,function()
+            if not menu.capture then notify("Select an action first, then click Assign.") return end
+            for name,other in pairs(keys) do
+                if name~=menu.capture and thumb==other then notify("Already bound to "..name) return end
+            end
+            keys[menu.capture]=thumb
+            menu.capture=nil
+            notify(keyName(thumb).." bound. Use SideButtons.exe or F13/F14 mapping.")
+        end)
+    end
     row(6,"Mouse 4 / 5 setup",function() return "Help" end,function()
         menu.capture=nil
-        notify("Map side buttons to F13 / F14 in your mouse app, then bind here. Any two unused keys also work.")
+        notify("Run SideButtons.exe or map M4/M5 to F13/F14. Select a shortcut and press your thumb button.")
     end)
     row(6,"Default shortcuts",function() return "Reset" end,function()
         menu.capture=nil
