@@ -512,55 +512,204 @@ local palettes={
     Lilac={"D4A8FF","FF2946","FFBD63","87F5DA"}
 }
 local styles={Classic={22,100},Outline={0,100},Solid={65,95},Ghost={12,45},Tags={0,0}}
-local panel=create("Frame",ui,{Size=size(390,453),Position=UDim2.new(0,22,.5,-226),BorderSizePixel=0,Active=true})
-round(panel,16)
+-- Session controls belong to this window. No stored preferences or downloads.
+local menu={muted=false, motion=true, pinned=nil, capture=nil}
+do
+    local soundService=game:GetService("SoundService")
+    local tags=game:GetService("CollectionService")
+    -- Music lives under SoundService.Music alongside a shared effects bus.
+    -- Keep the mute path independent of map size.
+    local roots={soundService,pg}
+    local held={}
+    local inspected={}
+    local observers={}
+    local musicNames={music=true,musicvolume=true,bgm=true,ost=true,soundtrack=true,backgroundmusic=true,
+        menumusic=true,lobbymusic=true,roundmusic=true,gamemusic=true,chasemusic=true}
+    local function named(obj)
+        local name=obj.Name:lower():gsub("[%s_%-%./]","")
+        return musicNames[name] or name:match("^music%d+$") or name:match("^bgm%d+$")
+            or obj:GetAttribute("IsMusic")==true or tags:HasTag(obj,"Music")
+    end
+    local function eligible(sound)
+        if sound:IsA("SoundGroup") then return named(sound) and sound.Name~="WorldSounds" end
+        if not (sound:IsA("Sound") or sound:IsA("AudioPlayer")) then return false end
+        -- Protect announcements, footsteps and effects, even in shared folders.
+        if sound:GetAttribute("IsMusic")==false then return false end
+        if sound:IsA("Sound") then
+            local group=sound.SoundGroup
+            while group and group:IsA("SoundGroup") do
+                if named(group) then return true end
+                group=group.Parent
+            end
+        end
+        local node=sound
+        while node and node~=workspace and node~=pg and node~=soundService and node~=game do
+            if named(node) then return true end
+            node=node.Parent
+        end
+        return false
+    end
+    local function releaseSound(sound)
+        local row=held[sound]
+        if not row then return end
+        held[sound]=nil
+        row.volume:Disconnect()
+
+        if sound.Volume==0 then sound.Volume=row.restore end
+    end
+    local function inspect(sound)
+        if not menu.muted or held[sound] or not eligible(sound) then return end
+        local row={restore=sound.Volume}
+        held[sound]=row
+        row.volume=sound:GetPropertyChangedSignal("Volume"):Connect(function()
+            if held[sound]~=row or not menu.muted or sound.Volume==0 then return end
+            row.restore=sound.Volume
+            sound.Volume=0
+        end)
+        sound.Volume=0
+    end
+    local generation=0
+    local function watch(signal,fn)
+        observers[#observers+1]=signal:Connect(fn)
+    end
+    function menu.music(on)
+        if on==menu.muted then return end
+        generation=generation+1
+        menu.muted=on
+        if not on then
+            for _,conn in ipairs(observers) do conn:Disconnect() end
+            observers={}
+            for sound,signals in pairs(inspected) do
+                for _,conn in ipairs(signals) do conn:Disconnect() end
+                inspected[sound]=nil
+            end
+            for sound in pairs(held) do releaseSound(sound) end
+            return
+        end
+        local epoch=generation
+        local function update(obj)
+            if epoch~=generation or not inspected[obj] then return end
+            if eligible(obj) then inspect(obj) else releaseSound(obj) end
+        end
+        local function added(obj)
+            if inspected[obj] or not (obj:IsA("Sound") or obj:IsA("AudioPlayer") or obj:IsA("SoundGroup")) then return end
+            local function recheck() update(obj) end
+            local signals={obj:GetPropertyChangedSignal("Name"):Connect(recheck),
+                obj:GetAttributeChangedSignal("IsMusic"):Connect(recheck)}
+            if obj:IsA("Sound") then
+                signals[#signals+1]=obj:GetPropertyChangedSignal("SoundGroup"):Connect(recheck)
+            end
+            inspected[obj]=signals
+            inspect(obj)
+        end
+        local function removed(obj)
+            if not inspected[obj] then return end
+            for _,conn in ipairs(inspected[obj]) do conn:Disconnect() end
+            inspected[obj]=nil
+            releaseSound(obj)
+        end
+        watch(tags:GetInstanceAddedSignal("Music"),update)
+        watch(tags:GetInstanceRemovedSignal("Music"),update)
+        for _,container in ipairs(roots) do
+            watch(container.DescendantAdded,added)
+            watch(container.DescendantRemoving,removed)
+            for _,obj in ipairs(container:GetDescendants()) do added(obj) end
+        end
+    end
+    function menu.musicCount()
+        local n=0
+        for _ in pairs(held) do n=n+1 end
+        return n
+    end
+end
+-- A single responsive window keeps the original tabs and their callbacks.
+local panel=create("Frame",ui,{Name="Menu",Size=size(580,454),Position=UDim2.new(0,22,.5,-227),BorderSizePixel=0,Active=true})
+round(panel,18)
 local scale=create("UIScale",panel,{Scale=1})
-local border=create("UIStroke",panel,{Thickness=1.2,Transparency=.44})
-local title=textBox(panel,"KITTY  /  X",19,11,130,24,17,bold)
-local subtitle=textBox(panel,"UNWANTED AFFECTION",19,36,260,18,11,bold)
+local border=create("UIStroke",panel,{Thickness=1.4,Transparency=.38})
 local function button(parent,str,x,y,w,h)
     local b=create("TextButton",parent,{Text=str,Size=size(w,h),Position=size(x,y),TextSize=13,Font=bold,BorderSizePixel=0})
     round(b,8)
     return b
 end
-local close=button(panel,"Hide",312,15,60,34)
-local open=button(ui,"K / X",14,62,61,36)
-open.Visible=false
-local function toggleMenu()
-    panel.Visible=not panel.Visible
-    open.Visible=not panel.Visible
+local function rect(parent,x,y,w,h,r)
+    local a=create("Frame",parent,{Position=size(x,y),Size=size(w,h),BorderSizePixel=0})
+    if r then round(a,r) end
+    return a
 end
-listen(close.Activated,toggleMenu)
-listen(open.Activated,toggleMenu)
-listen(UIS.InputBegan,function(input,processed)
-    if not processed and input.KeyCode==Enum.KeyCode.RightShift and not UIS:GetFocusedTextBox() then toggleMenu() end
-end)
+local header=rect(panel,10,10,560,66,12)
+local shine=create("UIGradient",header,{Rotation=11})
+local logo=rect(header,15,12,42,42,13)
+-- Two pointed ears and a little face, built from UI primitives.
+local ears,eyes={},{}
+for j=1,2 do
+    ears[j]=rect(logo,j==1 and 3 or 24,1,15,15,3)
+    ears[j].Rotation=j==1 and 14 or -14
+    eyes[j]=rect(logo,j==1 and 10 or 27,17,5,9,3)
+end
+local nose=rect(logo,19,25,4,4,1)
+nose.Rotation=45
+local title=textBox(header,"Kitty Hub X",71,7,209,29,22,bold)
+local subtitle=textBox(header,"UNWANTED  AFFECTION",72,36,238,19,11,bold)
+local meters={}
+for j,height in ipairs({7,14,23,11,28,17,9}) do
+    meters[j]=rect(header,256+j*8,33-math.floor(height/2),4,height,2)
+end
+local muteButton=button(header,"Music on",331,16,124,34)
+local close=button(header,"Hide",465,16,79,34)
+local open=button(ui,"KITTY  X",14,62,86,37)
+open.Visible=false
 local hud=create("Frame",ui,{AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,9),Size=size(320,34),BorderSizePixel=0,BackgroundTransparency=.08})
 round(hud,10)
 local hudText=textBox(hud,"",8,0,304,34,13,bold)
 hudText.TextXAlignment=Enum.TextXAlignment.Center
-local band=create("Frame",panel,{Size=size(354,54),Position=size(18,65),BorderSizePixel=0})
-round(band,10)
-local roleLine=textBox(band,"",12,5,330,22,14,bold)
-local detailLine=textBox(band,"",12,27,330,20,12)
-local footer=textBox(panel,"Right Shift   /   Show or hide",19,416,235,29,12)
-local unload=button(panel,"Unload",288,415,84,30)
+local band=rect(panel,183,91,378,60,10)
+local stripe=rect(band,0,10,3,40,2)
+local roleLine=textBox(band,"",14,6,352,23,14,bold)
+local detailLine=textBox(band,"",14,29,352,22,12)
+local navTitle=textBox(panel,"MENU",24,88,127,20,11,bold)
+local footer=textBox(panel,"",21,410,433,33,12)
+local divider=rect(panel,18,401,544,1)
+local unload=button(panel,"Unload",466,410,95,32)
 local tabs,pages,items={},{},{}
-local selected=1
+local selected=6
+local keys={menu=Enum.KeyCode.RightShift,music=Enum.KeyCode.M,people=Enum.KeyCode.P,clear=Enum.KeyCode.Backspace}
+local defaults={}
+for name,key in pairs(keys) do defaults[name]=key end
+local function keyName(key)
+    return (key.Name:gsub("(%l)(%u)","%1 %2"))
+end
 local function refresh()
     local t=themes[opt.theme]
     local bg,row,accent,ink,muted=color(t[1]),color(t[2]),color(t[3]),color(t[4]),color(t[5])
     panel.BackgroundColor3=bg
     border.Color=accent
-    title.TextColor3=accent
-    subtitle.TextColor3=muted
+    header.BackgroundColor3=color("FFFFFF")
+    shine.Color=ColorSequence.new(row,accent:Lerp(bg,.52))
+    logo.BackgroundColor3=accent
+    for j=1,2 do ears[j].BackgroundColor3=accent eyes[j].BackgroundColor3=bg end
+    nose.BackgroundColor3=bg
+    title.TextColor3=ink
+    subtitle.TextColor3=accent
+    navTitle.TextColor3=muted
     band.BackgroundColor3=row
+    stripe.BackgroundColor3=accent
     detailLine.TextColor3=muted
-    footer.TextColor3=muted
+    footer.TextColor3=menu.capture and accent or muted
+    footer.Text=menu.capture and "Press a new key   /   Esc cancels" or
+        keyName(keys.menu).."   Menu       "..keyName(keys.music).."   Music       "..keyName(keys.people).."   People"
     hud.BackgroundColor3=bg
-    close.BackgroundColor3=row close.TextColor3=ink
+    close.BackgroundColor3=bg close.TextColor3=ink
+    for j,bar in ipairs(meters) do
+        bar.BackgroundColor3=accent
+        bar.BackgroundTransparency=menu.muted and .75 or math.abs(4-j)*.09
+    end
+    muteButton.Text=menu.muted and "Unmute music" or "Mute music"
+    muteButton.BackgroundColor3=menu.muted and accent or bg
+    muteButton.TextColor3=menu.muted and bg or ink
     open.BackgroundColor3=accent open.TextColor3=bg
-    unload.BackgroundColor3=row unload.TextColor3=accent
+    unload.BackgroundColor3=row unload.TextColor3=muted
+    divider.BackgroundColor3=row
     for i,b in ipairs(tabs) do
         b.BackgroundColor3=i==selected and accent or row
         b.TextColor3=i==selected and bg or muted
@@ -570,32 +719,69 @@ local function refresh()
     for _,item in ipairs(items) do
         item.bg.BackgroundColor3=row
         item.label.TextColor3=ink
-        item.value.Text=item.read()
+        if not (item.swatch and item.value:IsFocused()) then item.value.Text=item.read() end
         local on=item.value.Text~="OFF"
         item.value.BackgroundColor3=on and (item.swatch and color(opt[item.swatch]) or accent) or bg
         item.value.TextColor3=on and bg or muted
         for _,b in ipairs(item.extra) do b.BackgroundColor3=bg b.TextColor3=ink end
     end
+    if menu.paintRoster then menu.paintRoster(bg,row,ink,muted,accent) end
 end
-for i,name in ipairs({"Players","Assist","Style","Colors"}) do
-    local b=button(panel,name,18+(i-1)*90,130,84,32)
-    tabs[i]=b
-    local p=create("ScrollingFrame",panel,{Size=size(357,233),Position=size(18,173),ScrollBarThickness=3,BorderSizePixel=0,
+local function showTab(i)
+    menu.capture=nil
+    selected=i
+    refresh()
+    local page=pages[i]
+    if menu.motion and panel.Visible then
+        page.Position=size(183,168)
+        game:GetService("TweenService"):Create(page,TweenInfo.new(.18,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),
+            {Position=size(183,160)}):Play()
+    else page.Position=size(183,160) end
+end
+local function toggleMenu()
+    menu.capture=nil
+    panel.Visible=not panel.Visible
+    open.Visible=not panel.Visible
+    if panel.Visible then showTab(selected) else refresh() end
+end
+listen(close.Activated,toggleMenu)
+listen(open.Activated,toggleMenu)
+local function toggleMusic()
+    menu.music(not menu.muted)
+    for j,bar in ipairs(meters) do
+        local height=menu.muted and 4 or ({7,14,23,11,28,17,9})[j]
+        local target={Size=size(4,height),Position=size(256+j*8,33-math.floor(height/2))}
+        if menu.motion then
+            game:GetService("TweenService"):Create(bar,TweenInfo.new(.12+.015*j,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),target):Play()
+        else bar.Size=target.Size bar.Position=target.Position end
+    end
+    local count=menu.musicCount()
+    notify(not menu.muted and "Music restored" or count==0 and "Music muted until you turn it back on" or ("Muted "..count.." music source"..(count~=1 and "s" or "")))
+    refresh()
+end
+listen(muteButton.Activated,toggleMusic)
+for i,name in ipairs({"Players","Assist","Style","Colors","People","Keybinds"}) do
+    local idx=i
+    local position=({3,4,5,6,2,1})[idx]
+    local b=button(panel,name,18,112+(position-1)*47,148,40)
+    tabs[idx]=b
+    local p=create("ScrollingFrame",panel,{Name="Page"..idx,Size=size(383,231),Position=size(183,160),ScrollBarThickness=3,BorderSizePixel=0,
         BackgroundTransparency=1,CanvasSize=size(0,0),ScrollingDirection=Enum.ScrollingDirection.Y})
-    pages[i]=p
-    listen(b.Activated,function() selected=i refresh() end)
+    pages[idx]=p
+    listen(b.Activated,function() showTab(idx) end)
 end
+
 local function row(page,name,read,action,swatch,step)
     local p=pages[page]
     local y=p.CanvasSize.Y.Offset
-    local bg=create("Frame",p,{Size=size(348,40),Position=size(0,y),BorderSizePixel=0})
+    local bg=create("Frame",p,{Size=size(375,40),Position=size(0,y),BorderSizePixel=0})
     round(bg,8)
     p.CanvasSize=size(0,y+46)
-    local label=textBox(bg,name,12,0,step and 168 or 204,40,13)
+    local label=textBox(bg,name,12,0,step and 195 or 230,40,13)
     local extra={}
     local value
     if swatch then
-        value=create("TextBox",bg,{Size=size(116,28),Position=size(225,6),Font=Enum.Font.Code,
+        value=create("TextBox",bg,{Size=size(116,28),Position=size(252,6),Font=Enum.Font.Code,
             TextSize=14,BorderSizePixel=0,ClearTextOnFocus=false})
         round(value,6)
         listen(value.FocusLost,function()
@@ -604,15 +790,15 @@ local function row(page,name,read,action,swatch,step)
             refresh()
         end)
     elseif step then
-        value=button(bg,"",218,6,85,28)
+        value=button(bg,"",245,6,85,28)
         for j,sign in ipairs({"-","+"}) do
-            local b=button(bg,sign,j==1 and 183 or 309,6,31,28)
+            local b=button(bg,sign,j==1 and 210 or 336,6,31,28)
             extra[j]=b
             listen(b.Activated,function() action(j==1 and -1 or 1) refresh() end)
         end
         listen(value.Activated,function() action(0) refresh() end)
     else
-        value=button(bg,"",225,6,116,28)
+        value=button(bg,"",252,6,116,28)
         listen(value.Activated,function() action() refresh() end)
     end
     items[#items+1]={bg=bg,label=label,value=value,read=read,extra=extra,swatch=swatch}
@@ -675,21 +861,130 @@ for _,pair in ipairs({{"Players","normal"},{"Confirmed Stalker","killer"},{"Susp
     local key=pair[2]
     row(4,pair[1],function() return "#"..opt[key] end,nil,key)
 end
+-- Manual notes use public player names only. A pin is independent of role information.
+do
+    local page=pages[5]
+    local roster={}
+    local rosterConnections={}
+    local card=rect(page,0,0,375,56,10)
+    local heading=textBox(card,"Person of interest",12,5,247,22,14,bold)
+    local hint=textBox(card,"Select a name to pin it here",12,27,248,21,12)
+    local clear=button(card,"Clear",274,11,89,34)
+    local empty=textBox(page,"No other players in this session",8,69,359,30,13)
+    local mini=button(ui,"",14,105,208,32)
+    mini.Visible=false
+    mini.TextTruncate=Enum.TextTruncate.AtEnd
+    function menu.paintRoster(bg,row,ink,muted,accent)
+        local mark=menu.pinned
+        card.BackgroundColor3=row
+        heading.TextColor3=accent
+        hint.TextColor3=ink
+        hint.Text=mark and (mark.DisplayName.."  @"..mark.Name) or "Select a name to pin it here"
+        clear.TextColor3=mark and bg or muted
+        clear.BackgroundColor3=mark and accent or bg
+        mini.TextColor3=bg mini.BackgroundColor3=accent
+        mini.Visible=mark~=nil and not panel.Visible
+        mini.Text=mark and ("POI   /   "..mark.DisplayName) or ""
+        empty.TextColor3=muted
+        for _,entry in ipairs(roster) do
+            local chosen=mark==entry.player
+            entry.button.BackgroundColor3=chosen and accent or row
+            entry.label.TextColor3=chosen and bg or ink
+            entry.tag.TextColor3=chosen and bg or muted
+            entry.tag.Text=chosen and "PINNED" or "Pin"
+        end
+    end
+    local function clearRoster()
+        for _,c in ipairs(rosterConnections) do c:Disconnect() end
+        for _,entry in ipairs(roster) do entry.button:Destroy() end
+        roster={} rosterConnections={}
+    end
+    local function populate(leaving)
+        clearRoster()
+        if menu.pinned==leaving then menu.pinned=nil end
+        local people=Players:GetPlayers()
+        table.sort(people,function(a,b) return a.Name:lower()<b.Name:lower() end)
+        for _,person in ipairs(people) do
+            if person~=me and person~=leaving then
+                local p=person
+                local y=63+#roster*45
+                local b=button(page,"",0,y,375,39)
+                local label=textBox(b,p.DisplayName.."   @"..p.Name,12,0,267,39,13)
+                local tag=textBox(b,"Pin",285,0,78,39,12,bold)
+                tag.TextXAlignment=Enum.TextXAlignment.Right
+                roster[#roster+1]={button=b,label=label,tag=tag,player=p}
+                rosterConnections[#rosterConnections+1]=b.Activated:Connect(function()
+                    if menu.pinned==p then menu.pinned=nil else menu.pinned=p end
+                    refresh()
+                end)
+            end
+        end
+        empty.Visible=#roster==0
+        page.CanvasSize=size(0,63+45*#roster)
+        refresh()
+    end
+    menu.clearRoster=clearRoster
+    listen(clear.Activated,function() menu.pinned=nil refresh() end)
+    listen(mini.Activated,function() panel.Visible=true open.Visible=false showTab(5) end)
+    listen(Players.PlayerAdded,function() populate() end)
+    listen(Players.PlayerRemoving,populate)
+    populate()
+end
+
+do
+    row(3,"Menu animation",function() return menu.motion and "ON" or "OFF" end,
+        function() menu.motion=not menu.motion end)
+    for _,action in ipairs({{"menu","Show / hide menu"},{"music","Mute / unmute"},{"people","Person of interest"},{"clear","Clear pin"}}) do
+        local name=action[1]
+        row(6,action[2],function() return menu.capture==name and "Press key" or keyName(keys[name]) end,
+            function() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
+    end
+    row(6,"Default shortcuts",function() return "Reset" end,function()
+        menu.capture=nil
+        for name,key in pairs(defaults) do keys[name]=key end
+        notify("Shortcuts reset")
+    end)
+    listen(UIS.WindowFocusReleased,function()
+        if menu.capture then menu.capture=nil refresh() end
+    end)
+    listen(UIS.InputBegan,function(input,processed)
+        if not alive or input.UserInputType~=Enum.UserInputType.Keyboard or UIS:GetFocusedTextBox() then return end
+        local key=input.KeyCode
+        if menu.capture and key==Enum.KeyCode.Escape then menu.capture=nil refresh() return end
+        if processed or not key or key==Enum.KeyCode.Unknown then return end
+        if menu.capture then
+            if key==Enum.KeyCode.Return or key==Enum.KeyCode.Tab or key==Enum.KeyCode.Slash then
+                notify("Choose a different key") return
+            end
+            for name,other in pairs(keys) do
+                if name~=menu.capture and key==other then notify("Already bound to "..name) return end
+            end
+            keys[menu.capture]=key menu.capture=nil
+            refresh()
+        elseif key==keys.menu then toggleMenu()
+        elseif key==keys.music then toggleMusic()
+        elseif key==keys.people then
+            if panel.Visible and selected==5 then toggleMenu()
+            else panel.Visible=true open.Visible=false showTab(5) end
+        elseif key==keys.clear and menu.pinned then menu.pinned=nil refresh() notify("Pin cleared") end
+    end)
+end
 refresh()
+
 
 local drag,dragOrigin,touch
 local function place(x,y)
     local view=ui.AbsoluteSize
     if view.X<1 or view.Y<1 then return end
-    local factor=math.min(1,(view.X-12)/390,(view.Y-12)/453)
+    local factor=math.min(1,(view.X-12)/580,(view.Y-12)/454)
     scale.Scale=math.max(.1,factor)
-    x=math.clamp(x or 22,0,math.max(0,view.X-390*factor))
-    y=math.clamp(y or (view.Y-453*factor)/2,0,math.max(0,view.Y-453*factor))
+    x=math.clamp(x or 22,0,math.max(0,view.X-580*factor))
+    y=math.clamp(y or (view.Y-454*factor)/2,0,math.max(0,view.Y-454*factor))
     panel.Position=size(x,y)
 end
 place()
 listen(ui:GetPropertyChangedSignal("AbsoluteSize"),function() place() end)
-local grab=create("Frame",panel,{BackgroundTransparency=1,Size=size(298,59),Active=true})
+local grab=create("Frame",panel,{BackgroundTransparency=1,Size=size(331,74),Active=true})
 listen(grab.InputBegan,function(i)
     if i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 then
         drag=i.Position
@@ -736,6 +1031,8 @@ end
 local function finish(destroy)
     if not alive then return end
     alive=false
+    menu.music(false)
+    menu.clearRoster()
     Run:UnbindFromRenderStep(id)
     for _,conn in ipairs(links) do conn:Disconnect() end
     resetFight()
