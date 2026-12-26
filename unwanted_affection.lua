@@ -1,4 +1,4 @@
--- Kitty Hub X   /   Unwanted Affection   /   1.3.4
+-- Kitty Hub X   /   Unwanted Affection   /   1.3.5
 -- Client edition. Match actions go through the game's own InputBridge.
 local RS = game:GetService("ReplicatedStorage")
 if game.PlaceId ~= 72898307519806 and game.GameId ~= 10780498887
@@ -895,25 +895,29 @@ menu.mouseKeys={
     MouseButton2=Enum.UserInputType.MouseButton2,
     MouseButton3=Enum.UserInputType.MouseButton3,
 }
+-- Only bind events the client actually delivers. Keep saved keyboard binds intact.
+menu.sideNames={MouseButton4="Mouse 4",MouseButton5="Mouse 5",
+    MouseBackButton="Mouse back",MouseForwardButton="Mouse forward"}
+for _,kind in ipairs(Enum.UserInputType:GetEnumItems()) do
+    if menu.sideNames[kind.Name] then menu.mouseKeys[kind.Name]=kind end
+end
 function menu.inputKey(input)
-    local kind=input.UserInputType
-    -- Side buttons mapped to keyboard keys by the user's mouse profile.
-    if input.KeyCode==Enum.KeyCode.F13 or input.KeyCode==Enum.KeyCode.F14 then return input.KeyCode end
-    if kind==Enum.UserInputType.Keyboard then return input.KeyCode end
+    local kind,key=input.UserInputType,input.KeyCode
+    if menu.sideNames[key.Name] then return key end
+    if kind==Enum.UserInputType.Keyboard then return key end
     return menu.mouseKeys[kind.Name]
 end
 function menu.decodeKey(name)
     return menu.mouseKeys[name] or Enum.KeyCode[name]
 end
 local function keyName(key)
-    if key==Enum.KeyCode.F13 then return "Mouse 4" end
-    if key==Enum.KeyCode.F14 then return "Mouse 5" end
-    if key and menu.mouseKeys[key.Name] then return "Mouse "..key.Name:sub(-1) end
     if not key then return "OFF" end
+    if menu.sideNames[key.Name] then return menu.sideNames[key.Name] end
+    if menu.mouseKeys[key.Name] then return "Mouse "..key.Name:sub(-1) end
     return (key.Name:gsub("(%l)(%u)","%1 %2"))
 end
 local function shortcutHint()
-    if menu.capture then return "Press key or mouse 1–5   /   Del off   /   Esc cancel" end
+    if menu.capture then return "Press a key or mouse button   /   Del off   /   Esc cancel" end
     local hints={}
     if keys.menu then hints[#hints+1]=keyName(keys.menu).."   Menu" end
     if keys.music then hints[#hints+1]=keyName(keys.music).."   Music" end
@@ -1323,23 +1327,9 @@ do
         row(6,action[2],function() return menu.capture==name and "Key / click" or keyName(keys[name]) end,
             function() qa.aimHeld=false qa.clearAim() if menu.capture==name then menu.capture=nil else menu.capture=name end end)
     end
-    for index,sideKey in ipairs({Enum.KeyCode.F13,Enum.KeyCode.F14}) do
-        local thumb=sideKey
-        row(6,"Assign Mouse "..(index+3),function()
-            return menu.capture and "Assign" or "Select bind"
-        end,function()
-            if not menu.capture then notify("Select an action first, then click Assign.") return end
-            for name,other in pairs(keys) do
-                if name~=menu.capture and thumb==other then notify("Already bound to "..name) return end
-            end
-            keys[menu.capture]=thumb
-            menu.capture=nil
-            notify(keyName(thumb).." bound. Use SideButtons.exe or F13/F14 mapping.")
-        end)
-    end
-    row(6,"Mouse 4 / 5 setup",function() return "Help" end,function()
+    row(6,"Side mouse buttons",function() return "Help" end,function()
         menu.capture=nil
-        notify("Run SideButtons.exe or map M4/M5 to F13/F14. Select a shortcut and press your thumb button.")
+        notify("Select an action and press a side button. If nothing registers, Roblox needs that button mapped to a key.")
     end)
     row(6,"Default shortcuts",function() return "Reset" end,function()
         menu.capture=nil
@@ -1356,7 +1346,7 @@ do
         local key=menu.inputKey(input)
         if menu.capture and key==Enum.KeyCode.Escape then menu.capture=nil refresh() return end
         if not key or key==Enum.KeyCode.Unknown then return end
-        if processed and key~=Enum.KeyCode.F13 and key~=Enum.KeyCode.F14 then return end
+        if processed and not menu.sideNames[key.Name] and key~=Enum.KeyCode.F13 and key~=Enum.KeyCode.F14 then return end
         if menu.capture then
             if key==Enum.KeyCode.Delete then
                 keys[menu.capture]=nil
